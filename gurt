@@ -7,6 +7,23 @@
 # recipes (GURTBUILD/PKGBUILD) set pkgname etc as arrays OR strings, that's on purpose:
 # shellcheck disable=SC2128,SC2178,SC2034,SC2120
 set -euo pipefail
+# 🍎 macOS ships bash 3.2 and BSD tools: gurt runs again under Homebrew's bash, with GNU's tools first on PATH
+# (this has to stay up here, before anything bash 3.2 can't read)
+MACOS=false; BREW_PREFIX=""
+if [[ $(uname -s) == Darwin ]]; then
+  MACOS=true
+  for _b in /opt/homebrew /usr/local; do if [[ -x $_b/bin/brew ]]; then BREW_PREFIX=$_b; break; fi; done
+  if (( BASH_VERSINFO[0] < 4 )); then
+    if [[ -n $BREW_PREFIX && -x $BREW_PREFIX/bin/bash ]]; then exec "$BREW_PREFIX/bin/bash" "$0" "$@"; fi
+    echo "==> nah: gurt on macOS needs Homebrew's bash (macOS ships bash 3.2). get Homebrew (https://brew.sh), then: brew install bash coreutils gnu-sed gnu-tar findutils grep gawk" >&2
+    exit 1
+  fi
+  for _g in coreutils gnu-sed gnu-tar findutils grep gawk; do
+    if [[ -d $BREW_PREFIX/opt/$_g/libexec/gnubin ]]; then PATH="$BREW_PREFIX/opt/$_g/libexec/gnubin:$PATH"; fi
+  done
+  if [[ -n $BREW_PREFIX ]]; then PATH="$BREW_PREFIX/bin:$PATH"; fi
+  export PATH
+fi
 shopt -s nullglob
 
 GURT_VERSION="1.5.0"
@@ -215,6 +232,7 @@ GOBO_PROGRAMS=${GOBO_PROGRAMS:-/Programs}   # 🐟 GoboLinux (more about it next
 is_gobo() { [[ -f ${GOBO_VERSION_FILE:-/System/Settings/GoboLinuxVersion} ]]; }
 detect_pm() {
   local id="" like=""
+  if $MACOS; then echo brew; return; fi                                                                     # 🍎 Homebrew
   if $CROS_NATIVE; then if command -v crew >/dev/null; then echo crew; else echo none; fi; return; fi   # Chromebrew
   if is_gobo && command -v InstallPackage >/dev/null; then echo gobo; return; fi                          # GoboLinux
   if $AERYN; then echo moss; return; fi                                                                     # AerynOS
@@ -8177,6 +8195,353 @@ EOF
 }
 
 # ───────────────────────── main ─────────────────────────
+# ───────────────────────── 🍎 macOS ─────────────────────────
+# Homebrew is the package manager here: casks (apps) first, then formulae (command-line tools), the Mac App Store
+# through mas for apps a recipe names (mac_mas=<id>), and gurt's Linux VM (Lima, called "gurt") for apps that only
+# exist for Linux, with Linux gurt inside it. gurt never needs sudo for any of it (Homebrew's folder is yours).
+# what gurt installs goes in its db like on Linux (<src>:<name>/info), so GURT's app reads it the same way.
+# recipes can say where an app is on a Mac: mac_cask= / mac_brew= / mac_mas= (an App Store id), or mac=no (Linux-only)
+MAC_VM=${GURT_MAC_VM:-gurt}
+MAC_SHARE=${BREW_PREFIX:-/usr/local}/share/gurt
+if $MACOS; then DB="${XDG_DATA_HOME:-$HOME/.local/share}/gurt/db"; fi
+mac_brew_ok() { [[ -n ${BREW_PREFIX:-} ]] || die "gurt on macOS needs Homebrew: https://brew.sh"; }
+mac_ver() { # cask|brew name → its version (what Homebrew would install)
+  local k=--cask; [[ $1 == brew ]] && k=--formula
+  brew info "$k" "$2" 2>/dev/null | sed -n '1{s/^==> [^:]*: //;s/^stable //;s/[ ,].*//;p;q}'
+}
+mac_desc() { # cask|brew name → one line about it
+  local k=--cask; [[ $1 == brew ]] && k=--formula
+  brew desc "$k" "$2" 2>/dev/null | sed -n '1{s/^[^:]*: //;s/^([^)]*) //;p;q}'
+}
+mac_has() { local k=--cask; [[ $1 == brew ]] && k=--formula; brew info "$k" "$2" >/dev/null 2>&1; }
+mac_installed() { local k=--cask; [[ $1 == brew ]] && k=--formula; brew list "$k" --versions "$2" >/dev/null 2>&1; }
+mac_record() { # src id version desc recipe reason
+  local d="$DB/$1:$2"; mkdir -p "$d"
+  { printf 'pkgname = %s\npkgver = %s\npkgdesc = %s\ngurtsource = %s\n' "$2" "${3:-latest}" "$4" "$1"; [[ -n $5 ]] && printf 'recipe = %s\n' "$5"; } > "$d/info"
+  : > "$d/files"; : > "$d/dirs"; echo "${6:-explicit}" > "$d/reason"
+  log_hist install "$1:$2" 2>/dev/null || true
+}
+mac_keys() { local d; for d in "$DB"/*/; do d=${d%/}; [[ -f $d/info ]] && basename "$d"; done; return 0; }
+
+# ── the Linux VM: Lima, set up only when you're at a terminal to say yes (it's a few GB) ──
+mac_vm_state() { command -v limactl >/dev/null || return 1; limactl list --format '{{.Status}}' "$MAC_VM" 2>/dev/null | head -n1 | grep .; }
+mac_vm_ensure() {
+  local st; st=$(mac_vm_state || true)
+  if [[ -z $st ]]; then
+    [[ -t 0 ]] || die "that one only exists for Linux, and gurt's Linux VM isn't set up yet. run the same gurt command in Terminal: gurt offers to set it up"
+    ask_really "that one only exists for Linux. set up a Linux VM for apps like it? (Lima running Debian: a few GB, starts when gurt needs it)" || die "no Linux VM, no Linux apps"
+    command -v limactl >/dev/null || { msg "getting Lima from Homebrew"; brew install lima || die "Homebrew couldn't install Lima"; }
+    msg "creating gurt's Linux VM (Debian, first time takes a few minutes)"
+    limactl start --name="$MAC_VM" --tty=false template://debian || die "Lima couldn't create the VM"
+    st=Running
+  fi
+  if [[ $st != Running ]]; then msg "starting gurt's Linux VM"; limactl start --tty=false "$MAC_VM" >/dev/null || die "Lima couldn't start the VM"; fi
+  if ! limactl shell "$MAC_VM" sh -c 'command -v gurt >/dev/null'; then
+    msg "putting gurt inside the Linux VM"
+    limactl shell "$MAC_VM" sh -c 'curl -fsSL https://gurtproject.org/install.sh | GURT_WIZARD=0 sh' || die "gurt's installer failed inside the VM (scroll up for why)"
+  fi
+}
+mac_vm_gurt() { # gurt args… → Linux gurt inside the VM
+  mac_vm_ensure
+  local y=(); $NOCONFIRM && y=(-y)
+  limactl shell "$MAC_VM" gurt "${y[@]}" "$@"
+}
+
+# ── install / remove ──
+mac_split() { if [[ $1 == */* ]]; then MS=${1%%/*}; MN=${1#*/}; else MS=""; MN=$1; fi; MS=${MS,,}; [[ $MS == formula ]] && MS=brew; return 0; }
+mac_install() { # spec [reason]
+  local reason=${2:-explicit} rec="" info="" desc="" want s c ver id
+  mac_brew_ok; mac_split "$1"
+  local src=$MS name=$MN
+  case $src in
+    ""|gurt|cask|brew|mas) ;;
+    vm|linux) mac_vm_gurt install "$name"; return ;;
+    *) msg "$src/ is a Linux source: it goes in gurt's Linux VM"; mac_vm_gurt install "$1"; return ;;
+  esac
+  if [[ -z $src || $src == gurt ]]; then
+    ensure_repo
+    rec=$name; is_gurt_pkg "$rec" || rec=$(alias_lookup "$name") || rec=""
+    if [[ -n $rec ]]; then
+      info=$(repo_info "$rec"); desc=$(info_get "$info" pkgdesc)
+      [[ $(info_get "$info" mac) == no ]] && { msg "$rec is a Linux app (its recipe says so): gurt's Linux VM"; mac_vm_gurt install "$rec"; return; }
+    elif [[ $src == gurt ]]; then die "Main GURT has no $name (gurt search $name)"; fi
+  fi
+  # already here? bring it up to date instead
+  local k; for k in $(mac_keys); do
+    if [[ $k == "$src:$name" || ( -z $src && ( ${k#*:} == "$name" || $(info_get "$DB/$k/info" recipe) == "${rec:-$name}" ) ) ]]; then
+      msg "$(pretty "$k") is already installed, updating it"; mac_upgrade_one "$k"; return
+    fi
+  done
+  local order=(cask brew mas); [[ -n $src && $src != gurt ]] && order=("$src")
+  for s in "${order[@]}"; do
+    want=""; [[ -n $info ]] && want=$(info_get "$info" "mac_$s")
+    case $s in
+      mas)
+        [[ -n $want ]] || { [[ $src == mas ]] && want=$name; }
+        [[ -n $want ]] || continue
+        command -v mas >/dev/null || { msg "getting mas (the Mac App Store's command line) from Homebrew"; brew install mas || continue; }
+        ask "install ${rec:-$name} from the Mac App Store (id $want)?" || die "aborted, no cap"
+        mas install "$want" || { warn "the App Store couldn't install it (signed in to the App Store?)"; [[ -n $src ]] && return 1; continue; }
+        mac_record mas "$want" "$(mas list 2>/dev/null | awk -v i="$want" '$1 == i { print $NF; exit }' | tr -d '()')" "$desc" "$rec" "$reason"
+        msg "mas/$want installed ✅"; return 0 ;;
+      cask|brew)
+        local cands=(); [[ -n $want ]] && cands=("$want")
+        if [[ -z $want ]]; then
+          cands+=("$name" "${name,,}")
+          if [[ -n $info && $s == cask ]]; then   # a Flathub recipe: org.gimp.GIMP → gimp
+            id=$(info_get "$info" via_pkg); [[ $id == *.*.* ]] && cands+=("$(tr 'A-Z' 'a-z' <<<"${id##*.}")")
+            cands+=("$(info_get "$info" pkgname)")
+          fi
+        fi
+        for c in "${cands[@]}"; do
+          [[ -n $c ]] && mac_has "$s" "$c" || continue
+          ver=$(mac_ver "$s" "$c"); [[ -n $desc ]] || desc=$(mac_desc "$s" "$c")
+          ask "install $c ${ver:+$ver }from Homebrew ($([[ $s == cask ]] && echo app || echo command-line tool))?" || die "aborted, no cap"
+          msg "installing $c (Homebrew $([[ $s == cask ]] && echo cask || echo formula)) 🍺"
+          if [[ $s == cask ]]; then brew install --cask "$c"; else brew install "$c"; fi || { warn "Homebrew couldn't install $c"; return 1; }
+          mac_record "$s" "$c" "${ver:-latest}" "$desc" "$rec" "$reason"
+          msg "$s/$c installed ✅"; return 0
+        done
+        [[ -n $src && $src != gurt ]] && die "Homebrew has no $s called $name (gurt search $name)" ;;
+    esac
+  done
+  [[ -n $src && $src != gurt ]] && return 1
+  msg "no Mac version of ${rec:-$name} (Homebrew, the App Store), so it goes in gurt's Linux VM"
+  mac_vm_gurt install "${rec:-$name}"
+  msg2 "it runs inside the VM: limactl shell $MAC_VM <command>"
+}
+mac_find() { # spec → its db key(s), installed by gurt
+  local k; mac_split "$1"
+  for k in $(mac_keys); do
+    if [[ $k == "$MS:$MN" ]] || [[ -z $MS && ( ${k#*:} == "$MN" || $(info_get "$DB/$k/info" recipe) == "$MN" ) ]]; then echo "$k"; fi
+  done
+  return 0
+}
+mac_remove() { # spec
+  mac_brew_ok
+  local k keys; keys=$(mac_find "$1")
+  mac_split "$1"
+  if [[ -z $keys ]]; then
+    case $MS in
+      cask) mac_installed cask "$MN" && { brew uninstall --cask "$MN"; return; } ;;
+      brew) mac_installed brew "$MN" && { brew uninstall "$MN"; return; } ;;
+      ""|gurt|mas) ;;
+      *) mac_vm_gurt remove "$1"; return ;;
+    esac
+    if [[ -n $(mac_vm_state || true) ]]; then mac_vm_gurt remove "$1"; return; fi
+    die "gurt didn't install $1 (gurt list shows what it did)"
+  fi
+  for k in $keys; do
+    ask "remove $(pretty "$k")?" || die "aborted, no cap"
+    msg "removing $(pretty "$k")"
+    case ${k%%:*} in
+      cask) brew uninstall --cask "${k#*:}" ;;
+      brew) brew uninstall "${k#*:}" ;;
+      mas)  if mas uninstall --help >/dev/null 2>&1; then sudo mas uninstall "${k#*:}"; else warn "this mas can't uninstall: drag it from Applications to the Trash"; fi ;;
+    esac || { warn "couldn't remove $(pretty "$k")"; return 1; }
+    rm -rf -- "${DB:?}/$k"; log_hist remove "$k" 2>/dev/null || true
+    msg "$(pretty "$k") removed 🗑️"
+  done
+}
+
+# ── updates ──
+MAC_TODO=()
+mac_outdated() { # → MAC_TODO (db keys) + "  -> src/id old -> new" lines, like Linux gurt
+  MAC_TODO=()
+  local line n o v k
+  while read -r line; do   # "firefox (132.0) != 133.0" / "jq (1.7) < 1.7.1"
+    n=${line%% *}; o=${line#*(}; o=${o%%)*}; v=${line##* }
+    for k in "cask:$n" "brew:$n"; do [[ -d $DB/$k ]] && { MAC_TODO+=("$k"); msg2 "$(pretty "$k") $o -> $v"; }; done
+  done < <(brew outdated --verbose 2>/dev/null; brew outdated --cask --verbose 2>/dev/null)
+  if command -v mas >/dev/null; then
+    while read -r k n o; do [[ -d $DB/mas:$k ]] && { MAC_TODO+=("mas:$k"); msg2 "mas/$k ${o//[()]/}"; }; done < <(mas outdated 2>/dev/null)
+  fi
+  return 0
+}
+mac_upgrade_one() { # db key
+  local s=${1%%:*} n=${1#*:} rc=0
+  case $s in
+    cask) brew upgrade --cask "$n" || rc=$? ;;
+    brew) brew upgrade "$n" || rc=$? ;;
+    mas)  mas upgrade "$n" || rc=$? ;;
+  esac
+  (( rc )) && { warn "$(pretty "$1") didn't update"; return 1; }
+  [[ $s == mas ]] || sed -i "s|^pkgver = .*|pkgver = $(mac_ver "$s" "$n")|" "$DB/$1/info"
+  return 0
+}
+mac_update() {
+  mac_brew_ok
+  msg "refreshing Homebrew"; brew update >/dev/null 2>&1 || warn "brew update had problems"
+  msg "checking for newer versions"
+  mac_outdated
+  local all; all=$(brew outdated --quiet 2>/dev/null | grep -c . || true)
+  (( all > ${#MAC_TODO[@]} )) && msg "🍺 $(( all - ${#MAC_TODO[@]} )) more of your Homebrew packages have updates — gurt upgrade does those too"
+  if (( ${#MAC_TODO[@]} )); then msg "${#MAC_TODO[@]} package(s) can be upgraded — run: gurt upgrade"
+  else msg "everything gurt installed is up to date, you're chillin 😎"; fi
+  [[ $(mac_vm_state || true) == Running ]] && { msg "and inside the Linux VM:"; limactl shell "$MAC_VM" gurt update || true; }
+  return 0
+}
+mac_upgrade() {
+  mac_brew_ok
+  local y=(); $NOCONFIRM && y=(-y)
+  msg "🍺 updating Homebrew and everything it installed (brew upgrade)"
+  { brew update && brew upgrade; } || soft_fail "brew upgrade had problems (scroll up)"
+  local k; for k in $(mac_keys); do [[ ${k%%:*} == cask || ${k%%:*} == brew ]] && sed -i "s|^pkgver = .*|pkgver = $(mac_ver "${k%%:*}" "${k#*:}")|" "$DB/$k/info"; done
+  if command -v mas >/dev/null && [[ -n $(mas outdated 2>/dev/null) ]]; then msg "updating App Store apps"; mas upgrade || soft_fail "mas upgrade had problems"; fi
+  if [[ -n $(mac_vm_state || true) ]]; then msg "updating the Linux VM's apps"; mac_vm_gurt upgrade || soft_fail "the Linux VM's update had problems"; fi
+  msg "all updated ✅"
+}
+
+# ── look around ──
+mac_search() { # terms…
+  mac_brew_ok
+  local t=$* n
+  [[ -n $t ]] || die "search for what tho"
+  ensure_repo
+  # Main GURT: names + descriptions, one awk over every recipe's .gurtinfo
+  awk -v t="${t,,}" '
+    function flush() { if (n != "" && !h && c < 25 && (index(tolower(n), t) || index(tolower(d), t))) { printf "gurt/%s %s\n    %s\n", n, (v == "" ? "latest" : v), d; c++ } n = d = v = ""; h = 0 }
+    FNR == 1 { flush() }
+    /^pkgname = / { n = substr($0, 11) } /^pkgdesc = / { d = substr($0, 11) } /^pkgver = / { v = substr($0, 10) }
+    /^(hidden|secret) = true$/ { h = 1 }
+    END { flush() }' "$GURT_REPO_DIR"/packages/*/.gurtinfo
+  local sect=""
+  while IFS= read -r n; do   # brew search: "==> Formulae" / "==> Casks", then names
+    case $n in "==> Formulae") sect=brew; continue ;; "==> Casks") sect=cask; continue ;; ""|"==> "*) continue ;; esac
+    [[ -n $sect ]] && printf '%s/%s latest\n' "$sect" "${n%% *}"
+  done < <(brew search "$t" 2>/dev/null | head -n 60)
+  if $ALLSRC && [[ $(mac_vm_state || true) == Running ]]; then limactl shell "$MAC_VM" gurt -a search "$t" 2>/dev/null || true; fi
+  return 0
+}
+mac_list() { # [--installed]
+  local k r
+  for k in $(mac_keys); do
+    r=$(info_get "$DB/$k/info" recipe)
+    if [[ ${1:-} == --installed ]]; then echo "${r:-$(pretty "$k")}"
+    elif [[ -n $r ]]; then printf '%s %s  (from GURT · via %s)\n' "$r" "$(info_get "$DB/$k/info" pkgver)" "$(pretty "$k")"
+    else printf '%s %s\n' "$(pretty "$k")" "$(info_get "$DB/$k/info" pkgver)"; fi
+  done
+  [[ ${1:-} == --installed ]] && return 0
+  [[ $(mac_vm_state || true) == Running ]] && limactl shell "$MAC_VM" gurt list 2>/dev/null | sed 's/^/vm: /'
+  return 0
+}
+mac_info() { # name
+  local n=${1:?usage: gurt info <name>} k rec="" f c found=""
+  mac_split "$n"
+  for k in $(mac_find "$n"); do printf 'installed     : %s %s\n' "$(pretty "$k")" "$(info_get "$DB/$k/info" pkgver)"; found=1; done
+  [[ -n $found ]] || echo "installed     : no"
+  ensure_repo
+  rec=$MN; is_gurt_pkg "$rec" || rec=$(alias_lookup "$MN") || rec=""
+  if [[ -n $rec ]]; then f=$(repo_info "$rec"); echo "Main GURT     : $rec - $(info_get "$f" pkgdesc)"; fi
+  for c in cask brew; do mac_has "$c" "$MN" && printf 'Homebrew %-5s: %s %s - %s\n' "$c" "$MN" "$(mac_ver "$c" "$MN")" "$(mac_desc "$c" "$MN")"; done
+  if ! mac_has cask "$MN" && ! mac_has brew "$MN"; then echo "macOS         : Homebrew doesn't have it, so gurt install puts it in the Linux VM"; fi
+  return 0
+}
+mac_pack() { # [list | show <id> | <id>]
+  local map="" f row id nm d apps a failed=()
+  ensure_repo
+  for f in "$GURT_REPO_DIR/packs.map" "$MAC_SHARE/packs.map"; do [[ -f $f ]] && { map=$f; break; }; done
+  [[ -n $map ]] || die "couldn't find packs.map (gurt sync fetches it)"
+  if [[ ${1:-list} == list ]]; then
+    msg "package packs: gurt pack <name>"
+    while IFS='|' read -r id nm d apps; do [[ -z $id || $id == \#* ]] && continue; printf '  %-10s %s (%s apps): %s\n' "$id" "$nm" "$(wc -w <<<"$apps")" "$apps"; done < "$map"
+    return 0
+  fi
+  [[ $1 == show ]] && shift
+  row=$(grep "^${1}|" "$map" | head -n1) || true
+  [[ -n $row ]] || die "no pack called '$1' (gurt pack list shows them)"
+  IFS='|' read -r id nm d apps <<<"$row"
+  ask "install the $nm pack: $apps?" || die "aborted, no cap"
+  for a in $apps; do ( NOCONFIRM=true mac_install "$a" explicit ) || failed+=("$a"); done
+  (( ${#failed[@]} )) && die "$(( $(wc -w <<<"$apps") - ${#failed[@]} )) of $(wc -w <<<"$apps") installed. these didn't: ${failed[*]}"
+  msg "the $nm pack is in ✅"
+}
+
+# ── GURT's app: GURT.app, in ~/Applications (or /Applications) ──
+mac_app() { local b; for b in "$HOME/Applications/GURT.app" /Applications/GURT.app; do [[ -x $b/Contents/MacOS/gurt-app ]] && { echo "$b"; return 0; }; done; return 1; }
+mac_app_fetch() { # → GURT.app from the release (checked against its SHA256SUMS), into ~/Applications
+  local tag tmp want got
+  tmp=$(mktemp -d)
+  for tag in "download/v$GURT_VERSION" "latest/download"; do
+    curl -fsSL -o "$tmp/GURT-macos.zip" "$GURT_APP_URL/$tag/GURT-macos.zip" 2>/dev/null && curl -fsSL -o "$tmp/sums" "$GURT_APP_URL/$tag/SHA256SUMS" 2>/dev/null || continue
+    want=$(awk '$2 == "GURT-macos.zip" || $2 == "*GURT-macos.zip" { print $1 }' "$tmp/sums"); got=$(sha256sum "$tmp/GURT-macos.zip" | cut -d' ' -f1)
+    if [[ -n $want && $want == "$got" ]]; then
+      mkdir -p "$HOME/Applications" && rm -rf "$HOME/Applications/GURT.app" && ditto -x -k "$tmp/GURT-macos.zip" "$HOME/Applications" && { rm -rf "$tmp"; return 0; }
+    else warn "the downloaded app didn't match the release's checksum, not using it"; fi
+  done
+  rm -rf "$tmp"; return 1
+}
+mac_gui() { # [app args…]
+  local b
+  b=$(mac_app) || { msg "getting GURT's app 🍎"; mac_app_fetch || die "couldn't download GURT's app (offline?). gurt still works from Terminal"; b=$(mac_app); }
+  msg "opening GURT 🦆"
+  open -a "$b" --args --gurt "$(readlink -f "$0")" "$@"
+}
+mac_self_update() {
+  local self new; self=$(readlink -f "$0")
+  sync_main
+  new=$(repo_gurt_ver)
+  [[ -n $new ]] || die "couldn't find gurt in the main repo"
+  if ! vnewer "$GURT_VERSION" "$new" && ! $FORCE; then msg "gurt $GURT_VERSION is already the newest 😎"; return 0; fi
+  bash -n "$GURT_REPO_DIR/gurt" || die "the new gurt has a syntax error?? not installing it"
+  ask "update gurt $GURT_VERSION -> $new ($self)?" || die "aborted, no cap"
+  cp "$GURT_REPO_DIR/gurt" "$self.new.$$" && chmod 755 "$self.new.$$" && mv -f "$self.new.$$" "$self" || die "couldn't replace $self"
+  local m; for m in deps.map vibes.map gh-only.map keys.map packs.map; do [[ -d $MAC_SHARE && -f $GURT_REPO_DIR/$m ]] && cp "$GURT_REPO_DIR/$m" "$MAC_SHARE/$m"; done
+  if mac_app >/dev/null; then GURT_VERSION=$new mac_app_fetch && msg2 "GURT's app updated too"; fi
+  msg "gurt updated to $new ✅"
+}
+mac_paths() {
+  printf '%s\n' "version=$GURT_VERSION" "repo=$GURT_REPO_DIR" "db=$DB" "cache=$GURT_CACHE" "dirt=off" "pm=brew" "wsl=no" "cros=no" \
+    "dev=$(dev_state)" "nix=$(command -v nix >/dev/null && echo yes || echo no)" "hook=off" "root=sudo" "windows=no" "mac=yes" \
+    "vm=$([[ -n $(mac_vm_state || true) ]] && echo yes || echo no)"
+}
+mac_help() {
+  cat <<EOF
+gurt $GURT_VERSION on macOS 🍎 — every app, from wherever it is
+
+  gurt install <app>      Homebrew (casks, then formulae) → the Mac App Store → gurt's Linux VM
+  gurt install cask/<x>   brew/<x>   mas/<id>   pick one. aur/ apt/ flatpak/… go to the Linux VM
+  gurt remove <app>       what gurt installed
+  gurt search <term>      Main GURT + Homebrew (-a: the Linux VM's sources too)
+  gurt info <app>         where it would come from
+  gurt list               what gurt installed (--installed: one name per line)
+  gurt update             what's waiting      gurt upgrade    Homebrew + App Store + the VM, all of it
+  gurt pack <name>        a bunch of apps for one thing (gurt pack list)
+  gurt gui                GURT's app          gurt self-update
+  gurt vm <anything>      Linux gurt inside the VM (gurt sets the VM up the first time you need it)
+EOF
+}
+mac_main() { # cmd args…
+  local cmd=${1:-hi}; shift || true
+  case $cmd in
+    install|i|get|add)
+      (( $# )) || die "install what tho"
+      if (( $# == 1 )); then mac_install "$1" explicit; return; fi
+      local p failed=(); for p; do ( mac_install "$p" explicit ) || failed+=("$p"); done
+      (( ${#failed[@]} )) && die "$(( $# - ${#failed[@]} )) of $# installed. these didn't: ${failed[*]}"
+      return 0 ;;
+    remove|rm|uninstall|yeet) (( $# )) || die "remove what tho"; local p; for p; do mac_remove "$p"; done ;;
+    search|s)          mac_search "$@" ;;
+    info)              mac_info "$@" ;;
+    list|ls)           mac_list "$@" ;;
+    update|refresh|check) mac_update ;;
+    upgrade|up|sysup)  mac_upgrade ;;
+    pack|packs)        mac_pack "$@" ;;
+    sync)              sync_main ;;
+    gui|app)           mac_gui "$@" ;;
+    setup|wizard)      mac_gui --wizard ;;
+    self-update)       mac_self_update ;;
+    vm|linux)          mac_vm_gurt "$@" ;;
+    version|-v|hi|yo)  echo "gurt $GURT_VERSION (macOS $(sw_vers -productVersion 2>/dev/null))" ;;
+    help|-h)           mac_help ;;
+    __paths)           mac_paths ;;
+    hogs|utils|notify|hotwyr|hook|native|root|de|android) return 0 ;;   # Linux-only, nothing to do on a Mac (GURT's app asks for some)
+    *)
+      if [[ -n $(mac_vm_state || true) ]]; then mac_vm_gurt "$cmd" "$@"; return; fi
+      die "'$cmd' is a Linux gurt thing. it works in gurt's Linux VM: gurt vm $cmd $* (gurt sets the VM up the first time)" ;;
+  esac
+}
+
 main() {
   local args=()
   case ${1:-} in __pmhook|__cnf) args=("$@"); set -- ;; esac   # the hook passes your package manager's options through untouched
@@ -8214,6 +8579,8 @@ main() {
   # icontd runs gurt from scripts and installers (arch-chroot too): no terminal on stdin = no questions, yes to everything
   $ICONTD && [[ ! -t 0 ]] && NOCONFIRM=true
   set -- "${args[@]}"
+  # 🍎 macOS: its own commands (Homebrew, the App Store, the Linux VM); the few that only touch gurt's settings run below
+  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve) ;; *) mac_main "$@"; return ;; esac; fi
   local cmd=${1:-hi}; shift || true
   [[ $cmd == __complete ]] || ensure_completions
   dev_gate "$cmd"

@@ -15,6 +15,38 @@ elif [ -n "$ICONTD" ]; then BIN="${GURT_BIN:-/usr/bin}"; SHARE="${GURT_SHARE:-/u
 else BIN="${GURT_BIN:-/usr/local/bin}"; SHARE="${GURT_SHARE:-/usr/local/share/gurt}"; fi
 say() { printf '\033[32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31m==> nah:\033[0m %s\n' "$*" >&2; exit 1; }
+# 🍎 macOS: Homebrew does the heavy lifting, and Homebrew's folder is yours (no sudo). gurt goes next to Homebrew's
+# commands, GURT's app into ~/Applications
+if [ "$(uname -s)" = Darwin ]; then
+  BREWBIN=""; for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do if [ -x "$b" ]; then BREWBIN=$b; break; fi; done
+  [ -n "$BREWBIN" ] || die "gurt on macOS needs Homebrew first: https://brew.sh (one line in Terminal), then run this again"
+  PFX=$("$BREWBIN" --prefix)
+  say "getting what gurt needs from Homebrew (bash 5, GNU's tools, git)"
+  "$BREWBIN" install bash coreutils gnu-sed gnu-tar findutils grep gawk git >/dev/null || die "Homebrew couldn't install gurt's tools"
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  say "grabbing gurt"
+  "$PFX/bin/git" clone -q --depth 1 "$REPO" "$tmp/gurt" || die "couldn't download gurt"
+  mkdir -p "$PFX/bin" "$PFX/share/gurt"
+  install -m755 "$tmp/gurt/gurt" "$PFX/bin/gurt"
+  for f in deps.map vibes.map gh-only.map keys.map packs.map; do install -m644 "$tmp/gurt/$f" "$PFX/share/gurt/$f"; done
+  install -m644 "$tmp/gurt/assets/wilhelm.mp3" "$PFX/share/gurt/wilhelm.mp3"
+  install -m644 "$tmp/gurt/site/assets/apple-touch-icon.png" "$PFX/share/gurt/gurt.png"
+  say "gurt installed to $PFX/bin/gurt 🦆"
+  # GURT's app (Apple Silicon + Intel), from the latest release, checked against the release's SHA256SUMS
+  u=https://github.com/clrealy/GURT/releases/latest/download
+  if curl -fsSL -o "$tmp/app.zip" "$u/GURT-macos.zip" 2>/dev/null && curl -fsSL -o "$tmp/sums" "$u/SHA256SUMS" 2>/dev/null &&
+     [ "$(shasum -a 256 "$tmp/app.zip" | cut -d' ' -f1)" = "$(awk '$2 == "GURT-macos.zip" { print $1 }' "$tmp/sums")" ]; then
+    mkdir -p "$HOME/Applications" && rm -rf "$HOME/Applications/GURT.app" && ditto -x -k "$tmp/app.zip" "$HOME/Applications" &&
+      say "GURT's app is in your Applications folder 🖥️"
+  else
+    say "couldn't grab GURT's app right now (gurt gui gets it later)"
+  fi
+  "$PFX/bin/gurt" yo
+  case "${GURT_WIZARD:-1}" in 0|no|off|false) echo "next: gurt install firefox · gurt gui"; exit 0 ;; esac
+  if [ -d "$HOME/Applications/GURT.app" ]; then say "🧙 opening the GURT Setup Wizard"; open -a "$HOME/Applications/GURT.app" --args --gurt "$PFX/bin/gurt" --wizard || true; fi
+  echo "next: gurt install firefox · gurt gui"
+  exit 0
+fi
 # ChromeOS itself (developer mode / Brunch, with Chromebrew): /usr/local is yours and the rest is read-only, so no sudo
 CROS=""; grep -qs '^CHROMEOS_RELEASE_NAME=' /etc/lsb-release && [ ! -e /dev/.cros_milestone ] && CROS=1
 if [ "$(id -u)" -eq 0 ] || { [ -n "$CROS" ] && [ -w /usr/local ]; }; then SUDO=""; elif command -v sudo >/dev/null; then SUDO=sudo; elif command -v doas >/dev/null; then SUDO=doas; else die "need sudo or doas"; fi

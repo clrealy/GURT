@@ -248,6 +248,16 @@ gurt runs natively on Windows 10 / 11. Run `GURTSetupWizard.exe` from the [lates
 - **GURT's app is a real Windows app** now (no WSL needed), with every skin. The Windows 11, XP and 95 skins finally get their real fonts 🪟
 - winget installs most apps for your user; Chocolatey needs admin, so Windows asks when one installs. Want a different WSL distro than your default? Set `GURT_WSL_DISTRO=Debian`.
 - Recipes can say what an app is called on Windows: `win_winget=`, `win_scoop=`, `win_choco=`, or `win=no` for Linux-only apps.
+### On macOS 🍎
+
+Get [Homebrew](https://brew.sh), then in Terminal: `curl -fsSL https://gurtproject.org/install.sh | sh`. It puts `gurt` next to Homebrew's commands and GURT's app in your Applications folder (Apple Silicon and Intel), no sudo.
+
+- `gurt install firefox` gets the Mac app: a Homebrew cask first, then a formula (command-line tools), then the Mac App Store when a recipe names one (`mac_mas=<id>`, needs [mas](https://github.com/mas-cli/mas) and you signed in). Main GURT's Flathub recipes find their Mac version on their own (org.gimp.GIMP is the `gimp` cask); recipes can pin it with `mac_cask=` / `mac_brew=`, or say `mac=no`.
+- **Apps that only exist for Linux** go in gurt's Linux VM ([Lima](https://lima-vm.io), Debian, with Linux gurt inside). gurt sets it up the first time you ask for one, in Terminal (it's a few GB, so it asks first). `aur/`, `apt/`, `flatpak/`… always go there, and `gurt vm <anything>` runs Linux gurt in it. Command-line apps work great in there; Linux desktop apps don't get a window on your Mac.
+- `gurt list`, `remove`, `search`, `info`, `update`, `upgrade` (all of Homebrew, App Store apps and the VM) and `pack` work on all of it.
+- gurt runs on macOS's own bash too: it hands itself to Homebrew's bash 5 with GNU's tools (install.sh gets them).
+- GURT's app isn't notarized (that needs a paid Apple account). install.sh and `gurt gui` download it so macOS opens it right away; if you downloaded GURT-macos.zip in a browser, right-click GURT → Open the first time.
+
 ### Linux From Scratch 🐧
 
 LFS has no package manager on purpose, so gurt fills in: it spots LFS (`/etc/lfs-release`) and handles deps itself.

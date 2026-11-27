@@ -1,9 +1,9 @@
 //! sound effects + background music, synthesized live (no audio files), every skin with its own set.
 //! the samples go to paplay / pw-cat / aplay (Windows: its own waveOut API), so the app needs no audio library of its own
 use crate::skin::Skin;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::io::Write;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -19,6 +19,7 @@ pub fn track_name(id: &str) -> &'static str {
     TRACKS.iter().find(|t| t.0 == id).map(|t| t.1).unwrap_or("auto")
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
 fn player() -> Option<Vec<&'static str>> {
     let cands: [&[&str]; 3] = [
         &["paplay", "--raw", "--format=s16le", "--rate=44100", "--channels=1", "--client-name=GURT"],
@@ -33,7 +34,11 @@ fn player() -> Option<Vec<&'static str>> {
 fn music_loop(pcm: &[u8], stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) && winaudio::play(pcm, Some(stop)) {}
 }
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn music_loop(pcm: &[u8], stop: &AtomicBool) {
+    while !stop.load(Ordering::Relaxed) && macaudio::play(pcm, Some(stop)) {}
+}
+#[cfg(all(unix, not(target_os = "macos")))]
 fn music_loop(pcm: &[u8], stop: &AtomicBool) {
     let Some(mut ch) = spawn_player() else { return };
     let Some(mut w) = ch.stdin.take() else { return };
@@ -52,7 +57,62 @@ fn music_loop(pcm: &[u8], stop: &AtomicBool) {
 
 /// can this computer play sound?
 fn can_play() -> bool {
-    cfg!(windows) || player().is_some()
+    #[cfg(any(windows, target_os = "macos"))]
+    return true;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return player().is_some();
+}
+
+/// macOS: afplay (part of macOS) plays a file, so each sound goes in a temporary WAV first
+#[cfg(target_os = "macos")]
+mod macaudio {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    pub fn play(pcm: &[u8], stop: Option<&AtomicBool>) -> bool {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let f = std::env::temp_dir().join(format!("gurt-sound-{}-{}.wav", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let len = pcm.len() as u32;
+        let mut wav = Vec::with_capacity(44 + pcm.len());
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        for v in [16u32] {
+            wav.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [1u16, 1] {
+            wav.extend_from_slice(&v.to_le_bytes()); // PCM, mono
+        }
+        for v in [44100u32, 88200] {
+            wav.extend_from_slice(&v.to_le_bytes()); // rate, bytes per second
+        }
+        for v in [2u16, 16] {
+            wav.extend_from_slice(&v.to_le_bytes()); // block align, bits
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&len.to_le_bytes());
+        wav.extend_from_slice(pcm);
+        if std::fs::write(&f, &wav).is_err() {
+            return false;
+        }
+        let ok = match std::process::Command::new("afplay").arg(&f).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+            Ok(mut ch) => {
+                loop {
+                    match ch.try_wait() {
+                        Ok(None) if stop.is_some_and(|s| s.load(Ordering::Relaxed)) => {
+                            let _ = ch.kill();
+                            let _ = ch.wait();
+                            break;
+                        }
+                        Ok(None) => std::thread::sleep(std::time::Duration::from_millis(30)),
+                        _ => break,
+                    }
+                }
+                true
+            }
+            Err(_) => false,
+        };
+        let _ = std::fs::remove_file(&f);
+        ok
+    }
 }
 
 // ── Windows: waveOut (winmm, part of every Windows). each sound gets its own stream, Windows mixes them ──
@@ -118,7 +178,7 @@ mod winaudio {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn spawn_player() -> Option<Child> {
     let p = player()?;
     Command::new(p[0]).args(&p[1..]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
@@ -606,7 +666,9 @@ impl Sound {
             let Some(buf) = sfx(skin, &name) else { return };
             #[cfg(windows)]
             winaudio::play(&to_pcm(&buf), None);
-            #[cfg(unix)]
+            #[cfg(target_os = "macos")]
+            macaudio::play(&to_pcm(&buf), None);
+            #[cfg(all(unix, not(target_os = "macos")))]
             if let Some(mut ch) = spawn_player() {
                 if let Some(mut w) = ch.stdin.take() {
                     let _ = w.write_all(&to_pcm(&buf));

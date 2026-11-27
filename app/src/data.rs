@@ -72,7 +72,7 @@ pub fn gurt_out(args: &[&str]) -> String {
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn gurt_out_all(args: &[&str]) -> String {
     gurt_cmd()
         .args(args)
@@ -226,6 +226,7 @@ pub struct State {
     pub wsl: bool,
     pub cros: bool,
     pub windows: bool, // native gurt on Windows (gurt.ps1)
+    pub mac: bool,     // gurt on macOS (Homebrew, the App Store, a Linux VM)
     pub nix: bool,
     pub hook: bool,
     pub dev: String,
@@ -662,7 +663,7 @@ pub fn load_state() -> State {
         .filter(|(n, _)| !gurt_keys.contains(n) && !main.iter().any(|a| &a.name == n && gurt_keys.contains(&a.ikey)))
         .collect();
     State {
-        version: g("version"), pm: g("pm"), dirt: g("dirt") == "on", wsl: g("wsl") == "yes", cros: g("cros") == "yes", windows: g("windows") == "yes",
+        version: g("version"), pm: g("pm"), dirt: g("dirt") == "on", wsl: g("wsl") == "yes", cros: g("cros") == "yes", windows: g("windows") == "yes", mac: g("mac") == "yes",
         nix: g("nix") == "yes", hook: g("hook") == "on", dev, unlocks, all_unlocked: all,
         fossonly: strict, notify: notify_on(), vibes: vibes(&repo), packs: packs(&repo), ghonly: ghonly(&repo),
         main, dirtpkgs, installed, outside, cache: g("cache"), repo,
@@ -889,7 +890,24 @@ pub fn doctor() -> Doctor {
     let p = paths();
     Doctor { distro: "Windows".into(), pm: p.get("pm").cloned().unwrap_or_else(|| "?".into()), wsl: false, cros: false, sudo: true, root: String::new(), missing: vec![], notify: false }
 }
-#[cfg(unix)]
+// macOS: Homebrew is all gurt needs; sudo is there, and Homebrew asks for it itself when an app's installer wants it
+#[cfg(target_os = "macos")]
+pub fn doctor() -> Doctor {
+    let p = paths();
+    let v = Command::new("sw_vers").arg("-productVersion").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].iter().any(|b| Path::new(b).exists());
+    Doctor {
+        distro: format!("macOS {v}").trim().to_string(),
+        pm: p.get("pm").cloned().unwrap_or_else(|| "brew".into()),
+        wsl: false,
+        cros: false,
+        sudo: true,
+        root: "sudo".into(),
+        missing: if brew { vec![] } else { vec!["Homebrew".into()] },
+        notify: false,
+    }
+}
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn doctor() -> Doctor {
     let out = gurt_out_all(&["utils", "list"]);
     let missing = out

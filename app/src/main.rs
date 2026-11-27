@@ -57,6 +57,8 @@ fn main() {
     // Windows: gurt is gurt.ps1, where install.ps1 puts it
     #[cfg(windows)]
     let gurt = gurt.or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| std::path::Path::new(&d).join("gurt").join("bin").join("gurt.ps1").to_string_lossy().into_owned()));
+    #[cfg(target_os = "macos")]
+    let gurt = gurt.or_else(|| ["/opt/homebrew/bin/gurt", "/usr/local/bin/gurt"].iter().find(|p| std::path::Path::new(p).exists()).map(|p| p.to_string()));
     let _ = data::GURT.set(gurt.unwrap_or_else(|| "gurt".into()));
     if daemon_mode {
         std::process::exit(daemon::main());

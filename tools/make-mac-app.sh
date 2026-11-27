@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# GURT's app for macOS: GURT.app (one universal binary, Apple Silicon + Intel), zipped as GURT-macos.zip.
+# runs on a Mac (CI's macOS runner): lipo + codesign + ditto are Apple's.
+#   tools/make-mac-app.sh <out-dir> <gurt-app for arm64> <gurt-app for x86_64>
+# not notarized (that needs an Apple Developer ID): install.sh and gurt gui download it with curl, which leaves no
+# quarantine flag, so it opens without Gatekeeper's warning. downloaded by hand in a browser: right-click → Open once
+set -euo pipefail
+out=${1:?out dir}; arm=${2:?arm64 binary}; x86=${3:?x86_64 binary}
+root=$(cd "$(dirname "$0")/.." && pwd)
+ver=$(sed -n 's/^GURT_VERSION="\(.*\)"$/\1/p' "$root/gurt")
+mkdir -p "$out"; out=$(cd "$out" && pwd)
+app="$out/GURT.app"
+rm -rf "$app" "$out/GURT-macos.zip"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+lipo -create -output "$app/Contents/MacOS/gurt-app" "$arm" "$x86"
+cp "$root/app/macos/GURT.icns" "$app/Contents/Resources/GURT.icns"
+cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>GURT</string>
+  <key>CFBundleDisplayName</key><string>GURT</string>
+  <key>CFBundleIdentifier</key><string>org.gurtproject.gurt</string>
+  <key>CFBundleExecutable</key><string>gurt-app</string>
+  <key>CFBundleIconFile</key><string>GURT</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$ver</string>
+  <key>CFBundleVersion</key><string>$ver</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>GURT package</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleTypeExtensions</key><array><string>gurt</string><string>gurtsrc</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
+EOF
+# Apple Silicon only runs signed code: an ad-hoc signature (no Developer ID needed) does it
+codesign --force --deep --sign - "$app"
+( cd "$out" && ditto -c -k --keepParent GURT.app GURT-macos.zip )
+echo "made $out/GURT-macos.zip (GURT $ver, $(lipo -archs "$app/Contents/MacOS/gurt-app"))"
