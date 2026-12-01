@@ -35,6 +35,17 @@ rpm2cpio    apt=rpm2cpio,cpio  dnf=rpm,cpio  pacman=rpm-tools,cpio  zypper=rpm,c
 7zip        apt=7zip  dnf=7zip  pacman=7zip  zypper=7zip  apk=7zip  xbps=7zip  eopkg=p7zip  emerge=app-arch/7zip
 wine        apt=wine  dnf=wine  pacman=wine  zypper=wine  apk=wine  xbps=wine  eopkg=wine  emerge=app-emulation/wine-vanilla
 
+bc          emerge=sys-devel/bc
+bison       emerge=sys-devel/bison
+flex        emerge=sys-devel/flex
+gawk        emerge=sys-apps/gawk
+perl        emerge=dev-lang/perl
+texinfo     emerge=sys-apps/texinfo
+gettext     emerge=sys-devel/gettext
+gperf       emerge=dev-util/gperf
+cpio        emerge=app-alternatives/cpio
+xz          apt=xz-utils  emerge=app-arch/xz-utils
+
 # ── languages ──
 python3     pacman=python  emerge=dev-lang/python
 # python's venv module (Debian splits it out; everyone else ships it with python)
@@ -51,6 +62,8 @@ go          apt=golang-go  dnf=golang  pacman=go  zypper=go  apk=go  xbps=go  em
 nodejs      apt=nodejs,npm  dnf=nodejs,npm  pacman=nodejs,npm  zypper=nodejs-default,npm-default  apk=nodejs,npm  xbps=nodejs  emerge=net-libs/nodejs
 lua         apt=lua5.4  dnf=lua  pacman=lua  zypper=lua54  apk=lua5.4  xbps=lua54  emerge=dev-lang/lua
 
+python3-jinja2  apt=python3-jinja2  dnf=python3-jinja2  pacman=python-jinja  zypper=python3-Jinja2  apk=py3-jinja2  xbps=python3-Jinja2  emerge=dev-python/jinja2
+
 # ── libraries (headers included) ──
 openssl     apt=libssl-dev  dnf=openssl-devel  pacman=openssl  zypper=libopenssl-devel  apk=openssl-dev  xbps=openssl-devel  emerge=dev-libs/openssl
 openssl-cli apt=openssl  dnf=openssl  pacman=openssl  zypper=openssl  apk=openssl  xbps=openssl  emerge=dev-libs/openssl
@@ -66,6 +79,11 @@ x11         apt=libx11-dev  dnf=libX11-devel  pacman=libx11  zypper=libX11-devel
 wayland     apt=libwayland-dev  dnf=wayland-devel  pacman=wayland  zypper=wayland-devel  apk=wayland-dev  xbps=wayland-devel  emerge=dev-libs/wayland
 vulkan      apt=libvulkan-dev  dnf=vulkan-loader-devel  pacman=vulkan-icd-loader  zypper=vulkan-devel  apk=vulkan-loader-dev  xbps=vulkan-loader-devel  emerge=media-libs/vulkan-loader
 dbus        apt=libdbus-1-dev  dnf=dbus-devel  pacman=dbus  zypper=dbus-1-devel  apk=dbus-dev  xbps=dbus-devel  emerge=sys-apps/dbus
+
+libelf      apt=libelf-dev  dnf=elfutils-libelf-devel  pacman=libelf  zypper=libelf-devel  apk=elfutils-dev  xbps=elfutils-devel  emerge=dev-libs/elfutils
+libcap      apt=libcap-dev  dnf=libcap-devel  pacman=libcap  zypper=libcap-devel  apk=libcap-dev  xbps=libcap-devel  emerge=sys-libs/libcap
+libmount    apt=libmount-dev  dnf=libmount-devel  pacman=util-linux-libs  zypper=libmount-devel  apk=util-linux-dev  xbps=libmount-devel  emerge=sys-apps/util-linux
+libcrypt    apt=libcrypt-dev  dnf=libxcrypt-devel  pacman=libxcrypt  zypper=libxcrypt-devel  apk=libxcrypt-dev  xbps=libxcrypt-devel  emerge=sys-libs/libxcrypt
 
 # ── gurt gui: the libraries GURT's window needs (EGL/GL + xkbcommon for X11, wayland-client for Wayland) ──
 # webview apps (python GObject + WebKit2GTK), for recipes that need one

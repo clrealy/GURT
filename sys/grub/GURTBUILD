@@ -1,0 +1,47 @@
+# GRUB from ftp.gnu.org: the boot loader's tools + modules (BIOS and UEFI on x86_64, UEFI on aarch64).
+# installing it updates grub-mkconfig, grub-install and the modules: it never writes a boot loader to your disk.
+# that's grub-install, and it stays your call. your /etc/default/grub and /etc/grub.d stay yours (new ones: .gurt-new).
+# version + checksum are pinned by the sys-update bot after it checks GNU's signature
+pkgname=grub
+pkgver=0
+_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+pkgrel=1
+pkgdesc="GRUB (gnu.org): the boot loader's tools and modules, BIOS + UEFI"
+url="https://www.gnu.org/software/grub/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make bison flex gettext python3 freetype)
+validpgpkeys=()   # the GRUB maintainer's key: added by the sys-update bot from GNU's keyring, checked in its PR
+source=("https://ftp.gnu.org/gnu/grub/grub-$pkgver.tar.xz"
+        "https://ftp.gnu.org/gnu/grub/grub-$pkgver.tar.xz.sig")
+sha256sums=("$_sum" SKIP)
+
+_platforms() { if [[ $CARCH == aarch64 ]]; then echo arm64-efi; else echo i386-pc x86_64-efi; fi; }
+
+prepare() {
+  cd "grub-$pkgver"
+  # grub 2.12's tarball forgot this file (upstream bug #64888); later ones have it
+  [[ -f grub-core/extra_deps.lst ]] || echo 'depends bli part_gpt' > grub-core/extra_deps.lst
+}
+
+build() {
+  local p
+  for p in $(_platforms); do
+    mkdir -p "$srcdir/build-$p" && cd "$srcdir/build-$p"
+    "$srcdir/grub-$pkgver/configure" --prefix=/usr --sysconfdir=/etc --sbindir=/usr/sbin --libdir=/usr/lib \
+      --target="${p%-*}" --with-platform="${p#*-}" --disable-werror
+    make -j"$(nproc)"
+  done
+}
+
+package() {
+  local p
+  for p in $(_platforms); do
+    cd "$srcdir/build-$p"
+    make DESTDIR="$pkgdir" install
+  done
+  rm -f "$pkgdir/usr/share/info/dir"
+}

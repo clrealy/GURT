@@ -634,7 +634,7 @@ install_native() {
 info_get() { awk -v k="$2" 'index($0, k" = ")==1 { print substr($0, length(k)+4) }' "$1"; }
 
 # installed-db keys: main GURT packages use their plain name, foreign ones are "<source>:<name>"
-pkey()   { if [[ $1 == gurt ]]; then echo "$2"; else echo "$1:$2"; fi; }
+pkey()   { if [[ $1 == gurt ]]; then echo "$2"; elif [[ $1 == sys ]]; then echo "sys:$(sys_keyname "$2")"; else echo "$1:$2"; fi; }
 pretty() { if [[ $1 == *:* ]]; then echo "${1%%:*}/${1#*:}"; else echo "$1"; fi; }
 is_installed()  { [[ -f $DB/$1/info ]]; }
 inst_ver()      { local r; r=$(info_get "$DB/$1/info" pkgrel); echo "$(info_get "$DB/$1/info" pkgver)${r:+-$r}"; }
@@ -677,6 +677,7 @@ load_recipe() {
   native="" native_apt="" native_dnf="" native_zypper="" native_pacman="" native_apk="" native_xbps="" native_eopkg=""
   win="" win_winget="" win_scoop="" win_choco=""   # gurt on Windows (gurt.ps1): win=no → Linux-only, else these pins
   aliases=() hidden="" desktop_icon="" secret="" category="" icon=""
+  provides=() core="" sys_kind="" kernel_release="" variants=() validpgpkeys=()   # sys/ recipes (and provides for any)
   arch=() depends=() makedepends=() checkdepends=() source=() noextract=() sums=() SUMALGO=sha256
   local a v fn
   for a in $SUM_ALGOS; do unset "${a}sums" "${a}sums_$CARCH"; done
@@ -731,6 +732,12 @@ load_recipe() {
   if [[ $f == GURTBUILD ]]; then
     [[ -n $pkgdesc ]] || die "pkgdesc is empty"
     [[ $SUMALGO == sha256 ]] || die "GURTBUILDs use sha256sums"
+    if [[ ${GURT_SRC:-} == sys && $pkgver != 0 ]]; then   # (pkgver=0: not pinned yet, sys_install says so)
+      local _i _n; for _i in "${!source[@]}"; do
+        _n=${source[$_i]%%#*}; _n=${_n##*/}
+        case ${source[$_i]} in *.sig|*.sign|*.asc|git+*) ;; http*|ftp*) [[ ${sums[$_i]} != SKIP ]] || die "sys/ recipes pin every download: ${_n} says SKIP" ;; esac
+      done
+    fi
   fi
 }
 
@@ -747,6 +754,11 @@ print_srcinfo() {
   for x in "${makedepends[@]}"; do printf 'makedepends = %s\n' "$x"; done
   for x in "${source[@]}";      do printf 'source = %s\n' "$x"; done
   for x in "${aliases[@]}"; do printf 'alias = %s\n' "$x"; done
+  for x in "${provides[@]}"; do printf 'provides = %s\n' "$x"; done
+  for x in "${variants[@]}"; do printf 'variant = %s\n' "$x"; done
+  case ${core,,} in 1|true|yes) printf 'core = yes\n' ;; esac
+  [[ -n $sys_kind ]] && printf 'sys_kind = %s\n' "$sys_kind"
+  [[ -n $kernel_release ]] && printf 'kernel_release = %s\n' "$kernel_release"
   case ${hidden,,} in 1|true|yes) printf 'hidden = true\n' ;; esac
   case ${desktop_icon,,} in 1|true|yes) printf 'desktop_icon = true\n' ;; esac
   case ${secret,,} in 1|true|yes) printf 'secret = true\n' ;; esac
@@ -823,6 +835,7 @@ unpack() { # file name — makepkg-style: link into srcdir, then extract if it's
   local f=$1 name=$2 n
   ln -sf "$f" "$srcdir/$name"
   for n in "${noextract[@]}"; do [[ $n == "$name" ]] && return 0; done
+  case $name in *.sig|*.sign|*.asc) return 0 ;; esac   # signatures: verify_source_sigs reads them
   extract_any "$f" "$srcdir" || true
 }
 
@@ -857,7 +870,7 @@ fetch_sources() {
           mv "$dest.part" "$dest"
         fi
         verify "$dest" "$sum" "$SUMALGO" || die "${SUMALGO} mismatch on $name — source changed or got tampered with 🚩"
-        [[ $sum == SKIP ]] && warn "$name has no checksum (SKIP)"
+        [[ $sum == SKIP ]] && case $name in *.sig|*.sign|*.asc) ;; *) warn "$name has no checksum (SKIP)" ;; esac
         unpack "$dest" "$name" ;;
       *)  # local file shipped next to the recipe
         [[ -f $startdir/$loc ]] || die "missing local source file: $loc"
@@ -867,6 +880,7 @@ fetch_sources() {
         case $loc in *.tar*|*.tgz|*.zip|*.deb|*.rpm) extract_any "$startdir/$loc" "$srcdir" ;; esac ;;
     esac
   done
+  verify_source_sigs
 }
 
 # write .FILES/.DIRS/.PKGINFO and tar $pkgdir up into a .gurt  (args: work outfile, cwd = pkgdir)
@@ -900,6 +914,7 @@ build_pkg() {
     local src="${GURT_SRC:-}"
     startdir=$rdir srcdir="$work/src" pkgdir="$work/pkg"
     if [[ -f GURTBUILD ]]; then prefix=$GURT_PREFIX; src=${src:-gurt}; else prefix=/usr; src=${src:-aur}; fi
+    [[ $src == sys ]] && prefix=/usr   # the base system lives in /usr
     CHOST="$CARCH-pc-linux-gnu"
     mkdir -p "$srcdir" "$pkgdir"
     export startdir srcdir pkgdir prefix CARCH CHOST
@@ -918,7 +933,7 @@ build_pkg() {
     msg "package()"; cd "$srcdir"; package
 
     cd "$pkgdir"
-    if [[ $RECIPE == GURTBUILD ]] && find . -mindepth 1 ! -type d | sed 's|^\./||' | grep -qv "^${prefix#/}/"; then
+    if [[ $RECIPE == GURTBUILD && ${GURT_SRC:-} != sys ]] && find . -mindepth 1 ! -type d | sed 's|^\./||' | grep -qv "^${prefix#/}/"; then
       warn "this package installs files outside $prefix — could clash with your distro's own packages"
     fi
     local a=any; [[ ${arch[*]} == any ]] || a=$CARCH
@@ -1028,18 +1043,22 @@ install_file() { # file.gurt [reason]
     if [[ -n $sysfiles ]]; then
       sed 's/^/   /' <<<"$sysfiles" | head -n 15 >&2
       rm -rf "$tmp"
-      local hint=""; [[ $src != gurt && $src != aur && $src != file ]] && hint=" — if you really need it, run it in a container instead: gurt install --box $(pretty "$key")"
+      local hint=""; [[ $src != gurt && $src != aur && $src != file && $src != sys ]] && hint=" — if you really need it, run it in a container instead: gurt install --box $(pretty "$key")"
+      [[ $src == sys ]] && hint=" — sys/ replaces a base system no package manager owns (like Linux From Scratch). here $PM owns it"
       die "$(pretty "$key") would overwrite files your distro ($PM) owns ^ — gurt NEVER does that, not even with --force 🛡️$hint"
     fi
   fi
 
   # 2) file conflicts with other gurt packages / stray files
-  local rel owner o conflicts=()
+  local rel owner o conflicts=() sysold=() skind
+  skind=$(info_get "$tmp/.PKGINFO" sys_kind)
   while IFS= read -r rel; do
     [[ -e $R/$rel || -L $R/$rel ]] || continue
     [[ -f $dbd/files ]] && grep -qxF "$rel" "$dbd/files" && continue
     owner=""
     for o in "$DB"/*/files; do grep -qxF "$rel" "$o" && { owner=$(pretty "$(basename "$(dirname "$o")")"); break; }; done
+    # sys/: files no package owns are the old base system it replaces (kept in a backup first)
+    [[ $src == sys && -z $owner ]] && { sysold+=("$rel"); continue; }
     conflicts+=("/$rel  (owned by ${owner:-your distro / not gurt})")
   done < "$tmp/.FILES"
   if (( ${#conflicts[@]} )); then
@@ -1058,11 +1077,25 @@ install_file() { # file.gurt [reason]
   local r; r=$(info_get "$tmp/.PKGINFO" pkgrel)
   msg "installing $(pretty "$key") $(info_get "$tmp/.PKGINFO" pkgver)${r:+-$r}"
   asroot mkdir -p "${R:-/}" "$DB"
-  asroot tar -xzf "$f" -C "${R:-/}" --no-overwrite-dir --keep-directory-symlink \
-    --exclude=./.PKGINFO --exclude=.PKGINFO --exclude=.FILES --exclude=.DIRS
+  if (( ${#sysold[@]} )) && [[ $skind != libc ]]; then   # (libc: gurt-sysswap keeps its own backup)
+    local bk; bk="$R$SYS_STATE/sys-backup/${key//:/_}-replaced-$(date +%Y%m%d%H%M%S)"
+    msg2 "${#sysold[@]} file(s) from the old base system get replaced (a copy is in $bk)"
+    printf '%s\n' "${sysold[@]}" | asroot tar -cf - -C "${R:-/}" -T - 2>/dev/null | { asroot mkdir -p "$bk" && asroot tar -xf - -C "$bk"; }
+  fi
+  if [[ $skind == libc && -z $R ]]; then sys_atomic "$f" "$key" "$(info_get "$tmp/.PKGINFO" pkgver)"
+  else
+    asroot tar -xzf "$f" -C "${R:-/}" --no-overwrite-dir --keep-directory-symlink \
+      --exclude=./.PKGINFO --exclude=.PKGINFO --exclude=.FILES --exclude=.DIRS
+    # sys/: your config files win. the package's version of one you already have goes next to it as .gurt-new
+    local cf; for cf in "${sysold[@]}"; do
+      [[ $cf == etc/* ]] || continue
+      asroot mv -f "$R/$cf" "$R/$cf.gurt-new" && asroot cp -a "$bk/$cf" "$R/$cf" && msg2 "kept your /$cf (the new one is /$cf.gurt-new)"
+    done
+  fi
 
-  # upgrade: drop files the new version no longer ships
-  if [[ -f $dbd/files ]]; then
+  # upgrade: drop files the new version no longer ships (a kernel keeps the one before it, to fall back on)
+  if [[ -f $dbd/files && $skind == kernel ]]; then sys_kernel_keep "$dbd" "$tmp/.FILES" "$(info_get "$tmp/.PKGINFO" kernel_release)"
+  elif [[ -f $dbd/files ]]; then
     LC_ALL=C comm -23 <(LC_ALL=C sort "$dbd/files") "$tmp/.FILES" | while IFS= read -r rel; do
       [[ -n $rel ]] && asroot rm -f -- "$R/$rel"
     done
@@ -1074,6 +1107,7 @@ install_file() { # file.gurt [reason]
   asroot cp "$tmp/.PKGINFO" "$dbd/info"
   asroot cp "$tmp/.FILES"   "$dbd/files"
   asroot cp "$tmp/newdirs"  "$dbd/dirs"
+  [[ $skind == kernel && -z $R ]] && sys_kernel_post "$(info_get "$tmp/.PKGINFO" kernel_release)"
   asroot cp "$tmp/reason"   "$dbd/reason"
   asroot cp "$tmp/pkgfile"  "$dbd/pkgfile"
   rm -rf "$tmp"
@@ -1286,6 +1320,13 @@ remove_pkg() {
     nix:*)     msg "removing $(pretty "$key") from your nix profile"; nix_remove "$name" || warn "nix couldn't remove it (already gone?)"
                asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"; return ;;
   esac
+  local kr=""
+  if [[ $(info_get "$DB/$key/info" core) == yes ]]; then
+    kr=$(info_get "$DB/$key/info" kernel_release)
+    if [[ -n $kr && $kr != "$(uname -r)" && ! -f $DB/$key/kept/$(uname -r) ]] && grep -lxF "provides = linux" "$DB"/*/info 2>/dev/null | grep -vqxF "$DB/$key/info"; then
+      msg2 "$(pretty "$key") isn't the kernel you're running and another one is installed, so it can go"
+    else die "$(pretty "$key") is a core system package: gurt won't remove it, not even with --force 🛡️"; fi
+  fi
   local dbd="$DB/$key" rdeps=()
   mapfile -t rdeps < <(rdeps_of "$key")
   if (( ${#rdeps[@]} )) && ! $FORCE; then die "$(pretty "$key") is needed by: ${rdeps[*]} (use --force to yeet it anyway)"; fi
@@ -1297,6 +1338,15 @@ remove_pkg() {
     if [[ -n $keep ]] && grep -qxF -- "/$rel" <<<"$keep"; then warn "kept /$rel — your distro owns it"; continue; fi
     asroot rm -f -- "$R/$rel"
   done < "$dbd/files"
+  if [[ -d $dbd/kept ]]; then   # a kernel's older releases go with it
+    local kf; for kf in "$dbd"/kept/*; do sys_kernel_drop "$kf"; done
+  fi
+  if [[ -n ${kr:-} ]]; then   # a kernel: its initramfs too, and GRUB's menu stops listing it
+    asroot rm -f -- "$R/boot/initramfs-$kr.img" "$R/boot/initrd.img-$kr"
+    if [[ -z $R && -f /boot/grub/grub.cfg ]] && command -v grub-mkconfig >/dev/null; then
+      { asroot grub-mkconfig -o /boot/grub/grub.cfg.new >/dev/null 2>&1 && asroot mv -f /boot/grub/grub.cfg.new /boot/grub/grub.cfg; } || warn "grub-mkconfig failed: run it yourself so the menu forgets $kr"
+    fi
+  fi
   rm_desktop_icons "$key"
   LC_ALL=C sort -r "$dbd/dirs" | while IFS= read -r rel; do
     [[ -n $rel ]] && asroot rmdir -- "$R/$rel" 2>/dev/null || true
@@ -1534,6 +1584,252 @@ resolve_and_install() { # name reason
   install_file "$BUILT_PKG" "$reason"
 }
 
+# ───────────────────────── 🧱 sys/: the base system (the kernel, glibc, systemd…) ─────────────────────────
+# sys/<name>[:variant] only: never a bare name, never in normal search, because these REPLACE a system's own base
+# (meant for systems where no package manager owns it, like Linux From Scratch). recipes: sys/<name>/GURTBUILD, with
+# version + sha256 pinned by the sys-update bot after it checked upstream's signature. prebuilt .gurt files come from
+# GURT's releases, signed with GURT's release key (sys/release-key.gpg); no prebuilt (or --build) = gurt builds it.
+#   provides=(linux)  what else it counts as for dependencies       core=yes  gurt never removes it
+#   sys_kind=libc     swapped in atomically by gurt-sysswap (static), rolled back if anything fails
+#   sys_kind=kernel   installed next to the running one, boots once, becomes the default after a good boot
+SYS_REL_URL=${GURT_SYS_URL:-https://github.com/clrealy/GURT/releases/download}
+SYS_STATE=${GURT_SYS_STATE:-/var/lib/gurt}
+SYS_BUILD=false   # --build: compile sys/ packages even when there's a prebuilt one
+sys_split() { SYS_NAME=${1%%:*}; SYS_VARIANT=""; [[ $1 == *:* ]] && SYS_VARIANT=${1#*:}; return 0; }
+# a variant's package is <name>-<variant> (the recipe's first variant is plain <name>): linux-gurt:lts = linux-gurt-lts
+sys_keyname() { # name[:variant] → the package name it installs as
+  local n=${1%%:*} v="" first
+  [[ $1 == *:* ]] && v=${1#*:}
+  [[ -n $v ]] || { echo "$n"; return 0; }
+  first=$(sed -n 's/^variants=(\([a-z0-9]*\).*/\1/p' "$GURT_REPO_DIR/sys/$n/GURTBUILD" 2>/dev/null | head -n1)
+  if [[ $v == "$first" ]]; then echo "$n"; else echo "$n-$v"; fi
+}
+sys_unkey() { # linux-gurt-lts → linux-gurt:lts (a package name back to its recipe + variant)
+  local n=$1 b
+  [[ -f $GURT_REPO_DIR/sys/$n/GURTBUILD || $n != *-* ]] && { echo "$n"; return 0; }
+  b=${n%-*}
+  if [[ -f $GURT_REPO_DIR/sys/$b/GURTBUILD ]] && grep -qE "^variants=\(.*\b${n##*-}\b" "$GURT_REPO_DIR/sys/$b/GURTBUILD"; then echo "$b:${n##*-}"
+  else echo "$n"; fi
+}
+sys_newer() { # installed key → the recipe's version-rel, when it's pinned
+  local info v r
+  ensure_repo
+  sys_split "$(sys_unkey "${1#sys:}")"
+  [[ -f $GURT_REPO_DIR/sys/$SYS_NAME/GURTBUILD ]] || return 0
+  info=$(sys_srcinfo "$GURT_REPO_DIR/sys/$SYS_NAME" "$SYS_VARIANT" 2>/dev/null) || return 0
+  v=$(sed -n 's/^pkgver = //p' <<<"$info" | head -n1); r=$(sed -n 's/^pkgrel = //p' <<<"$info" | head -n1)
+  [[ -n $v && $v != 0 ]] && echo "$v${r:+-$r}"
+  return 0
+}
+sys_srcinfo() { ( cd "$1" && export GURT_VARIANT=${2:-} GURT_SRC=sys && load_recipe && print_srcinfo ); }   # dir variant
+sys_provided() { # name → an installed package is it, or provides it
+  is_installed "sys:$1" && return 0
+  local f; for f in "$DB"/*/info; do grep -qxF "provides = $1" "$f" && return 0; done
+  return 1
+}
+sys_install() { # name[:variant] reason
+  local reason=${2:-explicit} rdir info name ver rel key f d
+  sys_split "$(sys_unkey "$1")"
+  [[ $SYS_NAME =~ ^[a-z0-9][a-z0-9._+-]*$ ]] || die "bad sys/ name: $SYS_NAME"
+  [[ -z $SYS_VARIANT || $SYS_VARIANT =~ ^[a-z0-9]+$ ]] || die "bad variant: $SYS_VARIANT"
+  ensure_repo
+  rdir="$GURT_REPO_DIR/sys/$SYS_NAME"
+  [[ -f $rdir/GURTBUILD ]] || die "there's no sys/$SYS_NAME (gurt search sys/ lists them)"
+  info=$(mktemp "${TMPDIR:-/tmp}/gurt-sysinfo.XXXXXX")
+  sys_srcinfo "$rdir" "$SYS_VARIANT" > "$info" || { rm -f "$info"; die "couldn't read sys/$SYS_NAME's recipe"; }
+  name=$(info_get "$info" pkgname); ver=$(info_get "$info" pkgver); rel=$(info_get "$info" pkgrel)
+  if [[ -z $ver || $ver == 0 ]]; then rm -f "$info"; die "sys/$1 isn't pinned to a release yet: the sys-update bot pins it after checking upstream's signature"; fi
+  key="sys:$name"
+  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver-$rel"; then
+    [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"
+    rm -f "$info"; return 0
+  fi
+  if [[ $reason == explicit ]]; then
+    warn "sys/ is the base system: $name $ver replaces what your system has$([[ $(info_get "$info" core) == yes ]] && echo ", and gurt won't remove it afterwards")"
+    ask "install sys/$name $ver-$rel?" || { rm -f "$info"; die "aborted, no cap"; }
+  fi
+  for d in $(info_get "$info" depends); do
+    sys_provided "${d#sys/}" && continue
+    if [[ -f $GURT_REPO_DIR/sys/${d#sys/}/GURTBUILD ]]; then msg2 "$name needs sys/${d#sys/}"; sys_install "${d#sys/}" dep
+    else install_any "$d" dep; fi
+  done
+  local pre=1
+  if ! $SYS_BUILD; then f=$(sys_prebuilt "$name" "$ver" "$rel") && pre=0 || pre=$?; fi
+  (( pre == 3 )) && { rm -f "$info"; die "🚩 the prebuilt sys/$name $ver-$rel isn't signed by GURT's release key — not installing it (and not quietly building it instead either)"; }
+  if (( pre != 0 )); then
+    msg "building sys/$name $ver from source"
+    # shellcheck disable=SC2207
+    for d in $(info_get "$info" makedepends); do NATIVE_Q+=($(map_dep "$d")); done
+    flush_native
+    GURT_VARIANT=$SYS_VARIANT GURT_SRC=sys build_pkg "$rdir" "$GURT_CACHE/pkg"; f=$BUILT_PKG
+  fi
+  rm -f "$info"
+  install_file "$f" "$reason"
+}
+# the prebuilt one from GURT's releases: tag sys-<name>-<ver>-<rel>, file <name>-<ver>-<rel>-<arch>.gurt + .sig,
+# signed with GURT's release key. none = 1 (build it), a bad signature = 3 (stop, never a quiet fallback)
+sys_prebuilt() { # name ver rel → path
+  local kr="$GURT_REPO_DIR/sys/release-key.gpg" a w file
+  a=$(uname -m); file="$1-$2-$3-$a.gurt"
+  [[ -f $kr ]] || { msg2 "no prebuilt sys/ packages yet (GURT's release key isn't in the repo), so from source" >&2; return 1; }
+  w=$(mktemp -d "${TMPDIR:-/tmp}/gurt-sys.XXXXXX")
+  msg2 "getting the prebuilt $file" >&2
+  if ! download "$SYS_REL_URL/sys-$1-$2-$3/$file" "$w/$file" 2>/dev/null || ! download "$SYS_REL_URL/sys-$1-$2-$3/$file.sig" "$w/$file.sig" 2>/dev/null; then
+    rm -rf "$w"; msg2 "nothing prebuilt for $a" >&2; return 1
+  fi
+  need_tool gpgv "checking the signature"
+  if ! gpgv --keyring "$kr" "$w/$file.sig" "$w/$file" >/dev/null 2>&1; then
+    rm -rf "$w"; return 3   # sys_install stops: a bad signature is never a quiet fallback
+  fi
+  msg2 "signature ok 🔏 (GURT's release key)" >&2
+  mkdir -p "$GURT_CACHE/sys" && mv -f "$w/$file" "$GURT_CACHE/sys/$file"; rm -rf "$w"
+  echo "$GURT_CACHE/sys/$file"
+}
+# glibc: a broken libc means nothing dynamic runs anymore (bash included), so gurt-sysswap does the swap. it's static
+# and ships inside the libc package: it checks the new loader runs programs BEFORE touching anything, swaps each file
+# in with rename(2), checks again, and puts everything back if any of that fails
+sys_atomic() { # file.gurt key version
+  local f=$1 key=$2 st bk h a ld rc=0 cur
+  a=$(uname -m)
+  # never an older C library: every program built for the newer one would stop working
+  cur=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{ print $2 }')
+  if [[ -n $cur && -n ${3:-} ]] && vnewer "$3" "$cur" && ! $FORCE; then die "glibc $3 is older than the $cur you have: programs built for $cur would break. not installing it"; fi
+  case $a in x86_64) ld=usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 ;; aarch64) ld=usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 ;; *) die "no atomic libc install for $a" ;; esac
+  asroot mkdir -p "$SYS_STATE/sys-backup"
+  st=$(asroot mktemp -d "$SYS_STATE/sys-stage.XXXXXX"); bk="$SYS_STATE/sys-backup/${key//:/_}-$(date +%Y%m%d%H%M%S)"
+  asroot tar -xzf "$f" -C "$st" --exclude=./.PKGINFO --exclude=.PKGINFO --exclude=.FILES --exclude=.DIRS
+  tar -xzOf "$f" .FILES | asroot tee "$st/.gurt-manifest" >/dev/null
+  h="$st/usr/lib/gurt/gurt-sysswap"
+  asroot test -x "$h" || { asroot rm -rf -- "$st"; die "this libc package has no gurt-sysswap, so it can't be installed safely"; }
+  msg2 "swapping the C library in atomically (gurt-sysswap: checks first, rolls back on any failure)"
+  asroot "$h" --root / --stage "$st" --manifest "$st/.gurt-manifest" --backup "$bk" \
+    --preflight "$st/$ld" "$st/${ld%/*}" --verify /usr/bin/true --verify "/bin/sh -c true" --verify "/usr/bin/env true" || rc=$?
+  asroot rm -rf -- "$st"
+  case $rc in
+    0) asroot ldconfig 2>/dev/null || true
+       ls -1d "$SYS_STATE/sys-backup/${key//:/_}"-* 2>/dev/null | sort | head -n -2 | while IFS= read -r x; do asroot rm -rf -- "$x"; done ;;
+    2) die "the new C library didn't pass its check, so nothing was changed 🛡️" ;;
+    3) die "the new C library broke something after the swap, so gurt put the old one back 🛡️ (nothing changed)" ;;
+    *) die "💀 gurt-sysswap couldn't finish (exit $rc). the old files are in $bk: boot a rescue system and copy them back" ;;
+  esac
+}
+# the kernel: its files are all new (vmlinuz-<release>, /usr/lib/modules/<release>), GRUB boots it ONCE, and a small
+# service makes it the default after a boot that got all the way up. it didn't come up? the next boot is the old one
+sys_kernel_post() { # kernel release (6.12.9-gurt)
+  local k=$1 cfg=/boot/grub/grub.cfg entry cur
+  command -v depmod >/dev/null && { asroot depmod -a "$k" || warn "depmod had problems"; }
+  if command -v dracut >/dev/null; then asroot dracut --force "/boot/initramfs-$k.img" "$k" || warn "dracut couldn't make the initramfs"
+  elif command -v update-initramfs >/dev/null; then asroot update-initramfs -c -k "$k" || warn "update-initramfs couldn't make the initramfs"
+  elif command -v mkinitcpio >/dev/null; then asroot mkinitcpio -k "$k" -g "/boot/initramfs-$k.img" || warn "mkinitcpio couldn't make the initramfs"
+  else msg2 "no initramfs tool here: linux-gurt has the usual disk + filesystem drivers built in, so it boots without one (not from LUKS or LVM)"; fi
+  if [[ ! -f $cfg ]] || ! command -v grub-mkconfig >/dev/null; then
+    warn "no GRUB here ($cfg): add /boot/vmlinuz-$k to your boot loader yourself"; return 0
+  fi
+  sys_grub_saved
+  if ! { asroot grub-mkconfig -o "$cfg.new" >/dev/null 2>&1 && asroot mv -f "$cfg.new" "$cfg"; }; then
+    asroot rm -f "$cfg.new"; warn "grub-mkconfig failed, so your boot menu is unchanged"; return 1
+  fi
+  entry=$(sys_grub_entry "$k" "$cfg"); cur=$(sys_grub_entry "$(uname -r)" "$cfg")
+  [[ -n $entry ]] || { warn "$k isn't in GRUB's menu (grub-mkconfig didn't find /boot/vmlinuz-$k?)"; return 1; }
+  [[ -n $cur ]] && asroot grub-set-default "$cur"
+  asroot grub-reboot "$entry"
+  asroot mkdir -p "$SYS_STATE"; printf '%s\t%s\n' "$k" "$entry" | asroot tee "$SYS_STATE/kernel-pending" >/dev/null
+  sys_kernel_ok_unit
+  msg "🐧 $k boots once on your next restart. it becomes the default after that boot works (it didn't? restart again: you're back on $(uname -r))"
+}
+# a kernel upgrade keeps the release before it (its file list goes in kept/<release>): that's what GRUB falls back
+# to if the new one doesn't boot. older kept ones go, except the one you're running
+sys_kernel_keep() { # dbd new-.FILES new-release
+  local d=$1 old f
+  old=$(info_get "$d/info" kernel_release)
+  if [[ -z $old || $old == "$3" ]]; then   # same release (a rebuild): the usual upgrade
+    LC_ALL=C comm -23 <(LC_ALL=C sort "$d/files") <(LC_ALL=C sort "$2") | while IFS= read -r f; do [[ -n $f ]] && asroot rm -f -- "$R/$f"; done
+    return 0
+  fi
+  asroot mkdir -p "$d/kept"
+  LC_ALL=C comm -23 <(LC_ALL=C sort "$d/files") <(LC_ALL=C sort "$2") | asroot tee "$d/kept/$old" >/dev/null
+  msg2 "keeping $old to fall back on"
+  printf '%s\n' "$d"/kept/* | sort -rV | tail -n +2 | while IFS= read -r f; do
+    [[ ${f##*/} == "$(uname -r)" ]] || sys_kernel_drop "$f"
+  done
+}
+sys_kernel_drop() { # kept/<release> → its files, modules and initramfs are gone
+  local k=${1##*/} f
+  msg2 "removing the old kernel $k"
+  while IFS= read -r f; do [[ -n $f ]] && asroot rm -f -- "$R/$f"; done < "$1"
+  asroot rm -rf -- "$R/usr/lib/modules/$k"
+  asroot rm -f -- "$R/boot/initramfs-$k.img" "$R/boot/initrd.img-$k" "$1"
+}
+sys_grub_saved() { # GRUB_DEFAULT=saved, so "boot once" + "make it the default" work (the old file is kept as .gurt-old)
+  local d=/etc/default/grub
+  [[ -f $d ]] && grep -qE '^GRUB_DEFAULT=["'"'"']?saved' "$d" && return 0
+  [[ -f $d ]] && asroot cp -n "$d" "$d.gurt-old"
+  if [[ -f $d ]] && grep -q '^GRUB_DEFAULT=' "$d"; then asroot sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' "$d"
+  else echo 'GRUB_DEFAULT=saved' | asroot tee -a "$d" >/dev/null; fi
+  msg2 "GRUB now boots the saved entry (GRUB_DEFAULT=saved; your old $d is $d.gurt-old)"
+}
+sys_grub_entry() { # kernel release, grub.cfg → its menu entry id (submenu>entry), not the recovery one
+  awk -v k="$1" '
+    function id(l) { if (match(l, /\$menuentry_id_option '\''[^'\'']+'\''/)) { s = substr(l, RSTART, RLENGTH); sub(/^[^'\'']*'\''/, "", s); sub(/'\''$/, "", s); return s } return "" }
+    /^submenu / { sm = id($0); next }
+    /^menuentry / { sm = "" }
+    /^[ \t]*menuentry / && index($0, k) && $0 !~ /recovery/ { e = id($0); if (e != "") { print (sm != "" && $0 ~ /^[ \t]/ ? sm ">" e : e); exit } }' "$2"
+}
+sys_kernel_ok_unit() {
+  local u=/etc/systemd/system/gurt-kernel-ok.service s=/usr/lib/gurt/gurt-kernel-ok
+  asroot mkdir -p /usr/lib/gurt /etc/systemd/system/multi-user.target.wants
+  printf '%s\n' '#!/bin/sh' '# gurt: the new kernel booted all the way up, so it becomes the default' \
+    "f=$SYS_STATE/kernel-pending" '[ -f "$f" ] || exit 0' 'k=$(cut -f1 "$f"); e=$(cut -f2 "$f")' \
+    '[ "$(uname -r)" = "$k" ] || exit 0' 'grub-set-default "$e" && rm -f "$f"' | asroot tee "$s" >/dev/null
+  asroot chmod 755 "$s"
+  printf '%s\n' '[Unit]' 'Description=gurt: make the new kernel the default once it has booted fine' 'After=multi-user.target' '' \
+    '[Service]' 'Type=oneshot' "ExecStart=$s" '' '[Install]' 'WantedBy=multi-user.target' | asroot tee "$u" >/dev/null
+  asroot ln -sf "$u" /etc/systemd/system/multi-user.target.wants/gurt-kernel-ok.service
+}
+sys_search() { # [term]
+  local d n desc found=0
+  ensure_repo
+  for d in "$GURT_REPO_DIR"/sys/*/; do
+    [[ -f $d/GURTBUILD ]] || continue
+    n=$(basename "$d"); desc=$(sed -n 's/^pkgdesc="\(.*\)"$/\1/p' "$d/GURTBUILD" | head -n1)
+    [[ -z ${1:-} || ${n,,} == *"${1,,}"* || ${desc,,} == *"${1,,}"* ]] || continue
+    printf 'sys/%s\n    %s\n' "$n" "$desc"; found=1
+  done
+  (( found ))
+}
+# a recipe's .sig / .sign / .asc sources check the file they're for (kernel.org signs the .tar inside the .tar.xz),
+# and the signer has to be one of the recipe's validpgpkeys. the keys come with the recipe (keys/*.gpg)
+verify_source_sigs() {
+  local s name sigs=() target w st fpr k ok
+  for s in "${source[@]}"; do
+    if [[ $s == *::* ]]; then name=${s%%::*}; else name=${s%%#*}; name=${name##*/}; fi
+    case $name in *.sig|*.sign|*.asc) sigs+=("$name") ;; esac
+  done
+  (( ${#sigs[@]} )) || return 0
+  (( ${#validpgpkeys[@]} )) || die "$pkgname has signatures but no validpgpkeys"
+  need_tool gpgv "checking source signatures"
+  w=$(mktemp -d "${TMPDIR:-/tmp}/gurt-sig.XXXXXX")
+  cat "$startdir"/keys/*.gpg > "$w/kr.gpg" 2>/dev/null || true
+  [[ -s $w/kr.gpg ]] || { rm -rf "$w"; die "$pkgname has no signing keys next to its recipe (keys/*.gpg)"; }
+  for s in "${sigs[@]}"; do
+    target=${s%.*}
+    if [[ ! -f $SRCDEST/$target ]]; then
+      for k in xz gz bz2 zst; do
+        [[ -f $SRCDEST/$target.$k ]] || continue
+        case $k in xz) xz -dc ;; gz) gzip -dc ;; bz2) bzip2 -dc ;; zst) zstd -dc ;; esac < "$SRCDEST/$target.$k" > "$w/$target"; break
+      done
+      [[ -f $w/$target ]] || { rm -rf "$w"; die "$s is a signature for $target, which isn't one of the sources"; }
+      target="$w/$target"
+    else target="$SRCDEST/$target"; fi
+    st=$(gpgv --status-fd 1 --keyring "$w/kr.gpg" "$SRCDEST/$s" "$target" 2>/dev/null) || { rm -rf "$w"; die "🚩 BAD or unknown signature on ${target##*/} — not building it"; }
+    fpr=$(awk '$2 == "VALIDSIG" { print $NF; exit }' <<<"$st")
+    ok=0; for k in "${validpgpkeys[@]}"; do [[ ${k// /} == "$fpr" ]] && ok=1; done
+    (( ok )) || { rm -rf "$w"; die "🚩 ${target##*/} is signed by $fpr, who isn't in $pkgname's validpgpkeys"; }
+    msg2 "signature ok 🔏 ${target##*/} ($fpr)"
+  done
+  rm -rf "$w"
+}
+
 install_any() { # spec reason
   local spec=$1 reason=${2:-explicit} src name
   if [[ $spec == */* ]]; then src=$(norm_src "${spec%%/*}"); name=${spec#*/}; else src=gurt; name=$spec; fi
@@ -1552,6 +1848,7 @@ install_any() { # spec reason
   case $src in
     gurt) ensure_repo; PKG_TREE=packages TREE_SRC=gurt resolve_and_install "$name" "$reason" ;;
     dirt) dirt_install "$name" "$reason" ;;
+    sys)  sys_install "$name" "$reason" ;;
     git)  local u; u=$(info_get "$DB/git:$name/info" outsource_url 2>/dev/null)
           [[ -n $u ]] || die "git/ packages come from a url: gurt outsource https://github.com/user/repo"
           outsource_install "$u" "$reason" ;;
@@ -1587,6 +1884,7 @@ norm_src() {
   case ${1,,} in
     gurt|main)                      echo gurt ;;
     dirt)                           echo dirt ;;
+    sys|base|system)                echo sys ;;
     git|outsource)                  echo git ;;
     gh|github)                      echo gh ;;
     pip|pypi|python)                echo pip ;;
@@ -6069,7 +6367,7 @@ cmd_import() {
 # ───────────────────────── tab completion helper ─────────────────────────
 # gurt __complete installed|available|commands  (used by the bash/zsh/fish completions)
 # ── 🧹 gurt cache: what gurt's downloads + builds take up, and clean them ──
-CACHE_JUNK="sources pkg aur downloads foreign outsource logs index"   # all of it comes back by itself when needed
+CACHE_JUNK="sources pkg aur downloads foreign outsource logs index sys"   # all of it comes back by itself when needed
 cmd_cache() { # [clean [--all]]
   local d sz tot=0 k
   case ${1:-} in
@@ -6118,11 +6416,13 @@ cmd_complete() {
   case ${1:-} in
     installed) for d in "$DB"/*/; do [[ -d $d ]] && pretty "$(basename "$d")"; done ;;
     available) for f in "$GURT_REPO_DIR"/packages/*/.gurtinfo; do [[ -f $f ]] || continue
-                 info_get "$f" pkgname; awk -F' = ' '$1=="alias"{print $2}' "$f"; done ;;
+                 info_get "$f" pkgname; awk -F' = ' '$1=="alias"{print $2}' "$f"; done
+               for f in "$GURT_REPO_DIR"/sys/*/GURTBUILD; do d=${f%/GURTBUILD}; echo "sys/${d##*/}"
+                 sed -n 's/^variants=(\([^)]*\)).*/\1/p' "$f" | head -n1 | tr ' ' '\n' | sed "/^$/d; s|^|sys/${d##*/}:|"; done ;;
     commands)  printf '%s\n' sync search info install update upgrade self-update uninstall remove autoremove list files owns lottery sysup \
                  build add srcinfo checksum new repo dirt gui de outsource undo rollback hold unhold export import completions doctor version help yo \
                  convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack ;;
-    sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew dirt ;;
+    sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew dirt sys ;;
   esac
   return 0
 }
@@ -6543,6 +6843,7 @@ cmd_search() { # [-a] [src/]term
       [[ ${term,,} == like\ * || ${term,,} == alternative* ]] || search_main "$term" || true
     else search_main "$term" && found=1; fi
   elif [[ $src == dirt ]]; then dirt_on || die "DIRT is off 🔒 (gurt dirt on — 18+ only)"; PKG_TREE=dirt TREE_SRC=dirt search_main "$term" && found=1
+  elif [[ $src == sys ]]; then sys_search "$term" && found=1
   else search_foreign "$src" "$term" && found=1; fi
   (( found )) || { echo "nothing matched '$term' 😔 womp womp"; [[ $src == gurt ]] && ! $ALLSRC && echo "try: gurt search -a $term   (searches aur, apt, dnf, zypper, pacman, apk, xbps, eopkg, gentoo too)"; return 1; }
 }
@@ -6569,6 +6870,13 @@ cmd_info() {
       ensure_flatpak; local id; id=$(flatpak_resolve "$name"); [[ -n $id ]] || die "nothing on Flathub matches '$name'"
       key="flatpak:$id"; flatpak remote-info "$FP_SCOPE" flathub "$id" 2>/dev/null || flatpak remote-info flathub "$id" 2>/dev/null || die "couldn't get info for $id" ;;
     gh) gh_info "$name" ;;
+    sys)
+      ensure_repo; sys_split "$(sys_unkey "$name")"
+      [[ -f $GURT_REPO_DIR/sys/$SYS_NAME/GURTBUILD ]] || die "there's no sys/$SYS_NAME (gurt search sys/ lists them)"
+      sys_srcinfo "$GURT_REPO_DIR/sys/$SYS_NAME" "$SYS_VARIANT" | awk -F' = ' '$1 != "source" { printf "%-14s: %s\n", $1, substr($0, length($1)+4) }'
+      key="sys:$(sys_keyname "$SYS_NAME${SYS_VARIANT:+:$SYS_VARIANT}")"
+      is_installed "$key" && printf '%-14s: %s\n' installed "$(inst_ver "$key")"
+      return 0 ;;
     appimage)
       local w; w=$(appimagehub_rows | awk -F'\t' -v n="${name,,}" 'tolower($1) == n { print; exit }')
       [[ -n $w ]] || die "AppImageHub has no app called $name"
@@ -6668,6 +6976,7 @@ find_outdated() {
     if is_held "$k"; then msg2 "$(pretty "$k") is held 📌 skipping"; continue; fi
     case $src in
       gurt) is_gurt_pkg "$name" && new=$(repo_ver "$name") ;;
+      sys)  new=$(sys_newer "$k") ;;
       dirt) if PKG_TREE=dirt is_gurt_pkg "$name"; then new=$(PKG_TREE=dirt repo_ver "$name"); fi ;;
       aur)  dir=$(aur_clone "$name" 2>/dev/null) && new=$(aur_srcinfo_ver "$dir/.SRCINFO") ;;
       flatpak|snap|nix|brew|box-*|distro) ;;   # they update themselves (distro: with your system updates) (see upgrade_containers, system_upgrade)
@@ -6704,7 +7013,7 @@ refresh_all() {
   fi
   sync_main
   for s in $(used_sources); do
-    [[ $s == distro || $s == aur || $s == flatpak || $s == snap || $s == nix || $s == gh || $s == brew || $s == appimage || $s == pip || $s == npm || $s == cargo || $s == git || $s == dirt || $s == file || $s == box-* ]] && continue
+    [[ $s == distro || $s == aur || $s == flatpak || $s == snap || $s == nix || $s == gh || $s == brew || $s == appimage || $s == pip || $s == npm || $s == cargo || $s == git || $s == dirt || $s == sys || $s == file || $s == box-* ]] && continue
     ( sync_source "$s" ) || warn "couldn't refresh $s, skipping"
   done
   mkdir -p "$GURT_CACHE" && touch "$stamp"
@@ -7892,6 +8201,7 @@ main() {
       --no-system)    NO_SYSTEM=true ;;
       --quiet-yeet)   QUIET_YEET=true ;;
       --keep)         KEEP=true ;;
+      --build)        SYS_BUILD=true ;;
       --no-sign|--nosign) NOSIGN=true ;;
       --root)         shift; GURT_ROOT=${1:?--root needs a dir}; R="${GURT_ROOT%/}"; DB="$R/var/lib/gurt/local" ;;
       --root=*)       GURT_ROOT=${1#*=}; R="${GURT_ROOT%/}"; DB="$R/var/lib/gurt/local" ;;

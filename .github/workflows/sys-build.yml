@@ -1,0 +1,122 @@
+name: sys-build
+# builds the prebuilt sys/ packages that aren't released yet (x86_64 + aarch64), signs them with GURT's release key
+# (the GURT_SIGNING_KEY secret, same as gurt's own releases) and puts each on its own release:
+#   tag sys-<name>-<ver>-<rel>, files <name>-<ver>-<rel>-<arch>.gurt + .sig
+# they're prereleases and never "latest", so install.sh and the app's download keep finding gurt's own release.
+# gurt checks every download against sys/release-key.gpg: when that file is missing (or old), this opens a PR adding it.
+on:
+  push:
+    branches: [main]
+    paths: ["sys/**", ".github/workflows/sys-build.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency: { group: sys-build, cancel-in-progress: false }
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          rows=()
+          for d in sys/*/; do
+            [ -f "$d/GURTBUILD" ] || continue
+            r=$(basename "$d")
+            vs=$(sed -n 's/^variants=(\([^)]*\)).*/\1/p' "$d/GURTBUILD" | head -n1); vs=${vs:-"-"}
+            for v in $vs; do
+              [ "$v" = "-" ] && v=""
+              info=$(GURT_SRC=sys GURT_VARIANT=$v ./gurt srcinfo "$d")
+              n=$(sed -n 's/^pkgname = //p' <<<"$info"); ver=$(sed -n 's/^pkgver = //p' <<<"$info"); rel=$(sed -n 's/^pkgrel = //p' <<<"$info")
+              [ "$ver" = 0 ] && { echo "sys/$r${v:+:$v}: not pinned yet, skipping"; continue; }
+              tag="sys-$n-$ver-$rel"
+              have=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[].name' 2>/dev/null || true)
+              for a in x86_64 aarch64; do
+                if grep -qxF "$n-$ver-$rel-$a.gurt.sig" <<<"$have"; then echo "$tag ($a) is out already"; continue; fi
+                runner=ubuntu-24.04; [ $a = aarch64 ] && runner=ubuntu-24.04-arm
+                rows+=("{\"recipe\":\"$r\",\"variant\":\"$v\",\"name\":\"$n\",\"ver\":\"$ver\",\"rel\":\"$rel\",\"arch\":\"$a\",\"runner\":\"$runner\"}")
+              done
+            done
+          done
+          m=$(IFS=,; echo "[${rows[*]}]")
+          echo "to build: $m"
+          echo "matrix={\"include\":$m}" >> "$GITHUB_OUTPUT"
+          echo "any=$([ ${#rows[@]} -gt 0 ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.any == 'yes'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.name }} ${{ matrix.ver }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential bc bison flex perl python3 cpio xz-utils zstd gpgv libssl-dev libelf-dev \
+            gawk texinfo gettext libfreetype-dev meson ninja-build gperf pkg-config python3-jinja2 python3-pyelftools \
+            libcap-dev libmount-dev libcrypt-dev rsync kmod
+      - name: build sys/${{ matrix.recipe }}${{ matrix.variant && format(':{0}', matrix.variant) || '' }}
+        env: { GURT_SRC: sys, GURT_VARIANT: "${{ matrix.variant }}" }
+        run: |
+          mkdir -p out
+          ./gurt build "sys/${{ matrix.recipe }}" out
+          f="out/${{ matrix.name }}-${{ matrix.ver }}-${{ matrix.rel }}-${{ matrix.arch }}.gurt"
+          [ -f "$f" ] || { echo "::error::expected $f"; ls out; exit 1; }
+      - name: sign it
+        env: { KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
+        run: |
+          [ -n "$KEY" ] || { echo "::warning::no GURT_SIGNING_KEY secret: built, but nothing gets released"; exit 0; }
+          mkdir -p "$HOME/.local/share/gurt" && echo "$KEY" | base64 -d | tar xzf - -C "$HOME/.local/share/gurt"
+          chmod -R go-rwx "$HOME/.local/share/gurt/signing"
+          for f in out/*.gurt; do
+            gpg --homedir "$HOME/.local/share/gurt/signing/gnupg" --batch --pinentry-mode loopback --passphrase '' --detach-sign -o "$f.sig" "$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sys-${{ matrix.name }}-${{ matrix.ver }}-${{ matrix.rel }}-${{ matrix.arch }}
+          path: out/*
+          retention-days: 7
+
+  release:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: built, pattern: "sys-*" }
+      - name: release what got built + signed
+        run: |
+          [ -n "$KEY" ] || { echo "::warning::no GURT_SIGNING_KEY secret, so no releases"; exit 0; }
+          for d in built/*/; do
+            ls "$d"/*.sig >/dev/null 2>&1 || continue
+            tag=$(basename "$d"); tag=${tag%-x86_64}; tag=${tag%-aarch64}
+            gh release view "$tag" >/dev/null 2>&1 ||
+              gh release create "$tag" --prerelease --latest=false --title "$tag" \
+                --notes "GURT's prebuilt ${tag#sys-} for \`gurt install sys/...\`, signed with GURT's release key (sys/release-key.gpg). gurt checks the signature before installing it."
+            gh release upload "$tag" --clobber "$d"/*
+          done
+      - name: GURT's release key in the repo (so gurt trusts these)
+        run: |
+          [ -n "$KEY" ] || exit 0
+          mkdir -p "$HOME/.local/share/gurt" && echo "$KEY" | base64 -d | tar xzf - -C "$HOME/.local/share/gurt"
+          gpg --homedir "$HOME/.local/share/gurt/signing/gnupg" --batch --export --export-options export-minimal > key.gpg
+          if [ -f sys/release-key.gpg ] && cmp -s key.gpg sys/release-key.gpg; then exit 0; fi
+          git config user.name "gurt-sys-bot"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B bot/sys-release-key && cp key.gpg sys/release-key.gpg && git add sys/release-key.gpg
+          git commit -q -m "sys/: GURT's release key, so gurt installs the signed prebuilt packages"
+          git push -q --force origin bot/sys-release-key
+          gh pr list --head bot/sys-release-key --state open --json number -q '.[].number' | grep -q . ||
+            gh pr create --base main --head bot/sys-release-key --title "sys/: add GURT's release key" \
+              --body "gurt only installs prebuilt sys/ packages whose signature checks out against \`sys/release-key.gpg\`. This adds the public half of the GURT_SIGNING_KEY secret (fingerprint: \`$(gpg --show-keys --with-colons key.gpg | awk -F: '/^fpr/ { print $10; exit }')\`). Until it's merged, gurt builds sys/ packages from source."

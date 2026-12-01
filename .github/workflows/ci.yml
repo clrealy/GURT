@@ -15,6 +15,13 @@ jobs:
         run: shellcheck -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh
       - name: lint recipes
         run: ./tools/lint.sh
+      - name: sys/ recipes (every variant parses, pinned ones pin every download, local files' sums are current)
+        run: |
+          python3 tools/sys-bump.py --check
+          for d in sys/*/; do
+            vs=$(sed -n 's/^variants=(\([^)]*\)).*/\1/p' "$d/GURTBUILD" | head -n1)
+            for v in ${vs:--}; do [ "$v" = - ] && v=""; GURT_SRC=sys GURT_VARIANT=$v ./gurt srcinfo "$d" > /dev/null || { echo "::error::sys/$(basename "$d")${v:+:$v} doesn't parse"; exit 1; }; done
+          done
       - name: packs.map (every app in a pack is a Main GURT recipe)
         run: |
           bad=0

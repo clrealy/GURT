@@ -1,0 +1,26 @@
+name: sys-update
+# every week: is there a newer kernel / glibc / coreutils / bash / util-linux / systemd / grub upstream?
+# the bot checks each one's signature, pins the version + sha256 into sys/*/GURTBUILD and opens (or refreshes)
+# one PR on bot/sys-update. a signer the recipe doesn't know yet is called out in bold in the PR. a human merges.
+# (PRs opened with GITHUB_TOKEN don't start other workflows: set a SYS_BOT_TOKEN secret, a fine-grained token with
+#  contents + pull-requests write on this repo, if you want CI to run on the bot's PRs by itself)
+on:
+  schedule: [{ cron: "41 5 * * 1" }]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency: { group: sys-update, cancel-in-progress: false }
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { token: "${{ secrets.SYS_BOT_TOKEN || secrets.GITHUB_TOKEN }}" }
+      - run: |
+          git config user.name "gurt-sys-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - run: python3 tools/sys-bump.py --pr
+        env:
+          GH_TOKEN: ${{ secrets.SYS_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
