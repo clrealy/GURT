@@ -248,6 +248,34 @@ gurt runs natively on Windows 10 / 11. Run `GURTSetupWizard.exe` from the [lates
 - **GURT's app is a real Windows app** now (no WSL needed), with every skin. The Windows 11, XP and 95 skins finally get their real fonts 🪟
 - winget installs most apps for your user; Chocolatey needs admin, so Windows asks when one installs. Want a different WSL distro than your default? Set `GURT_WSL_DISTRO=Debian`.
 - Recipes can say what an app is called on Windows: `win_winget=`, `win_scoop=`, `win_choco=`, or `win=no` for Linux-only apps.
+### On macOS 🍎
+
+Get [Homebrew](https://brew.sh), then in Terminal: `curl -fsSL https://gurtproject.org/install.sh | sh`. It puts `gurt` next to Homebrew's commands and GURT's app in your Applications folder (Apple Silicon and Intel), no sudo.
+
+- `gurt install firefox` gets the Mac app: a Homebrew cask first, then a formula (command-line tools), then the Mac App Store when a recipe names one (`mac_mas=<id>`, needs [mas](https://github.com/mas-cli/mas) and you signed in). Main GURT's Flathub recipes find their Mac version on their own (org.gimp.GIMP is the `gimp` cask); recipes can pin it with `mac_cask=` / `mac_brew=`, or say `mac=no`.
+- **Apps that only exist for Linux** go to Grape 🍇 (below): it builds them from source as real Mac apps. `aur/`, `apt/`… go in gurt's Linux VM ([Lima](https://lima-vm.io), Debian, with Linux gurt inside), which gurt sets up the first time you ask for one, in Terminal (it's a few GB, so it asks first). `gurt vm <anything>` runs Linux gurt in it.
+- `gurt list`, `remove`, `search`, `info`, `update`, `upgrade` (all of Homebrew, App Store apps and the VM) and `pack` work on all of it.
+- gurt runs on macOS's own bash too: it hands itself to Homebrew's bash 5 with GNU's tools (install.sh gets them).
+- GURT's app isn't notarized (that needs a paid Apple account). install.sh and `gurt gui` download it so macOS opens it right away; if you downloaded GURT-macos.zip in a browser, right-click GURT → Open the first time.
+
+### Grape 🍇: Linux apps, running natively on your Mac
+
+Mac and Linux are both Unix-like, and GTK, GLib and libadwaita run natively on macOS. So Grape doesn't emulate anything: it **builds the Linux app from source as a real Mac app**. Every Flathub app publishes its full build recipe (its manifest: each library it needs and the app itself, with sources, checksums and build system). Grape follows that recipe on your Mac, with Homebrew standing in for the Flatpak runtime.
+
+```sh
+gurt grape install gnome-text-editor          # a Main GURT app with a Flathub recipe
+gurt grape install flatpak/org.gnome.Calculator   # any Flathub app id
+gurt grape                                    # Grape's window: your Linux apps, search, open, remove
+```
+
+- What you get is a `.app` in `~/Applications/Grape` with the app's own icon, name and Dock entry. It uses Mac windows (GTK's macOS backend), not XQuartz, and runs without a VM. It shows up in Launchpad and Spotlight.
+- Every download's sha256 from the recipe is checked, git sources have to be at the commit it pins, and patches from the app's Flathub repo (and `flathub/shared-modules`) are applied. A library a module can't find gets installed from Homebrew, and the module is built again.
+- meson, cmake, autotools, qmake and `simple` build commands work. `/app` becomes the app's own folder (`~/.local/share/gurt/grape/native/<id>`), and Python apps use Homebrew's Python with PyGObject.
+- **Can't be native?** KDE apps (KDE Frameworks aren't on Homebrew yet), Electron apps that ship Linux builds of Electron, and apps that need Linux-only libraries (Wayland, systemd, PipeWire…) go in gurt's Linux VM, if you say yes. Their windows show up through XQuartz, and each one gets a `.app` in `~/Applications/Grape` too. `gurt grape setup --vm` sets the VM up ahead of time.
+- `gurt install <app>` on a Mac tries Homebrew and the App Store first. A Linux-only app goes to Grape, and `flatpak/<id>` always does.
+- `gurt upgrade` (or `gurt grape upgrade`) rebuilds a native app when its Flathub recipe changes.
+- The first build of a GNOME app takes a while: Homebrew installs GTK 4 and libadwaita once, then the app's own libraries build. Building can still fail on a Mac where the recipe assumes Linux. When it does, Grape says which module failed and why, and the build log is in `~/.local/share/gurt/grape/logs/`.
+
 ### Linux From Scratch 🐧
 
 LFS has no package manager on purpose, so gurt fills in: it spots LFS (`/etc/lfs-release`) and handles deps itself.

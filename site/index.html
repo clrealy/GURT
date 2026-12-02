@@ -23,7 +23,7 @@
 <script type="application/ld+json">
 {"@context":"https://schema.org","@graph":[
  {"@type":"WebSite","name":"GURT","alternateName":["GURT Universal Repository Thingy","GURT Project","gurtproject"],"url":"https://gurtproject.org/"},
- {"@type":"SoftwareApplication","name":"GURT","alternateName":"GURT Universal Repository Thingy","applicationCategory":"UtilitiesApplication","applicationSubCategory":"Package manager","operatingSystem":"Linux, Windows","url":"https://gurtproject.org/","downloadUrl":"https://github.com/clrealy/GURT/releases/latest","image":"https://gurtproject.org/assets/social-card.png","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"clrealy","url":"https://github.com/clrealy"},"sameAs":["https://github.com/clrealy/GURT"]}
+ {"@type":"SoftwareApplication","name":"GURT","alternateName":"GURT Universal Repository Thingy","applicationCategory":"UtilitiesApplication","applicationSubCategory":"Package manager","operatingSystem":"Linux, Windows, macOS","url":"https://gurtproject.org/","downloadUrl":"https://github.com/clrealy/GURT/releases/latest","image":"https://gurtproject.org/assets/social-card.png","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"clrealy","url":"https://github.com/clrealy"},"sameAs":["https://github.com/clrealy/GURT"]}
 ]}
 </script>
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=4">
@@ -180,7 +180,7 @@ footer a{color:inherit}
 .dlbtn.alt:hover{background:var(--tag)}
 .dlbtn:active{transform:translateY(1px)}
 .smartscreen{margin-top:10px;padding:10px 12px;border:1px solid var(--edge);border-left:3px solid var(--accent);border-radius:var(--r);background:var(--code);font-size:13.5px}
-.smartscreen p{margin:6px 0}.smartscreen ol{margin:6px 0;padding-left:22px}.dlsafe{color:var(--muted)}.smartscreen a{color:inherit}
+.smartscreen p{margin:6px 0}.smartscreen ol{margin:6px 0;padding-left:22px}.dlsafe{color:var(--muted)}.smartscreen a,#pick-mac a{color:inherit}
 .dlall{margin-top:10px;font-size:13.5px}.dlall summary{cursor:pointer;color:var(--muted);margin-bottom:6px;font:12px var(--mono)}
 :root.dirt .stripe{display:none}
 /* ── DIRT: forced dark + red, behind the 18+ gate ── */
@@ -407,7 +407,7 @@ footer.site .cicada{color:#e7e7ea}
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
     <h2 class="gethead" id="get-h">Other Operating Systems</h2>
-    <p class="getsub" id="getsub">GURT on Windows (native) and on Chromebooks.</p>
+    <p class="getsub" id="getsub">GURT on Windows (native), on Macs and on Chromebooks.</p>
     <div class="choose">
       <details class="pick" id="pick-win">
         <summary class="pickhead"><div><h2 id="pw-h">GURT for Windows</h2><small>Windows 10 / 11, native</small></div><span class="mine" hidden>your system</span></summary>
@@ -420,6 +420,12 @@ footer.site .cicada{color:#e7e7ea}
         <p class="dlsafe">Only do this with the file from <a href="https://github.com/clrealy/GURT/releases/latest">GURT's GitHub releases</a>. If you got a "GURTSetupWizard.exe" anywhere else, delete it. And if Windows Defender says it found a <b>virus</b> (not just "unrecognized app"), stop and don't run it.
         You can check your file against <code>SHA256SUMS</code> on the release page: <code>Get-FileHash GURTSetupWizard.exe</code> in PowerShell.</p>
       </div>
+      </details>
+      <details class="pick" id="pick-mac">
+        <summary class="pickhead"><div><h2 id="pm-h">GURT for macOS</h2><small>Apple Silicon and Intel, macOS 11+</small></div><span class="mine" hidden>your system</span></summary>
+        <p><code>gurt install firefox</code> gets the Mac app from Homebrew (apps first, then command-line tools), or the Mac App Store when a recipe names one. Apps that only exist for Linux go to <b>Grape</b>, which builds them from source as real Mac apps from their Flathub recipe: their own icon in Launchpad, Mac windows, no VM. Apps that can't be native (KDE, Electron) run in a Linux VM. You get a <code>gurt</code> command, GURT's app and Grape in your Applications folder, no sudo.</p>
+        <p>You need <a href="https://brew.sh">Homebrew</a> first. Then, in Terminal:</p>
+        <pre class="crosinst mono">curl -fsSL https://gurtproject.org/install.sh | sh</pre>
       </details>
       <details class="pick" id="pick-cros">
         <summary class="pickhead"><div><h2 id="pc-h">GURT for ChromeOS</h2><small>Chromebooks, and Brunch on any PC</small></div><span class="mine" hidden>your system</span></summary>
@@ -449,7 +455,7 @@ footer.site .cicada{color:#e7e7ea}
       <a class="frow" href="https://github.com/clrealy/GURT#convert-packages-gurt-convert-"><b>Convert anything</b><span>A .deb into an .rpm, an AppImage into a pacman package, a folder into a signed repo. Every file comes out signed.</span><i>gurt convert →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#trust--safety-"><b>Safe by default</b><span>Signatures get checked, build scripts get a sus check before anything runs, btrfs systems get a snapshot before big upgrades.</span><i>trust + safety →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#oops-buttons-undo-rollback-hold-exportimport-"><b>Oops buttons</b><span>Undo, roll back an update, hold a version, see your history, and take your whole app list to a new PC.</span><i>undo + rollback →</i></a>
-      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) and Windows, natively (winget, scoop and Chocolatey, plus WSL for Linux-only apps). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
+      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows natively (winget, scoop and Chocolatey, plus WSL for Linux-only apps), and macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
     </div>
   </div>
 </section>
@@ -659,15 +665,16 @@ const $ = s => document.querySelector(s);
     ["apk", "GURTSetupWizard.apk", "Alpine", ""], ["xbps", "GURTSetupWizard.xbps", "Void", ""], ["eopkg", "GURTSetupWizard.eopkg", "Solus", ""]];
   const ua = navigator.userAgent, plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
   const isCros = /CrOS/.test(ua) || /Chrome OS|ChromeOS/i.test(plat), isWin = !isCros && (/Win/i.test(plat) || /Windows/i.test(ua)),
-    isLinux = !isWin && !isCros && /Linux|X11/i.test(plat + " " + ua) && !/Android/i.test(ua);
+    isMac = !isCros && !isWin && /Mac/i.test(plat + " " + ua) && !/iPhone|iPad/i.test(ua),
+    isLinux = !isWin && !isCros && !isMac && /Linux|X11/i.test(plat + " " + ua) && !/Android/i.test(ua);
   const btn = (f, alt) => `<a class="dlbtn${alt ? " alt" : ""}" href="${REL}${f[1]}" data-k="${f[0]}">${f[1]}<small>${f[2]}</small></a>`;
   $("#dl-linux").innerHTML = FILES.filter(f => f[0] !== "win").map((f, i) => btn(f, i > 2)).join("");
   $("#dl-win").innerHTML = FILES.filter(f => f[0] === "win").map(f => btn(f, false)).join("");
   $("#dl-cros").innerHTML = btn(["deb", "GURTSetupWizard.deb", "for Linux on ChromeOS"], false);
-  const mine = isWin ? "#pick-win" : isCros ? "#pick-cros" : isLinux ? "#pick-linux" : "";   // your system's card gets marked (and goes first on phones)
+  const mine = isWin ? "#pick-win" : isMac ? "#pick-mac" : isCros ? "#pick-cros" : isLinux ? "#pick-linux" : "";   // your system's card gets marked (and goes first on phones)
   if (mine) { $(mine).classList.add("is-mine"); $(mine + " .mine").hidden = false; }
-  if (isWin || isCros) $(mine).open = true;   // on Windows or a Chromebook, that panel opens in the "other" card
-  if (isWin || isCros) $("#getsub").textContent = `you're on ${isWin ? "Windows" : "a Chromebook"}, so that one's open.`;
+  if (isWin || isMac || isCros) $(mine).open = true;   // on Windows, a Mac or a Chromebook, that panel opens in the "other" card
+  if (isWin || isMac || isCros) $("#getsub").textContent = `you're on ${isWin ? "Windows" : isMac ? "a Mac" : "a Chromebook"}, so that one's open.`;
   // Windows people get the "it's not malware" note right away; everyone else when they grab the .exe
   const showNote = () => { $("#smartscreen").hidden = false; };
   if (isWin) showNote();

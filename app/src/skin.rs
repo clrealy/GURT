@@ -1,7 +1,7 @@
 //! the six skins: one palette + fonts + how controls are drawn each. GURT's look rules: flat, 1px borders, square-ish
 //! corners, one accent per skin, data in monospace, no shadows / glows / gradients.
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke};
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::process::{Command, Stdio};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -136,7 +136,7 @@ pub const VAPOR_CYAN: Color32 = hex(0x01cdfe);
 pub const VAPOR_YELLOW: Color32 = hex(0xfffb96);
 
 // ── fonts: each skin's own, found with fontconfig (fc-match always answers with the closest one you have) ──
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn fc(pattern: &str) -> Option<Vec<u8>> {
     let out = Command::new("fc-match").args(["-f", "%{file}", pattern]).stderr(Stdio::null()).output().ok()?;
     let f = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -170,6 +170,28 @@ fn win_font(family: &str, bold: bool) -> Option<Vec<u8>> {
     files.iter().find_map(|(r, b)| std::fs::read(dir.join(if bold { b } else { r })).ok())
 }
 
+/// macOS has no fontconfig either: its fonts are files in /System/Library/Fonts (+ Supplemental, where Tahoma,
+/// Verdana, Arial and Courier New are), and yours in ~/Library/Fonts. families it doesn't have fall back to Helvetica / Menlo
+#[cfg(target_os = "macos")]
+fn mac_font(family: &str, bold: bool) -> Option<Vec<u8>> {
+    let files: &[(&str, &str)] = match family {
+        "Tahoma" => &[("Tahoma.ttf", "Tahoma Bold.ttf")],
+        "Verdana" => &[("Verdana.ttf", "Verdana Bold.ttf")],
+        "Arial" | "Microsoft Sans Serif" => &[("Microsoft Sans Serif.ttf", "Arial Bold.ttf"), ("Arial.ttf", "Arial Bold.ttf")],
+        "Courier New" => &[("Courier New.ttf", "Courier New Bold.ttf")],
+        "Inter" => &[("Inter-Regular.ttf", "Inter-Bold.ttf"), ("Inter.ttf", "Inter.ttf")],
+        "JetBrains Mono" => &[("JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf")],
+        "VT323" => &[("VT323-Regular.ttf", "VT323-Regular.ttf")],
+        "sans-serif" | "Segoe UI" | "Segoe UI Variable" | "Noto Sans" => &[("Helvetica.ttc", "Helvetica.ttc")],
+        "monospace" | "Cascadia Mono" | "Lucida Console" | "DejaVu Sans Mono" => &[("Menlo.ttc", "Menlo.ttc")],
+        "serif" | "Noto Serif" => &[("Georgia.ttf", "Georgia Bold.ttf"), ("Times.ttc", "Times.ttc")],
+        _ => &[],
+    };
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let dirs = [home.join("Library/Fonts"), "/Library/Fonts".into(), "/System/Library/Fonts".into(), "/System/Library/Fonts/Supplemental".into()];
+    files.iter().find_map(|(r, b)| dirs.iter().find_map(|d| std::fs::read(d.join(if bold { b } else { r })).ok()))
+}
+
 pub fn fonts(skin: Skin) -> egui::FontDefinitions {
     let (sans, mono): (&[&str], &[&str]) = match skin {
         Skin::Gurt => (&["Inter", "Noto Sans", "Cantarell", "DejaVu Sans", "sans-serif"], &["JetBrains Mono", "DejaVu Sans Mono", "monospace"]),
@@ -184,7 +206,9 @@ pub fn fonts(skin: Skin) -> egui::FontDefinitions {
     // the first family name fontconfig really has (fc-match falls back by itself; ask for the exact family first)
     #[cfg(windows)]
     let pick = |names: &[&str], bold: bool| -> Option<Vec<u8>> { names.iter().find_map(|n| win_font(n, bold)) };
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    let pick = |names: &[&str], bold: bool| -> Option<Vec<u8>> { names.iter().find_map(|n| mac_font(n, bold)) };
+    #[cfg(all(unix, not(target_os = "macos")))]
     let pick = |names: &[&str], bold: bool| -> Option<Vec<u8>> {
         for n in names {
             let pat = if bold { format!("{n}:bold") } else { format!("{n}:regular") };

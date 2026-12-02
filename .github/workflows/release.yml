@@ -5,7 +5,22 @@ on:
 permissions: { contents: write, actions: write }
 
 jobs:
+  # GURT's app for macOS (Apple Silicon + Intel in one GURT.app), built where Apple's linker is
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app }
+      - name: GURT.app
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          ( cd app && cargo build --release --locked --target aarch64-apple-darwin && cargo build --release --locked --target x86_64-apple-darwin )
+          tools/make-mac-app.sh dist-mac app/target/aarch64-apple-darwin/release/gurt-app app/target/x86_64-apple-darwin/release/gurt-app
+      - uses: actions/upload-artifact@v4
+        with: { name: gurt-macos, path: dist-mac/GURT-macos.zip }
   release:
+    needs: macos
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +48,8 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           tools/build-app.sh dist-app
           mkdir -p dist && cp dist-app/gurt-app-* dist/
+      - uses: actions/download-artifact@v4
+        with: { name: gurt-macos, path: dist }
       - name: GURTSetupWizard for every distro
         run: tools/make-setup-wizard.sh dist $SIGN --app=dist-app
       - name: GURTSetupWizard.exe
@@ -40,12 +57,13 @@ jobs:
       - name: the public key + checksums
         run: |
           if [ -z "$SIGN" ]; then ./gurt key export dist; fi
-          ( cd dist && sha256sum GURTSetupWizard.* gurt-app-* > SHA256SUMS )
+          ( cd dist && sha256sum GURTSetupWizard.* gurt-app-* GURT-macos.zip > SHA256SUMS )
       - name: publish the release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           awk '/^## /{n++} n==1' CHANGELOG.md > notes.md
           { echo; echo "### Install"; echo "- **Windows:** GURTSetupWizard.exe"
+            echo "- **macOS:** in Terminal: curl -fsSL https://gurtproject.org/install.sh | sh (needs Homebrew; GURT-macos.zip is GURT's app + Grape on their own)"
             echo "- **Linux:** download the GURTSetupWizard file for your distro and open it (.deb Debian/Ubuntu/Mint · .rpm Fedora/openSUSE · .pkg.tar.zst Arch · .apk Alpine · .xbps Void · .eopkg Solus)"; } >> notes.md
           # someone already made the release by hand on GitHub? add the files to it instead of failing
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then

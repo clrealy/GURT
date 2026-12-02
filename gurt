@@ -7,6 +7,23 @@
 # recipes (GURTBUILD/PKGBUILD) set pkgname etc as arrays OR strings, that's on purpose:
 # shellcheck disable=SC2128,SC2178,SC2034,SC2120
 set -euo pipefail
+# 🍎 macOS ships bash 3.2 and BSD tools: gurt runs again under Homebrew's bash, with GNU's tools first on PATH
+# (this has to stay up here, before anything bash 3.2 can't read)
+MACOS=false; BREW_PREFIX=""
+if [[ $(uname -s) == Darwin ]]; then
+  MACOS=true
+  for _b in /opt/homebrew /usr/local; do if [[ -x $_b/bin/brew ]]; then BREW_PREFIX=$_b; break; fi; done
+  if (( BASH_VERSINFO[0] < 4 )); then
+    if [[ -n $BREW_PREFIX && -x $BREW_PREFIX/bin/bash ]]; then exec "$BREW_PREFIX/bin/bash" "$0" "$@"; fi
+    echo "==> nah: gurt on macOS needs Homebrew's bash (macOS ships bash 3.2). get Homebrew (https://brew.sh), then: brew install bash coreutils gnu-sed gnu-tar findutils grep gawk" >&2
+    exit 1
+  fi
+  for _g in coreutils gnu-sed gnu-tar findutils grep gawk; do
+    if [[ -d $BREW_PREFIX/opt/$_g/libexec/gnubin ]]; then PATH="$BREW_PREFIX/opt/$_g/libexec/gnubin:$PATH"; fi
+  done
+  if [[ -n $BREW_PREFIX ]]; then PATH="$BREW_PREFIX/bin:$PATH"; fi
+  export PATH
+fi
 shopt -s nullglob
 
 GURT_VERSION="1.5.0"
@@ -215,6 +232,7 @@ GOBO_PROGRAMS=${GOBO_PROGRAMS:-/Programs}   # 🐟 GoboLinux (more about it next
 is_gobo() { [[ -f ${GOBO_VERSION_FILE:-/System/Settings/GoboLinuxVersion} ]]; }
 detect_pm() {
   local id="" like=""
+  if $MACOS; then echo brew; return; fi                                                                     # 🍎 Homebrew
   if $CROS_NATIVE; then if command -v crew >/dev/null; then echo crew; else echo none; fi; return; fi   # Chromebrew
   if is_gobo && command -v InstallPackage >/dev/null; then echo gobo; return; fi                          # GoboLinux
   if $AERYN; then echo moss; return; fi                                                                     # AerynOS
@@ -6420,7 +6438,7 @@ cmd_complete() {
                for f in "$GURT_REPO_DIR"/sys/*/GURTBUILD; do d=${f%/GURTBUILD}; echo "sys/${d##*/}"
                  sed -n 's/^variants=(\([^)]*\)).*/\1/p' "$f" | head -n1 | tr ' ' '\n' | sed "/^$/d; s|^|sys/${d##*/}:|"; done ;;
     commands)  printf '%s\n' sync search info install update upgrade self-update uninstall remove autoremove list files owns lottery sysup \
-                 build add srcinfo checksum new repo dirt gui de outsource undo rollback hold unhold export import completions doctor version help yo \
+                 build add srcinfo checksum new repo dirt gui grape de outsource undo rollback hold unhold export import completions doctor version help yo \
                  convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack ;;
     sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew dirt sys ;;
   esac
@@ -8177,6 +8195,1017 @@ EOF
 }
 
 # ───────────────────────── main ─────────────────────────
+# ───────────────────────── 🍎 macOS ─────────────────────────
+# Homebrew is the package manager here: casks (apps) first, then formulae (command-line tools), the Mac App Store
+# through mas for apps a recipe names (mac_mas=<id>), and gurt's Linux VM (Lima, called "gurt") for apps that only
+# exist for Linux, with Linux gurt inside it. gurt never needs sudo for any of it (Homebrew's folder is yours).
+# what gurt installs goes in its db like on Linux (<src>:<name>/info), so GURT's app reads it the same way.
+# recipes can say where an app is on a Mac: mac_cask= / mac_brew= / mac_mas= (an App Store id), or mac=no (Linux-only)
+MAC_VM=${GURT_MAC_VM:-gurt}
+MAC_SHARE=${BREW_PREFIX:-/usr/local}/share/gurt
+if $MACOS; then DB="${XDG_DATA_HOME:-$HOME/.local/share}/gurt/db"; fi
+mac_brew_ok() { [[ -n ${BREW_PREFIX:-} ]] || die "gurt on macOS needs Homebrew: https://brew.sh"; }
+mac_ver() { # cask|brew name → its version (what Homebrew would install)
+  local k=--cask; [[ $1 == brew ]] && k=--formula
+  brew info "$k" "$2" 2>/dev/null | sed -n '1{s/^==> [^:]*: //;s/^stable //;s/[ ,].*//;p;q}'
+}
+mac_desc() { # cask|brew name → one line about it
+  local k=--cask; [[ $1 == brew ]] && k=--formula
+  brew desc "$k" "$2" 2>/dev/null | sed -n '1{s/^[^:]*: //;s/^([^)]*) //;p;q}'
+}
+mac_has() { local k=--cask; [[ $1 == brew ]] && k=--formula; brew info "$k" "$2" >/dev/null 2>&1; }
+mac_installed() { local k=--cask; [[ $1 == brew ]] && k=--formula; brew list "$k" --versions "$2" >/dev/null 2>&1; }
+mac_record() { # src id version desc recipe reason
+  local d="$DB/$1:$2"; mkdir -p "$d"
+  { printf 'pkgname = %s\npkgver = %s\npkgdesc = %s\ngurtsource = %s\n' "$2" "${3:-latest}" "$4" "$1"; [[ -n $5 ]] && printf 'recipe = %s\n' "$5"; } > "$d/info"
+  : > "$d/files"; : > "$d/dirs"; echo "${6:-explicit}" > "$d/reason"
+  log_hist install "$1:$2" 2>/dev/null || true
+}
+mac_keys() { local d; for d in "$DB"/*/; do d=${d%/}; [[ -f $d/info ]] && basename "$d"; done; return 0; }
+
+# ── the Linux VM: Lima, set up only when you're at a terminal to say yes (it's a few GB) ──
+mac_vm_state() { command -v limactl >/dev/null || return 1; limactl list --format '{{.Status}}' "$MAC_VM" 2>/dev/null | head -n1 | grep .; }
+mac_vm_ensure() {
+  local st; st=$(mac_vm_state || true)
+  if [[ -z $st ]]; then
+    [[ -t 0 ]] || die "that one only exists for Linux, and gurt's Linux VM isn't set up yet. run the same gurt command in Terminal: gurt offers to set it up"
+    ask_really "that one only exists for Linux. set up a Linux VM for apps like it? (Lima running Debian: a few GB, starts when gurt needs it)" || die "no Linux VM, no Linux apps"
+    command -v limactl >/dev/null || { msg "getting Lima from Homebrew"; brew install lima || die "Homebrew couldn't install Lima"; }
+    msg "creating gurt's Linux VM (Debian, first time takes a few minutes)"
+    limactl start --name="$MAC_VM" --tty=false template://debian || die "Lima couldn't create the VM"
+    st=Running
+  fi
+  if [[ $st != Running ]]; then msg "starting gurt's Linux VM"; limactl start --tty=false "$MAC_VM" >/dev/null || die "Lima couldn't start the VM"; fi
+  if ! limactl shell "$MAC_VM" sh -c 'command -v gurt >/dev/null'; then
+    msg "putting gurt inside the Linux VM"
+    limactl shell "$MAC_VM" sh -c 'curl -fsSL https://gurtproject.org/install.sh | GURT_WIZARD=0 sh' || die "gurt's installer failed inside the VM (scroll up for why)"
+  fi
+}
+mac_vm_gurt() { # gurt args… → Linux gurt inside the VM
+  mac_vm_ensure
+  local y=(); $NOCONFIRM && y=(-y)
+  limactl shell "$MAC_VM" gurt "${y[@]}" "$@"
+}
+
+# a Linux app in the VM: with Grape set up its windows open on your Mac and it's in Launchpad
+mac_vm_install() { # spec
+  mac_vm_gurt install "$@" || return
+  if grape_ready; then grape_link_all
+  else msg2 "it runs inside the VM. to open it like a Mac app (its windows on your Mac, in Launchpad): gurt grape setup 🍇"; fi
+}
+
+# ── install / remove ──
+mac_split() { if [[ $1 == */* ]]; then MS=${1%%/*}; MN=${1#*/}; else MS=""; MN=$1; fi; MS=${MS,,}; [[ $MS == formula ]] && MS=brew; return 0; }
+mac_install() { # spec [reason]
+  local reason=${2:-explicit} rec="" info="" desc="" want s c ver id
+  mac_brew_ok; mac_split "$1"
+  local src=$MS name=$MN
+  case $src in
+    ""|gurt|cask|brew|mas) ;;
+    vm|linux) mac_vm_install "$name"; return ;;
+    flatpak|flathub) grape_install "flatpak/$name"; return ;;   # 🍇 Grape builds it as a Mac app (the VM if it can't)
+    *) msg "$src/ is a Linux source: it goes in gurt's Linux VM"; mac_vm_install "$1"; return ;;
+  esac
+  if [[ -z $src || $src == gurt ]]; then
+    ensure_repo
+    rec=$name; is_gurt_pkg "$rec" || rec=$(alias_lookup "$name") || rec=""
+    if [[ -n $rec ]]; then
+      info=$(repo_info "$rec"); desc=$(info_get "$info" pkgdesc)
+      [[ $(info_get "$info" mac) == no ]] && { msg "$rec is a Linux app (its recipe says so): Grape 🍇"; grape_install "$rec"; return; }
+    elif [[ $src == gurt ]]; then die "Main GURT has no $name (gurt search $name)"; fi
+  fi
+  # already here? bring it up to date instead
+  local k; for k in $(mac_keys); do
+    if [[ $k == "$src:$name" || ( -z $src && ( ${k#*:} == "$name" || $(info_get "$DB/$k/info" recipe) == "${rec:-$name}" ) ) ]]; then
+      msg "$(pretty "$k") is already installed, updating it"; mac_upgrade_one "$k"; return
+    fi
+  done
+  local order=(cask brew mas); [[ -n $src && $src != gurt ]] && order=("$src")
+  for s in "${order[@]}"; do
+    want=""; [[ -n $info ]] && want=$(info_get "$info" "mac_$s")
+    case $s in
+      mas)
+        [[ -n $want ]] || { [[ $src == mas ]] && want=$name; }
+        [[ -n $want ]] || continue
+        command -v mas >/dev/null || { msg "getting mas (the Mac App Store's command line) from Homebrew"; brew install mas || continue; }
+        ask "install ${rec:-$name} from the Mac App Store (id $want)?" || die "aborted, no cap"
+        mas install "$want" || { warn "the App Store couldn't install it (signed in to the App Store?)"; [[ -n $src ]] && return 1; continue; }
+        mac_record mas "$want" "$(mas list 2>/dev/null | awk -v i="$want" '$1 == i { print $NF; exit }' | tr -d '()')" "$desc" "$rec" "$reason"
+        msg "mas/$want installed ✅"; return 0 ;;
+      cask|brew)
+        local cands=(); [[ -n $want ]] && cands=("$want")
+        if [[ -z $want ]]; then
+          cands+=("$name" "${name,,}")
+          if [[ -n $info && $s == cask ]]; then   # a Flathub recipe: org.gimp.GIMP → gimp
+            id=$(info_get "$info" via_pkg); [[ $id == *.*.* ]] && cands+=("$(tr 'A-Z' 'a-z' <<<"${id##*.}")")
+            cands+=("$(info_get "$info" pkgname)")
+          fi
+        fi
+        for c in "${cands[@]}"; do
+          [[ -n $c ]] && mac_has "$s" "$c" || continue
+          ver=$(mac_ver "$s" "$c"); [[ -n $desc ]] || desc=$(mac_desc "$s" "$c")
+          ask "install $c ${ver:+$ver }from Homebrew ($([[ $s == cask ]] && echo app || echo command-line tool))?" || die "aborted, no cap"
+          msg "installing $c (Homebrew $([[ $s == cask ]] && echo cask || echo formula)) 🍺"
+          if [[ $s == cask ]]; then brew install --cask "$c"; else brew install "$c"; fi || { warn "Homebrew couldn't install $c"; return 1; }
+          mac_record "$s" "$c" "${ver:-latest}" "$desc" "$rec" "$reason"
+          msg "$s/$c installed ✅"; return 0
+        done
+        [[ -n $src && $src != gurt ]] && die "Homebrew has no $s called $name (gurt search $name)" ;;
+    esac
+  done
+  [[ -n $src && $src != gurt ]] && return 1
+  msg "no Mac version of ${rec:-$name} (Homebrew, the App Store), so Grape builds the Linux one as a Mac app 🍇"
+  grape_install "${rec:-$name}"
+}
+mac_find() { # spec → its db key(s), installed by gurt
+  local k; mac_split "$1"
+  for k in $(mac_keys); do
+    if [[ $k == "$MS:$MN" ]] || [[ -z $MS && ( ${k#*:} == "$MN" || $(info_get "$DB/$k/info" recipe) == "$MN" ) ]]; then echo "$k"; fi
+  done
+  return 0
+}
+mac_remove() { # spec
+  mac_brew_ok
+  local k keys; keys=$(mac_find "$1")
+  mac_split "$1"
+  if [[ -z $keys ]]; then
+    case $MS in
+      cask) mac_installed cask "$MN" && { brew uninstall --cask "$MN"; return; } ;;
+      brew) mac_installed brew "$MN" && { brew uninstall "$MN"; return; } ;;
+      ""|gurt|mas) ;;
+      *) mac_vm_gurt remove "$1"; grape_ready && grape_link_all; return ;;
+    esac
+    if [[ -n $(mac_vm_state || true) ]]; then mac_vm_gurt remove "$1"; grape_ready && grape_link_all; return; fi
+    die "gurt didn't install $1 (gurt list shows what it did)"
+  fi
+  for k in $keys; do
+    ask "remove $(pretty "$k")?" || die "aborted, no cap"
+    msg "removing $(pretty "$k")"
+    case ${k%%:*} in
+      cask) brew uninstall --cask "${k#*:}" ;;
+      brew) brew uninstall "${k#*:}" ;;
+      mas)  if mas uninstall --help >/dev/null 2>&1; then sudo mas uninstall "${k#*:}"; else warn "this mas can't uninstall: drag it from Applications to the Trash"; fi ;;
+    esac || { warn "couldn't remove $(pretty "$k")"; return 1; }
+    rm -rf -- "${DB:?}/$k"; log_hist remove "$k" 2>/dev/null || true
+    msg "$(pretty "$k") removed 🗑️"
+  done
+}
+
+# ── updates ──
+MAC_TODO=()
+mac_outdated() { # → MAC_TODO (db keys) + "  -> src/id old -> new" lines, like Linux gurt
+  MAC_TODO=()
+  local line n o v k
+  while read -r line; do   # "firefox (132.0) != 133.0" / "jq (1.7) < 1.7.1"
+    n=${line%% *}; o=${line#*(}; o=${o%%)*}; v=${line##* }
+    for k in "cask:$n" "brew:$n"; do [[ -d $DB/$k ]] && { MAC_TODO+=("$k"); msg2 "$(pretty "$k") $o -> $v"; }; done
+  done < <(brew outdated --verbose 2>/dev/null; brew outdated --cask --verbose 2>/dev/null)
+  if command -v mas >/dev/null; then
+    while read -r k n o; do [[ -d $DB/mas:$k ]] && { MAC_TODO+=("mas:$k"); msg2 "mas/$k ${o//[()]/}"; }; done < <(mas outdated 2>/dev/null)
+  fi
+  return 0
+}
+mac_upgrade_one() { # db key
+  local s=${1%%:*} n=${1#*:} rc=0
+  case $s in
+    cask) brew upgrade --cask "$n" || rc=$? ;;
+    brew) brew upgrade "$n" || rc=$? ;;
+    mas)  mas upgrade "$n" || rc=$? ;;
+  esac
+  (( rc )) && { warn "$(pretty "$1") didn't update"; return 1; }
+  [[ $s == mas ]] || sed -i "s|^pkgver = .*|pkgver = $(mac_ver "$s" "$n")|" "$DB/$1/info"
+  return 0
+}
+mac_update() {
+  mac_brew_ok
+  msg "refreshing Homebrew"; brew update >/dev/null 2>&1 || warn "brew update had problems"
+  msg "checking for newer versions"
+  mac_outdated
+  local all; all=$(brew outdated --quiet 2>/dev/null | grep -c . || true)
+  (( all > ${#MAC_TODO[@]} )) && msg "🍺 $(( all - ${#MAC_TODO[@]} )) more of your Homebrew packages have updates — gurt upgrade does those too"
+  if (( ${#MAC_TODO[@]} )); then msg "${#MAC_TODO[@]} package(s) can be upgraded — run: gurt upgrade"
+  else msg "everything gurt installed is up to date, you're chillin 😎"; fi
+  [[ $(mac_vm_state || true) == Running ]] && { msg "and inside the Linux VM:"; limactl shell "$MAC_VM" gurt update || true; }
+  return 0
+}
+mac_upgrade() {
+  mac_brew_ok
+  local y=(); $NOCONFIRM && y=(-y)
+  msg "🍺 updating Homebrew and everything it installed (brew upgrade)"
+  { brew update && brew upgrade; } || soft_fail "brew upgrade had problems (scroll up)"
+  local k; for k in $(mac_keys); do [[ ${k%%:*} == cask || ${k%%:*} == brew ]] && sed -i "s|^pkgver = .*|pkgver = $(mac_ver "${k%%:*}" "${k#*:}")|" "$DB/$k/info"; done
+  if command -v mas >/dev/null && [[ -n $(mas outdated 2>/dev/null) ]]; then msg "updating App Store apps"; mas upgrade || soft_fail "mas upgrade had problems"; fi
+  if [[ -n $(mac_vm_state || true) ]]; then msg "updating the Linux VM's apps"; mac_vm_gurt upgrade || soft_fail "the Linux VM's update had problems"; fi
+  grape_native_upgrade
+  msg "all updated ✅"
+}
+
+# ── look around ──
+mac_search() { # terms…
+  mac_brew_ok
+  local t=$* n
+  [[ -n $t ]] || die "search for what tho"
+  ensure_repo
+  # Main GURT: names + descriptions, one awk over every recipe's .gurtinfo
+  awk -v t="${t,,}" '
+    function flush() { if (n != "" && !h && c < 25 && (index(tolower(n), t) || index(tolower(d), t))) { printf "gurt/%s %s\n    %s\n", n, (v == "" ? "latest" : v), d; c++ } n = d = v = ""; h = 0 }
+    FNR == 1 { flush() }
+    /^pkgname = / { n = substr($0, 11) } /^pkgdesc = / { d = substr($0, 11) } /^pkgver = / { v = substr($0, 10) }
+    /^(hidden|secret) = true$/ { h = 1 }
+    END { flush() }' "$GURT_REPO_DIR"/packages/*/.gurtinfo
+  local sect=""
+  while IFS= read -r n; do   # brew search: "==> Formulae" / "==> Casks", then names
+    case $n in "==> Formulae") sect=brew; continue ;; "==> Casks") sect=cask; continue ;; ""|"==> "*) continue ;; esac
+    [[ -n $sect ]] && printf '%s/%s latest\n' "$sect" "${n%% *}"
+  done < <(brew search "$t" 2>/dev/null | head -n 60)
+  if $ALLSRC && [[ $(mac_vm_state || true) == Running ]]; then limactl shell "$MAC_VM" gurt -a search "$t" 2>/dev/null || true; fi
+  return 0
+}
+mac_list() { # [--installed]
+  local k r
+  for k in $(mac_keys); do
+    r=$(info_get "$DB/$k/info" recipe)
+    if [[ ${1:-} == --installed ]]; then echo "${r:-$(pretty "$k")}"
+    elif [[ -n $r ]]; then printf '%s %s  (from GURT · via %s)\n' "$r" "$(info_get "$DB/$k/info" pkgver)" "$(pretty "$k")"
+    else printf '%s %s\n' "$(pretty "$k")" "$(info_get "$DB/$k/info" pkgver)"; fi
+  done
+  [[ ${1:-} == --installed ]] && return 0
+  [[ $(mac_vm_state || true) == Running ]] && limactl shell "$MAC_VM" gurt list 2>/dev/null | sed 's/^/vm: /'
+  return 0
+}
+mac_info() { # name
+  local n=${1:?usage: gurt info <name>} k rec="" f c found=""
+  mac_split "$n"
+  for k in $(mac_find "$n"); do printf 'installed     : %s %s\n' "$(pretty "$k")" "$(info_get "$DB/$k/info" pkgver)"; found=1; done
+  [[ -n $found ]] || echo "installed     : no"
+  ensure_repo
+  rec=$MN; is_gurt_pkg "$rec" || rec=$(alias_lookup "$MN") || rec=""
+  if [[ -n $rec ]]; then f=$(repo_info "$rec"); echo "Main GURT     : $rec - $(info_get "$f" pkgdesc)"; fi
+  for c in cask brew; do mac_has "$c" "$MN" && printf 'Homebrew %-5s: %s %s - %s\n' "$c" "$MN" "$(mac_ver "$c" "$MN")" "$(mac_desc "$c" "$MN")"; done
+  if ! mac_has cask "$MN" && ! mac_has brew "$MN"; then echo "macOS         : Homebrew doesn't have it, so gurt install puts it in the Linux VM"; fi
+  return 0
+}
+mac_pack() { # [list | show <id> | <id>]
+  local map="" f row id nm d apps a failed=()
+  ensure_repo
+  for f in "$GURT_REPO_DIR/packs.map" "$MAC_SHARE/packs.map"; do [[ -f $f ]] && { map=$f; break; }; done
+  [[ -n $map ]] || die "couldn't find packs.map (gurt sync fetches it)"
+  if [[ ${1:-list} == list ]]; then
+    msg "package packs: gurt pack <name>"
+    while IFS='|' read -r id nm d apps; do [[ -z $id || $id == \#* ]] && continue; printf '  %-10s %s (%s apps): %s\n' "$id" "$nm" "$(wc -w <<<"$apps")" "$apps"; done < "$map"
+    return 0
+  fi
+  [[ $1 == show ]] && shift
+  row=$(grep "^${1}|" "$map" | head -n1) || true
+  [[ -n $row ]] || die "no pack called '$1' (gurt pack list shows them)"
+  IFS='|' read -r id nm d apps <<<"$row"
+  ask "install the $nm pack: $apps?" || die "aborted, no cap"
+  for a in $apps; do ( NOCONFIRM=true mac_install "$a" explicit ) || failed+=("$a"); done
+  (( ${#failed[@]} )) && die "$(( $(wc -w <<<"$apps") - ${#failed[@]} )) of $(wc -w <<<"$apps") installed. these didn't: ${failed[*]}"
+  msg "the $nm pack is in ✅"
+}
+
+# ───────────────────────── 🍇 Grape: Linux apps on a Mac, like Mac apps ─────────────────────────
+# a Linux app runs in gurt's Linux VM (Lima) and its windows show up on your Mac through XQuartz (ssh X11 forwarding).
+# each one gets a real .app in ~/Applications/Grape, with its own icon: Launchpad, Spotlight, the Dock all find it.
+# your home folder is the same path in the VM (mounted writable), so the apps open and save your Mac files.
+#   gurt grape setup | apps | run <app> [files] | link <app> | unlink <app> | install <spec> | remove <spec> | status | start | stop
+GRAPE_DIR=${GRAPE_DIR:-$HOME/Applications/Grape}
+GRAPE_STATE="${XDG_DATA_HOME:-$HOME/.local/share}/gurt/grape"
+# runs inside the VM: every app with a window → id \t name \t comment \t icon file (best size found, or empty)
+GRAPE_VM_APPS=$(cat <<'EOS'
+shopt -s nullglob
+dirs=("$HOME/.local/share/applications" /usr/local/share/applications /usr/share/applications
+      "$HOME/.local/share/flatpak/exports/share/applications" /var/lib/flatpak/exports/share/applications /var/lib/snapd/desktop/applications)
+icondirs=("$HOME/.local/share/icons" /usr/share/icons "$HOME/.local/share/flatpak/exports/share/icons" /var/lib/flatpak/exports/share/icons)
+icon_of() {
+  local i=$1 d s t
+  [[ -z $i ]] && return 0
+  [[ $i == /* && -f $i ]] && { echo "$i"; return 0; }
+  for s in 512x512 256x256 scalable 192x192 128x128 96x96 64x64 48x48; do
+    for t in hicolor Adwaita; do for d in "${icondirs[@]}"; do
+      for f in "$d/$t/$s/apps/$i.png" "$d/$t/$s/apps/$i.svg"; do [[ -f $f ]] && { echo "$f"; return 0; }; done
+    done; done
+  done
+  for f in "/usr/share/pixmaps/$i.png" "/usr/share/pixmaps/$i.svg" "/usr/share/pixmaps/$i.xpm"; do [[ -f $f ]] && { echo "$f"; return 0; }; done
+  return 0
+}
+declare -A seen
+for d in "${dirs[@]}"; do for f in "$d"/*.desktop; do
+  id=${f##*/}; id=${id%.desktop}; [[ -n ${seen[$id]:-} ]] && continue; seen[$id]=1
+  name="" comment="" icon="" type="" nd="" hid="" term="" exec=""
+  while IFS= read -r l; do
+    case $l in "["*) [[ $l == "[Desktop Entry]" ]] || break ;;
+      Name=*) [[ -z $name ]] && name=${l#Name=} ;; Comment=*) [[ -z $comment ]] && comment=${l#Comment=} ;;
+      Icon=*) icon=${l#Icon=} ;; Type=*) type=${l#Type=} ;; NoDisplay=*) nd=${l#NoDisplay=} ;;
+      Hidden=*) hid=${l#Hidden=} ;; Terminal=*) term=${l#Terminal=} ;; Exec=*) exec=${l#Exec=} ;; esac
+  done < <(sed -n '/^\[Desktop Entry\]/,$p' "$f")
+  [[ $type == Application && -n $exec && $nd != true && $hid != true && $term != true ]] || continue
+  printf '%s\t%s\t%s\t%s\n' "$id" "${name//$'\t'/ }" "${comment//$'\t'/ }" "$(icon_of "$icon")"
+done; done
+EOS
+)
+# runs inside the VM: start app $1 with files $2… (the desktop entry's Exec, field codes filled in, like a Linux desktop)
+GRAPE_VM_RUN=$(cat <<'EOS'
+shopt -s nullglob
+id=$1; shift
+for d in "$HOME/.local/share/applications" /usr/local/share/applications /usr/share/applications \
+         "$HOME/.local/share/flatpak/exports/share/applications" /var/lib/flatpak/exports/share/applications /var/lib/snapd/desktop/applications; do
+  [[ -f $d/$id.desktop ]] && { f=$d/$id.desktop; break; }
+done
+[[ -n ${f:-} ]] || { echo "Grape: there's no app called $id in the Linux VM" >&2; exit 3; }
+ex=$(sed -n '/^\[Desktop Entry\]/,/^\[/{s/^Exec=//p}' "$f" | head -n1)
+eval "words=($ex)" 2>/dev/null || read -ra words <<<"$ex"
+cmd=()
+for w in "${words[@]}"; do
+  case $w in
+    %f|%u) (( $# )) && cmd+=("$1") ;;
+    %F|%U) cmd+=("$@") ;;
+    %i) ;; %c) ;; %k) cmd+=("$f") ;; %%) cmd+=(%) ;;
+    %?) ;;
+    *) cmd+=("${w//%%/%}") ;;
+  esac
+done
+export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 NO_AT_BRIDGE=1
+[[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] || exec dbus-run-session -- "${cmd[@]}"
+exec "${cmd[@]}"
+EOS
+)
+grape_b64() { base64 | tr -d '\n'; }
+grape_vm_sh() { # script args… → runs the script with bash in the VM
+  local s; s=$(grape_b64 <<<"$1"); shift
+  limactl shell --workdir "$HOME" "$MAC_VM" bash -c "eval \"\$(echo $s | base64 -d)\"" grape "$@"
+}
+grape_xquartz_app() { local a; for a in /Applications/Utilities/XQuartz.app /Applications/XQuartz.app; do [[ -d $a ]] && { echo "$a"; return 0; }; done; return 1; }
+grape_display() { # XQuartz's display: launchd's socket when you've logged in since installing it, else :0
+  local d=${DISPLAY:-}; [[ -n $d ]] || d=$(launchctl getenv DISPLAY 2>/dev/null || true)
+  if [[ -z $d ]]; then d=:0; pgrep -qx Xquartz 2>/dev/null || pgrep -q X11.bin 2>/dev/null || { open -ga XQuartz 2>/dev/null || true; sleep 2; }; fi
+  echo "$d"
+}
+grape_x11_on() { grep -qE '^\s*forwardX11:\s*true' "${LIMA_HOME:-$HOME/.lima}/$MAC_VM/lima.yaml" 2>/dev/null; }
+grape_ready() { [[ -f $GRAPE_STATE/ready ]] && grape_xquartz_app >/dev/null && grape_x11_on; }
+grape_setup() { # [--vm]
+  mac_brew_ok
+  mkdir -p "$GRAPE_STATE"
+  if [[ ${1:-} != --vm ]]; then
+    msg "🍇 getting what Grape builds Linux apps with (GTK, libadwaita, meson…) from Homebrew"
+    local f; read -ra f <<<"$GRAPE_BREW_TOOLS $GRAPE_BREW_GNOME"; grape_brew "${f[@]}" || die "Homebrew couldn't install them"
+    msg "Grape is ready 🍇 gurt grape install <app> builds a Linux app as a Mac app. the Linux VM (for apps that can't): gurt grape setup --vm"
+    return 0
+  fi
+  msg "🍇 setting up Grape's Linux VM, for apps that can't run natively on a Mac"
+  if ! grape_xquartz_app >/dev/null; then
+    ask "get XQuartz from Homebrew? (it shows Linux apps' windows on your Mac. its installer asks for your Mac password once)" || die "no XQuartz, no Linux windows"
+    brew install --cask xquartz || die "Homebrew couldn't install XQuartz"
+  fi
+  mac_vm_ensure
+  if ! grape_x11_on; then
+    msg "letting the VM show windows on your Mac (X11 forwarding) and save to your home folder"
+    limactl stop "$MAC_VM" >/dev/null 2>&1 || true
+    local set='.ssh.forwardX11 = true | .ssh.forwardX11Trusted = true | .mounts = [{"location": "~", "writable": true}, {"location": "/tmp/lima", "writable": true}]'
+    { limactl edit --tty=false --set "$set" "$MAC_VM" || limactl edit --set "$set" "$MAC_VM"; } </dev/null >/dev/null ||
+      die "Lima couldn't change the VM's settings (brew upgrade lima, then try again)"
+    limactl start --tty=false "$MAC_VM" >/dev/null || die "Lima couldn't start the VM"
+  fi
+  if ! limactl shell "$MAC_VM" test -f /var/lib/gurt/grape-ready; then
+    msg "putting what Linux apps need for their windows into the VM (fonts, icons, xauth)"
+    limactl shell "$MAC_VM" sh -c 'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xauth dbus-x11 librsvg2-bin fonts-noto-core fonts-noto-mono fonts-noto-color-emoji adwaita-icon-theme hicolor-icon-theme libgl1-mesa-dri && sudo mkdir -p /var/lib/gurt && sudo touch /var/lib/gurt/grape-ready' ||
+      die "couldn't set up the VM's side (scroll up for why)"
+  fi
+  touch "$GRAPE_STATE/ready"
+  grape_link_all
+  msg "Grape's Linux VM is ready 🍇 apps that can't run natively go there, and show up in Launchpad too ($GRAPE_DIR)"
+  [[ -n ${DISPLAY:-}$(launchctl getenv DISPLAY 2>/dev/null || true) ]] || msg2 "XQuartz is new here: log out of your Mac and back in once so it starts by itself"
+}
+grape_vm_up() { # quiet: start the VM when it's stopped (Grape needs it running)
+  local st; st=$(mac_vm_state || true)
+  [[ -n $st ]] || die "Grape isn't set up yet: gurt grape setup"
+  [[ $st == Running ]] || { msg2 "starting gurt's Linux VM" >&2; limactl start --tty=false "$MAC_VM" >/dev/null 2>&1 || die "Lima couldn't start the VM"; }
+}
+grape_apps() { # [--fresh] → id \t name \t comment \t icon \t native|vm (the VM's are cached, so they list while it sleeps)
+  grape_native_rows
+  grape_ready || return 0
+  grape_vm_apps "$@" | sed 's/$/\tvm/'
+}
+grape_vm_apps() { # [--fresh] → the VM's apps with windows
+  local c="$GRAPE_STATE/apps.tsv"
+  if [[ ${1:-} != --fresh && $(mac_vm_state || true) != Running && -f $c ]]; then cat "$c"; return 0; fi
+  grape_vm_up
+  mkdir -p "$GRAPE_STATE"
+  grape_vm_sh "$GRAPE_VM_APPS" > "$c.new" && mv -f "$c.new" "$c"
+  cat "$c"
+}
+grape_row() { # app (id or name) → its row
+  local r; r=$(grape_vm_apps | awk -F'\t' -v a="$1" 'tolower($1) == tolower(a) || tolower($2) == tolower(a) { print; exit }')
+  [[ -n $r ]] || r=$(grape_vm_apps --fresh | awk -F'\t' -v a="$1" 'tolower($1) == tolower(a) || tolower($2) == tolower(a) || index(tolower($1), tolower(a)) { print; exit }')
+  [[ -n $r ]] || die "there's no Linux app called $1 in the VM (gurt grape apps lists them)"
+  echo "$r"
+}
+grape_run() { # app [files…] → its windows on your Mac
+  local row id log app
+  if id=$(grape_native_find "${1:?usage: gurt grape run <app> [files]}"); then
+    shift; app=$(sed -n 's/^app=//p' "$GRAPE_NATIVE/$id/.grape")
+    msg "🍇 opening $(sed -n 's/^name=//p' "$GRAPE_NATIVE/$id/.grape")"
+    if (( $# )); then "$app/Contents/MacOS/grape-launch" "$@" >/dev/null 2>&1 & disown; else open "$app"; fi
+    return 0
+  fi
+  row=$(grape_row "${1:?usage: gurt grape run <app> [files]}"); shift; id=${row%%$'\t'*}
+  grape_vm_up
+  mkdir -p "$GRAPE_STATE/logs"; log="$GRAPE_STATE/logs/$id.log"
+  local files=() f; for f; do [[ -e $f ]] && f=$(readlink -f "$f"); files+=("$f"); done   # your home is the same path in the VM
+  msg "🍇 opening $(cut -f2 <<<"$row")"
+  DISPLAY=$(grape_display) nohup limactl shell --workdir "$HOME" "$MAC_VM" bash -c "eval \"\$(echo $(grape_b64 <<<"$GRAPE_VM_RUN") | base64 -d)\"" grape "$id" "${files[@]}" > "$log" 2>&1 &
+  disown
+  return 0
+}
+grape_bundle() { # app name → the .app path for it
+  local n=$1; n=${n//\//-}; n=${n//:/-}; echo "$GRAPE_DIR/$n.app"
+}
+grape_link() { # app → ~/Applications/Grape/<Name>.app (Launchpad, Spotlight, the Dock)
+  local row id name icon app tmp self bid
+  row=$(grape_row "${1:?usage: gurt grape link <app>}")
+  id=$(cut -f1 <<<"$row"); name=$(cut -f2 <<<"$row"); icon=$(cut -f4 <<<"$row")   # (read would merge empty fields)
+  name=${name:-$id}; app=$(grape_bundle "$name"); bid=$(tr -c 'A-Za-z0-9.\n-' '-' <<<"$id")
+  self=$(readlink -f "$0" 2>/dev/null || command -v gurt)
+  rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+  printf '#!/bin/sh\n# Grape: opens the Linux app %s from gurt'"'"'s Linux VM\nexec "%s" grape run %q "$@"\n' "$id" "$self" "$id" > "$app/Contents/MacOS/grape-run"
+  chmod 755 "$app/Contents/MacOS/grape-run"
+  tmp=$(mktemp -d)
+  if [[ -n $icon ]]; then   # the app's own icon: svg → png in the VM (rsvg-convert), png → icns here (sips)
+    if [[ $icon == *.svg ]]; then limactl shell "$MAC_VM" rsvg-convert -w 512 -h 512 "$icon" > "$tmp/i.png" 2>/dev/null || true
+    else limactl shell "$MAC_VM" cat "$icon" > "$tmp/i.png" 2>/dev/null || true; fi
+    if [[ -s $tmp/i.png ]]; then
+      if sips -s format png -z 512 512 "$tmp/i.png" --out "$tmp/s.png" >/dev/null 2>&1; then
+        sips -s format icns "$tmp/s.png" --out "$app/Contents/Resources/app.icns" >/dev/null 2>&1 || true
+        mkdir -p "$GRAPE_STATE/icons" && sips -z 64 64 "$tmp/s.png" --out "$GRAPE_STATE/icons/$id.png" >/dev/null 2>&1 || true   # for Grape's window
+      fi
+    fi
+  fi
+  rm -rf "$tmp"
+  cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$(sed 's/&/\&amp;/g; s/</\&lt;/g' <<<"$name")</string>
+  <key>CFBundleIdentifier</key><string>org.gurtproject.grape.$bid</string>
+  <key>CFBundleExecutable</key><string>grape-run</string>
+  <key>CFBundleIconFile</key><string>app</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSUIElement</key><true/>
+  <key>GrapeLinuxApp</key><string>$id</string>
+</dict>
+</plist>
+EOF
+  codesign --force --sign - "$app" >/dev/null 2>&1 || true
+  mkdir -p "$GRAPE_STATE/links"; echo "$app" > "$GRAPE_STATE/links/$id"
+  touch "$GRAPE_DIR"
+  msg2 "🍇 $name is in Launchpad ($app)"
+}
+grape_unlink() { # app (id or name)
+  local f id=$1 app
+  [[ -f $GRAPE_STATE/links/$id ]] || id=$(grape_row "$1" | cut -f1)
+  f="$GRAPE_STATE/links/$id"; [[ -f $f ]] || { msg2 "$1 isn't in Launchpad"; return 0; }
+  app=$(<"$f"); [[ $app == "$GRAPE_DIR"/*.app ]] && rm -rf -- "$app"
+  rm -f -- "$f" "$GRAPE_STATE/icons/$id.png"; msg2 "🍇 $id left Launchpad"
+}
+grape_link_all() { # every Linux app with a window gets its .app; ones that are gone lose theirs
+  local id name ids=" " f
+  while IFS=$'\t' read -r id name _ _; do
+    [[ -n $id ]] || continue; ids+="$id "
+    [[ -f $GRAPE_STATE/links/$id && -d $(<"$GRAPE_STATE/links/$id") ]] || grape_link "$id"
+  done < <(grape_vm_apps --fresh)
+  for f in "$GRAPE_STATE"/links/*; do [[ $ids == *" ${f##*/} "* ]] || grape_unlink "${f##*/}"; done
+  return 0
+}
+# ── 🍇 native: a Linux app built from source as a real Mac app ──
+# every Flathub app publishes its whole build recipe (its manifest: each library + the app, with sources, checksums and
+# build system). Mac and Linux are both Unix-like, and GTK / GLib / libadwaita run natively on macOS (Homebrew has
+# them), so Grape builds the app the way Flathub does, into its own folder, and wraps it in a .app with the binary
+# inside: its own Dock icon, Mac windows, no VM, no XQuartz. what can't build on a Mac (KDE apps, Electron apps that
+# ship Linux binaries, Linux-only libraries) goes in the Linux VM instead.
+GRAPE_NATIVE=${GRAPE_NATIVE:-$GRAPE_STATE/native}             # <id>/ = the app's prefix (no spaces: autotools hates them)
+GRAPE_RAW=${GRAPE_RAW:-https://raw.githubusercontent.com}     # where Flathub's repos (and their manifests) are
+GRAPE_FAIL=""
+GRAPE_BREW_TOOLS="jq yq meson ninja pkgconf cmake gettext glib"      # every native build (jq + yq read the manifest)
+GRAPE_BREW_GNOME="gobject-introspection gtk4 libadwaita librsvg adwaita-icon-theme desktop-file-utils itstool gtksourceview5 libsoup json-glib libsecret"   # what GNOME's runtime has
+grape_arch() { case $(uname -m) in arm64|aarch64) echo aarch64 ;; *) echo x86_64 ;; esac; }
+grape_fail() { GRAPE_FAIL=$*; return 1; }
+grape_tojson() { # yaml or json file → json on stdout
+  case $1 in *.json) cat "$1" ;; *)
+    yq -o=json . "$1" 2>/dev/null || yq . "$1" 2>/dev/null ||
+      python3 -c 'import sys, json, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' "$1" 2>/dev/null ;; esac
+}
+grape_raw() { # owner/repo branch path dest → fetched?
+  [[ -s $4 ]] && return 0
+  mkdir -p "${4%/*}"; curl -fsSL -m 60 -o "$4" "$GRAPE_RAW/$1/$2/$3" 2>/dev/null || { rm -f -- "$4"; return 1; }
+}
+grape_flathub_id() { # spec → a Flathub app id
+  local s=$1 n info
+  case $s in flatpak/*|flathub/*) echo "${s#*/}"; return 0 ;; esac
+  n=${s#gurt/}
+  [[ $n == *.*.* && $n != */* ]] && { echo "$n"; return 0; }
+  ensure_repo
+  is_gurt_pkg "$n" || n=$(alias_lookup "$n") || return 1
+  info=$(repo_info "$n")
+  [[ $(info_get "$info" via_type) == flatpak ]] && { info_get "$info" via_pkg; return 0; }
+  info_get "$info" flathub | grep . || return 1
+}
+grape_manifest() { # id work-dir → $work/manifest.json, GRAPE_REPO + GRAPE_BRANCH
+  local id=$1 w=$2 b e
+  for b in master main; do for e in json yml yaml; do
+    if grape_raw "flathub/$id" "$b" "$id.$e" "$w/m/$id.$e"; then
+      grape_tojson "$w/m/$id.$e" > "$w/manifest.json" && jq -e '.id // .["app-id"]' "$w/manifest.json" >/dev/null 2>&1 || { grape_fail "couldn't read $id's manifest"; return 1; }
+      GRAPE_REPO=flathub/$id GRAPE_BRANCH=$b; return 0
+    fi
+  done; done
+  grape_fail "Flathub has no build recipe for $id"
+}
+# the modules in build order (a module's own modules first), one json per line, with where its relative paths live
+grape_plan() { # module-json-with-.modules repo branch base work → lines
+  local j=$1 repo=$2 br=$3 base=$4 w=$5 m p f r b arch; arch=$(grape_arch)
+  while IFS= read -r m; do
+    if [[ $(jq -r type <<<"$m") == string ]]; then   # a path to another file: in this repo, or flathub/shared-modules
+      p=$(jq -r . <<<"$m"); [[ -n $base ]] && p="$base/$p"; p=$(realpath -m --relative-to=/ "/$p" 2>/dev/null || echo "$p")
+      r=$repo b=$br
+      if [[ $p == shared-modules/* ]]; then r=flathub/shared-modules b=master p=${p#shared-modules/}; fi
+      f="$w/m/${r//\//_}/$p"
+      grape_raw "$r" "$b" "$p" "$f" || { echo "!missing $r/$p"; continue; }
+      m=$(grape_tojson "$f") || { echo "!unreadable $r/$p"; continue; }
+      if [[ $(jq -r 'has("modules") and (has("name") | not)' <<<"$m") == true ]]; then grape_plan "$m" "$r" "$b" "$(dirname "$p" | sed 's|^\.$||')" "$w"; continue; fi
+      m=$(jq -c '{modules: [.]}' <<<"$m")
+      grape_plan "$m" "$r" "$b" "$(dirname "$p" | sed 's|^\.$||')" "$w"
+      continue
+    fi
+    jq -e --arg a "$arch" '((.["only-arches"] // [$a]) | index($a)) and (((.["skip-arches"] // []) | index($a)) | not)' <<<"$m" >/dev/null || continue
+    [[ $(jq '(.modules // []) | length' <<<"$m") == 0 ]] || grape_plan "$m" "$repo" "$br" "$base" "$w"
+    jq -c --arg r "$repo" --arg b "$br" --arg p "$base" 'del(.modules) + {_repo: $r, _branch: $b, _base: $p}' <<<"$m"
+  done < <(jq -c '(.modules // [])[]' <<<"$j")
+}
+# Homebrew: what the Flatpak runtime gives every app, and what a missing library / tool is called there
+grape_brew() { # formula… → installed (quietly skips what's there)
+  [[ -n ${GRAPE_NO_BREW:-} ]] && return 0
+  local f want=(); for f; do brew list --formula "$f" >/dev/null 2>&1 || want+=("$f"); done
+  (( ${#want[@]} )) || return 0
+  msg2 "getting ${want[*]} from Homebrew 🍺" >&2
+  brew install "${want[@]}" >/dev/null 2>&1 || { local x; for x in "${want[@]}"; do brew install "$x" >/dev/null 2>&1 || return 1; done; }
+}
+grape_brew_for() { # a pkg-config module or program that wasn't found → its Homebrew formula (or nothing)
+  local n=$1 f
+  case $n in
+    wayland*|libsystemd|libudev|libseccomp|alsa|libdrm|gbm|egl*|libpipewire*|bubblewrap|libinput|xkbcommon-x11|libelogind|gtk4-layer-shell*) return 1 ;;   # Linux-only
+    glib-compile-*|gdbus-codegen) f=glib ;;
+    gtk4*) f=gtk4 ;; gtk+-3.0|gtk+-*-3.0) f=gtk+3 ;; libadwaita*) f=libadwaita ;; glib-*|gio-*|gobject-2.0|gmodule-*|gthread-*) f=glib ;;
+    gtksourceview-5) f=gtksourceview5 ;; gtksourceview-4) f=gtksourceview4 ;; libsoup-3.0) f=libsoup ;; libsoup-2.4) f=libsoup@2 ;;
+    json-glib-*) f=json-glib ;; libsecret-*) f=libsecret ;; gee-0.8) f=libgee ;; vte-2.91*) f=vte3 ;; poppler*) f=poppler ;;
+    gstreamer*) f=gstreamer ;; libxml-2.0|xmllint) f=libxml2 ;; xsltproc|libxslt) f=libxslt ;; sqlite3) f=sqlite ;; enchant-2) f=enchant ;;
+    libpeas-*) f=libpeas ;; librsvg-*) f=librsvg ;; icu-*) f=icu4c ;; libcurl) f=curl ;; openssl|libssl|libcrypto) f=openssl@3 ;;
+    libjpeg) f=jpeg-turbo ;; libwebp*) f=webp ;; lcms2) f=little-cms2 ;; babl-*) f=babl ;; gegl-*) f=gegl ;; graphene-*) f=graphene ;;
+    gobject-introspection-*|g-ir-*) f=gobject-introspection ;; pygobject-*) f=pygobject3 ;; valac|vala*|libvala-*) f=vala ;;
+    msgfmt|xgettext|gettext) f=gettext ;; desktop-file-*) f=desktop-file-utils ;; appstream*) f=appstream ;;
+    PkgConfig|pkg-config|pkgconf) f=pkgconf ;; cargo|rustc) f=rust ;; go) f=go ;; node|npm) f=node ;; libpcre2-*) f=pcre2 ;;
+    libzstd) f=zstd ;; liblzma) f=xz ;; freetype2) f=freetype ;; libarchive) f=libarchive ;; libportal*) f=libportal ;;
+    blueprint-compiler) f=blueprint-compiler ;; sassc) f=sassc ;; exiv2|gexiv2*) f=${n%%-*} ;; libpng*) f=libpng ;; fribidi) f=fribidi ;;
+    tinysparql-*|tracker-sparql-*) f=tinysparql ;; libspelling-*) f=libspelling ;;
+    *) f=${n%-[0-9]*}; f=${f%.[0-9]*} ;;
+  esac
+  [[ -n ${GRAPE_NO_BREW:-} ]] && { echo "$f"; return 0; }
+  if brew info --formula "$f" >/dev/null 2>&1; then echo "$f"; return 0; fi
+  brew info --formula "lib$f" >/dev/null 2>&1 && { echo "lib$f"; return 0; }
+  return 1
+}
+grape_missing() { # build log → what wasn't found (pkg-config names / programs), one per line
+  sed -nE -e 's/.*Dependency "?([A-Za-z0-9_.+-]+)"? not found.*/\1/p' -e 's/.*[Dd]ependency ([A-Za-z0-9_.+-]+) found: NO.*/\1/p' \
+    -e "s/.*Program '?([A-Za-z0-9_.+-]+)'? not found.*/\1/p" -e "s/.*No package '([A-Za-z0-9_.+-]+)' found.*/\1/p" \
+    -e "s/.*Package '([A-Za-z0-9_.+-]+)'.* not found.*/\1/p" -e 's/.*Could NOT find ([A-Za-z0-9_.+-]+).*/\1/p' \
+    -e 's/.*: ([A-Za-z0-9_.+-]+): command not found$/\1/p' "$1" | sort -u | head -n 8
+}
+grape_runtime() { # manifest → the Homebrew side of its Flatpak runtime + SDK extensions, or a reason it can't be native
+  local m=$1 rt ext
+  rt=$(jq -r '.runtime // ""' "$m")
+  case $rt in
+    org.gnome.Platform|org.freedesktop.Platform|"") ;;
+    org.kde.Platform) grape_fail "it's a KDE app: KDE Frameworks aren't on Homebrew yet"; return 1 ;;
+    *) grape_fail "it runs on the $rt runtime, which has no Mac version"; return 1 ;;
+  esac
+  [[ $(jq -r '.base // ""' "$m") == org.electronjs.* ]] && { grape_fail "it's an Electron app that ships Linux builds of Electron"; return 1; }
+  jq -e '[.. | objects | select(.type? == "extra-data")] | length > 0' "$m" >/dev/null && { grape_fail "it downloads a Linux-only binary (extra-data)"; return 1; }
+  local f g; read -ra f <<<"$GRAPE_BREW_TOOLS"
+  [[ $rt == org.gnome.Platform ]] && { read -ra g <<<"$GRAPE_BREW_GNOME"; f+=("${g[@]}"); }
+  for ext in $(jq -r '(.["sdk-extensions"] // [])[]' "$m"); do
+    case $ext in
+      *rust*) f+=(rust) ;; *node*) f+=(node) ;; *golang*) f+=(go) ;; *vala*) f+=(vala) ;; *llvm*) f+=(llvm) ;; *openjdk*) f+=(openjdk) ;;
+      *dotnet*|*mono*) grape_fail "it needs .NET from the Flatpak SDK"; return 1 ;;
+    esac
+  done
+  jq -e 'tostring | test("python3|pygobject"; "i")' "$m" >/dev/null && f+=(python pygobject3)
+  grape_brew "${f[@]}" || grape_fail "Homebrew couldn't install what it needs (${f[*]})"
+}
+grape_src() { # source-json module-dir base repo branch → fetched + unpacked into $module-dir
+  local s=$1 d=$2 base=$3 repo=$4 br=$5 t url sum dest file strip c
+  t=$(jq -r '.type // "archive"' <<<"$s"); dest=$(jq -r '.dest // ""' <<<"$s"); dest="$d${dest:+/$dest}"; mkdir -p "$dest"
+  url=$(jq -r '.url // ""' <<<"$s"); sum=$(jq -r '.sha256 // ""' <<<"$s")
+  case $t in
+    archive|file)
+      if [[ -n $url ]]; then
+        file="$GURT_CACHE/grape-src/${sum:-$(sha256sum <<<"$url" | cut -c1-16)}-${url##*/}"; file=${file%%\?*}
+        [[ -s $file ]] || { mkdir -p "${file%/*}"; download "$url" "$file.part" >/dev/null 2>&1 && mv -f "$file.part" "$file"; } || { rm -f -- "$file.part"; grape_fail "couldn't download $url"; return 1; }
+        [[ -z $sum || $(sha256sum "$file" | cut -d' ' -f1) == "$sum" ]] || { rm -f -- "$file"; grape_fail "🚩 ${url##*/} doesn't match its sha256 in the manifest"; return 1; }
+      else   # a file in the manifest's own repo
+        file="$d.files/$(jq -r .path <<<"$s")"; grape_raw "$repo" "$br" "${base:+$base/}$(jq -r .path <<<"$s")" "$file" || { grape_fail "couldn't fetch $(jq -r .path <<<"$s") from $repo"; return 1; }
+      fi
+      if [[ $t == file ]]; then
+        local fn; fn=$(jq -r '.["dest-filename"] // ""' <<<"$s"); [[ -n $fn ]] || { fn=${file##*/}; [[ -n $url ]] && fn=${fn#*-}; }
+        cp "$file" "$dest/$fn"; return 0
+      fi
+      strip=$(jq -r '.["strip-components"] // 1' <<<"$s")
+      case $file in
+        *.zip) local z; z=$(mktemp -d); unzip -q "$file" -d "$z" && if (( strip )) && [[ $(find "$z" -mindepth 1 -maxdepth 1 | wc -l) == 1 ]]; then cp -a "$z"/*/. "$dest/"; else cp -a "$z"/. "$dest/"; fi; rm -rf -- "${z:?}" ;;
+        *) tar -xf "$file" -C "$dest" --strip-components="$strip" ;;
+      esac || { grape_fail "couldn't unpack ${file##*/}"; return 1; } ;;
+    git)
+      local tag commit branch; tag=$(jq -r '.tag // ""' <<<"$s"); commit=$(jq -r '.commit // ""' <<<"$s"); branch=$(jq -r '.branch // ""' <<<"$s")
+      if [[ -n $tag || -n $branch ]]; then git clone -q --depth 1 --recurse-submodules --shallow-submodules -b "${tag:-$branch}" "$url" "$dest.git" 2>/dev/null; else git clone -q --recurse-submodules "$url" "$dest.git" 2>/dev/null; fi ||
+        { grape_fail "couldn't clone $url"; return 1; }
+      if [[ -n $commit ]] && [[ $(git -C "$dest.git" rev-parse HEAD) != "$commit" ]]; then
+        { git -C "$dest.git" fetch -q --depth 1 origin "$commit" && git -C "$dest.git" checkout -q "$commit"; } 2>/dev/null || { grape_fail "🚩 $url isn't at the commit the manifest pins"; return 1; }
+      fi
+      cp -a "$dest.git"/. "$dest/" && rm -rf -- "${dest:?}.git" ;;
+    patch)
+      local p; strip=$(jq -r '.["strip-components"] // 1' <<<"$s")
+      for p in $(jq -r '(.paths // [.path])[]' <<<"$s"); do
+        grape_raw "$repo" "$br" "${base:+$base/}$p" "$d.files/$p" || { grape_fail "couldn't fetch the patch $p"; return 1; }
+        patch -s -d "$dest" -p"$strip" -i "$d.files/$p" || { grape_fail "the patch $p doesn't apply"; return 1; }
+      done ;;
+    script) c=$(jq -r '.["dest-filename"] // "autogen.sh"' <<<"$s"); jq -r '.commands[]' <<<"$s" | { echo '#!/bin/sh'; cat; } > "$dest/$c"; chmod +x "$dest/$c" ;;
+    shell) while IFS= read -r c; do ( cd "$dest" && bash -c "$c" ) || { grape_fail "a source command failed: $c"; return 1; }; done < <(jq -r '.commands[]' <<<"$s") ;;
+    extra-data) grape_fail "it downloads a Linux-only binary"; return 1 ;;
+    *) grape_fail "Grape doesn't know the source type $t"; return 1 ;;
+  esac
+}
+grape_build_module() { # module-json prefix work log → built + installed into prefix
+  local m=$1 P=$2 w=$3 log=$4 n d bs opts=() c sub env try missing f arch got
+  n=$(jq -r .name <<<"$m"); d="$w/b/$n"; bs=$(jq -r '.buildsystem // "autotools"' <<<"$m"); arch=$(grape_arch)
+  rm -rf -- "${d:?}" "${d:?}.files"; mkdir -p "$d"
+  while IFS= read -r c; do grape_src "$c" "$d" "$(jq -r ._base <<<"$m")" "$(jq -r ._repo <<<"$m")" "$(jq -r ._branch <<<"$m")" || return 1; done < <(jq -c '(.sources // [])[]' <<<"$m")
+  sub=$(jq -r '.subdir // ""' <<<"$m"); [[ -n $sub ]] && d="$d/$sub"
+  # Flatpak installs into /app: here, the app's own folder
+  mapfile -t opts < <(jq -r --arg a "$arch" '(.["config-opts"] // []) + (.["build-options"].arch[$a]["config-opts"] // []) | .[]' <<<"$m" | sed "s|/app|$P|g")
+  env=$(jq -r --arg a "$arch" '((.["build-options"].env // {}) + (.["build-options"].arch[$a].env // {})) | to_entries[] | "\(.key)=\(.value)"' <<<"$m" | sed "s|/app|$P|g")
+  for try in 1 2 3 4 5 6; do
+    (
+      cd "$d" || exit 1
+      while IFS= read -r c; do [[ -n $c ]] && export "${c?}"; done <<<"$env"
+      FLATPAK_BUILDER_N_JOBS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+      CFLAGS="${CFLAGS:-} $(jq -r '.["build-options"].cflags // ""' <<<"$m")"; CXXFLAGS="${CXXFLAGS:-} $(jq -r '.["build-options"].cxxflags // ""' <<<"$m")"
+      LDFLAGS="${LDFLAGS:-} $(jq -r '.["build-options"].ldflags // ""' <<<"$m")"
+      export FLATPAK_DEST=$P FLATPAK_ID=${GRAPE_ID:-app} FLATPAK_ARCH=$arch FLATPAK_BUILDER_N_JOBS CFLAGS CXXFLAGS LDFLAGS
+      export PIP_BREAK_SYSTEM_PACKAGES=1 PIP_DISABLE_PIP_VERSION_CHECK=1   # pip3 install --prefix=$FLATPAK_DEST: into the app's folder, never Homebrew's
+      case $bs in
+        meson) meson setup _grape --prefix="$P" --libdir=lib --buildtype=release -Dwerror=false "${opts[@]}" && ninja -C _grape && ninja -C _grape install ;;
+        cmake|cmake-ninja)
+          cmake -S . -B _grape -G Ninja -DCMAKE_INSTALL_PREFIX="$P" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_RPATH="$P/lib" "${opts[@]}" &&
+            cmake --build _grape && cmake --install _grape ;;
+        autotools)
+          if [[ ! -x configure ]] && [[ $(jq -r '.["no-autogen"] // false' <<<"$m") != true ]]; then
+            if [[ -x autogen.sh ]]; then NOCONFIGURE=1 ./autogen.sh; elif [[ -x bootstrap ]]; then ./bootstrap; else autoreconf -fi; fi
+          fi
+          mapfile -t ma < <(jq -r '(.["make-args"] // [])[]' <<<"$m"); mapfile -t mia < <(jq -r '(.["make-install-args"] // [])[]' <<<"$m")
+          ./configure --prefix="$P" --libdir="$P/lib" "${opts[@]}" && make -j"$FLATPAK_BUILDER_N_JOBS" "${ma[@]}" && make install "${mia[@]}" ;;
+        qmake) qmake PREFIX="$P" "${opts[@]}" && make -j"$FLATPAK_BUILDER_N_JOBS" && make install ;;
+        simple)
+          while IFS= read -r c; do bash -ec "${c//\/app/$P}" || exit 1; done < <(jq -r '(.["build-commands"] // [])[]' <<<"$m") ;;
+        *) echo "Grape doesn't know the build system $bs"; exit 1 ;;
+      esac || exit 1
+      while IFS= read -r c; do bash -ec "${c//\/app/$P}" || exit 1; done < <(jq -r '(.["post-install"] // [])[]' <<<"$m")
+    ) > "$log.mod" 2>&1 && { cat "$log.mod" >> "$log"; return 0; }
+    cat "$log.mod" >> "$log"
+    # something missing? get it from Homebrew and try again
+    got=""
+    while IFS= read -r missing; do
+      [[ -n $missing ]] || continue
+      f=$(grape_brew_for "$missing") || { grape_fail "$n needs $missing, which only exists on Linux"; return 1; }
+      [[ -z ${GRAPE_NO_BREW:-} ]] && brew list --formula "$f" >/dev/null 2>&1 && continue
+      [[ -n ${GRAPE_NO_BREW:-} ]] && continue
+      grape_brew "$f" && got+="$f "
+    done < <(grape_missing "$log.mod")
+    [[ -n $got ]] || break
+    msg2 "$n needed ${got% }, trying again" >&2
+    rm -rf -- "${d:?}/_grape"
+  done
+  grape_fail "$n didn't build on macOS ($(grep -iE 'error' "$log.mod" | tail -n1 | cut -c1-160))"
+}
+grape_env_lines() { # prefix → the env a native app runs (and builds) with
+  local P=$1 b=${BREW_PREFIX:-/usr/local} py
+  printf 'export PATH="%s/bin:%s/bin:$PATH"\n' "$P" "$b"
+  printf 'export XDG_DATA_DIRS="%s/share:%s/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"\n' "$P" "$b"
+  printf 'export GI_TYPELIB_PATH="%s/lib/girepository-1.0:%s/lib/girepository-1.0"\n' "$P" "$b"
+  printf 'export DYLD_FALLBACK_LIBRARY_PATH="%s/lib:%s/lib:/usr/lib"\n' "$P" "$b"
+  $MACOS || printf 'export LD_LIBRARY_PATH="%s/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n' "$P"   # (Grape's self-test on Linux)
+  for py in "$P"/lib/python3*/site-packages; do printf 'export PYTHONPATH="%s${PYTHONPATH:+:$PYTHONPATH}"\n' "$py"; done
+}
+grape_build_env() { # prefix → PKG_CONFIG_PATH etc. for building against Homebrew + what's built so far
+  local P=$1 b=${BREW_PREFIX:-/usr/local} o pc="$1/lib/pkgconfig:$1/share/pkgconfig"
+  for o in "$b"/opt/*/lib/pkgconfig "$b"/opt/*/share/pkgconfig; do pc+=":$o"; done
+  export PKG_CONFIG_PATH="$pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" CMAKE_PREFIX_PATH="$P:$b" ACLOCAL_PATH="$P/share/aclocal:$b/share/aclocal"
+  eval "$(grape_env_lines "$P")"
+}
+grape_native_install() { # flathub id → a native Mac app, or 1 with GRAPE_FAIL saying why not
+  local id=$1 w P log m mods n i=0 total cmd
+  GRAPE_FAIL=""; GRAPE_ID=$id
+  [[ $id =~ ^[A-Za-z0-9_.-]+$ ]] || { grape_fail "$id isn't a Flathub app id"; return 1; }
+  w="$GURT_CACHE/grape-build/$id"; rm -rf -- "${w:?}"; mkdir -p "$w"
+  msg "🍇 building $id natively for your Mac (from its Flathub recipe)"
+  grape_brew jq yq || { grape_fail "Homebrew couldn't install jq + yq (they read the recipe)"; return 1; }
+  grape_manifest "$id" "$w" || return 1
+  m="$w/manifest.json"
+  grape_runtime "$m" || return 1
+  mods="$w/modules.jsonl"; grape_plan "$(cat "$m")" "$GRAPE_REPO" "$GRAPE_BRANCH" "" "$w" > "$mods"
+  if grep -q '^!' "$mods"; then grape_fail "its recipe points at files that aren't there ($(grep '^!' "$mods" | head -n1 | cut -c2-))"; return 1; fi
+  total=$(grep -c . "$mods")
+  P="$GRAPE_NATIVE/$id.new"; rm -rf -- "${P:?}"; mkdir -p "$P"
+  mkdir -p "$GRAPE_STATE/logs"; log="$GRAPE_STATE/logs/build-$id.log"; : > "$log"
+  ( grape_build_env "$P"
+    while IFS= read -r n; do
+      i=$((i + 1)); msg2 "[$i/$total] $(jq -r .name <<<"$n") ($(jq -r '.buildsystem // "autotools"' <<<"$n"))"
+      grape_build_module "$n" "$P" "$w" "$log" || { echo "$GRAPE_FAIL" > "$w/fail"; exit 1; }
+    done < "$mods" ) || { GRAPE_FAIL=$(cat "$w/fail" 2>/dev/null || echo "the build failed"); GRAPE_FAIL+=" (log: $log)"; rm -rf -- "${P:?}"; return 1; }
+  cmd=$(jq -r '.command // ""' "$m"); [[ -n $cmd ]] || cmd=${id##*.}
+  [[ -e $P/bin/$cmd ]] || { grape_fail "it built, but there's no $cmd to run in it"; rm -rf -- "${P:?}"; return 1; }
+  rm -rf -- "${GRAPE_NATIVE:?}/${id:?}"; mv "$P" "$GRAPE_NATIVE/$id"; P="$GRAPE_NATIVE/$id"
+  grape_native_finish "$id" "$P" "$cmd" "$(sha256sum "$m" | cut -d' ' -f1)"
+  rm -rf -- "${w:?}"
+}
+grape_native_finish() { # id prefix command manifest-sum → schemas, rpaths, the .app, the record
+  local id=$1 P=$2 cmd=$3 sum=$4 name desc ver icon app f exe
+  command -v glib-compile-schemas >/dev/null && [[ -d $P/share/glib-2.0/schemas ]] && glib-compile-schemas "$P/share/glib-2.0/schemas" 2>/dev/null
+  command -v gtk4-update-icon-cache >/dev/null && [[ -d $P/share/icons/hicolor ]] && gtk4-update-icon-cache -qtf "$P/share/icons/hicolor" 2>/dev/null
+  # scripts that start with Linux's python start Homebrew's (that's the one with PyGObject)
+  for f in "$P"/bin/*; do
+    [[ -f $f ]] && [[ $(head -c 2 "$f") == '#!' ]] && sed -i "1s|^#!.*python3.*|#!${BREW_PREFIX:-/usr/local}/bin/python3|" "$f"
+  done
+  if command -v install_name_tool >/dev/null; then   # Mach-O files find their libraries in the app's folder
+    while IFS= read -r f; do install_name_tool -add_rpath "$P/lib" "$f" 2>/dev/null || true; done < <(find "$P/bin" "$P/lib" -type f -perm -u+x 2>/dev/null)
+  fi
+  f="$P/share/applications/$id.desktop"; [[ -f $f ]] || f=$(find "$P/share/applications" -name '*.desktop' 2>/dev/null | head -n1)
+  name=$( [[ -f $f ]] && sed -n 's/^Name=//p' "$f" | head -n1); name=${name:-${id##*.}}
+  desc=$( [[ -f $f ]] && sed -n 's/^Comment=//p' "$f" | head -n1)
+  local mi=("$P"/share/metainfo/*.xml "$P"/share/appdata/*.xml)   # (nullglob: none = no files, never cat reading stdin)
+  ver=""; (( ${#mi[@]} )) && ver=$(sed -n 's/.*<release[^>]*version="\([^"]*\)".*/\1/p' "${mi[@]}" | head -n1)
+  icon=""
+  for f in "$P"/share/icons/hicolor/{512x512,256x256,scalable,128x128}/apps/"$id".{png,svg}; do [[ -f $f ]] && { icon=$f; break; }; done
+  app=$(grape_bundle "$name"); rm -rf -- "${app:?}"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+  # the binary sits inside the .app (a hard link), so macOS sees it as this app: its name + icon in the Dock and menu bar
+  exe=$cmd
+  if file "$P/bin/$cmd" 2>/dev/null | grep -q 'Mach-O'; then ln -f "$P/bin/$cmd" "$app/Contents/MacOS/$cmd-bin" 2>/dev/null || cp "$P/bin/$cmd" "$app/Contents/MacOS/$cmd-bin"; exe="$cmd-bin"; fi
+  { echo '#!/bin/sh'; echo "# Grape: $id, built natively from its Flathub recipe"; grape_env_lines "$P"
+    if [[ $exe == "$cmd-bin" ]]; then printf 'exec "$(dirname "$0")/%s" "$@"\n' "$exe"; else printf 'exec "%s/bin/%s" "$@"\n' "$P" "$cmd"; fi
+  } > "$app/Contents/MacOS/grape-launch"; chmod 755 "$app/Contents/MacOS/grape-launch"
+  if [[ -n $icon ]] && command -v sips >/dev/null; then
+    local t; t=$(mktemp -d)
+    if [[ $icon == *.svg ]]; then command -v rsvg-convert >/dev/null && rsvg-convert -w 512 -h 512 "$icon" > "$t/i.png"; else cp "$icon" "$t/i.png"; fi
+    if [[ -s $t/i.png ]] && sips -s format png -z 512 512 "$t/i.png" --out "$t/s.png" >/dev/null 2>&1; then
+      sips -s format icns "$t/s.png" --out "$app/Contents/Resources/app.icns" >/dev/null 2>&1 || true
+      mkdir -p "$GRAPE_STATE/icons" && sips -z 64 64 "$t/s.png" --out "$GRAPE_STATE/icons/$id.png" >/dev/null 2>&1 || true
+    fi
+    rm -rf -- "${t:?}"
+  elif [[ -n $icon && $icon == *.png ]]; then mkdir -p "$GRAPE_STATE/icons" && cp "$icon" "$GRAPE_STATE/icons/$id.png"; fi
+  cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$(sed 's/&/\&amp;/g; s/</\&lt;/g' <<<"$name")</string>
+  <key>CFBundleIdentifier</key><string>$id</string>
+  <key>CFBundleExecutable</key><string>grape-launch</string>
+  <key>CFBundleIconFile</key><string>app</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${ver:-1.0}</string>
+  <key>CFBundleVersion</key><string>${ver:-1.0}</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>GrapeNative</key><string>$id</string>
+</dict>
+</plist>
+EOF
+  command -v codesign >/dev/null && { codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true; }
+  printf 'id=%s\nname=%s\ndesc=%s\nversion=%s\ncommand=%s\nmanifest=%s\napp=%s\n' "$id" "$name" "$desc" "${ver:-}" "$cmd" "$sum" "$app" > "$P/.grape"
+  touch "$GRAPE_DIR" 2>/dev/null || true
+  msg "🍇 $name runs natively on your Mac now: it's in Launchpad ($app) ✅"
+}
+grape_native_rows() { # → id \t name \t comment \t icon \t native, for every native app
+  local f; for f in "$GRAPE_NATIVE"/*/.grape; do
+    printf '%s\t%s\t%s\t\tnative\n' "$(sed -n 's/^id=//p' "$f")" "$(sed -n 's/^name=//p' "$f")" "$(sed -n 's/^desc=//p' "$f")"
+  done
+  return 0
+}
+grape_native_find() { # id or name → id of a native app
+  local f; for f in "$GRAPE_NATIVE"/*/.grape; do
+    grep -qixF -e "id=$1" -e "name=$1" "$f" && { sed -n 's/^id=//p' "$f"; return 0; }
+  done
+  return 1
+}
+grape_native_remove() { # id
+  local id=$1 P app
+  [[ $id =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+  P="$GRAPE_NATIVE/$id"
+  app=$(sed -n 's/^app=//p' "$P/.grape" 2>/dev/null)
+  [[ $app == "$GRAPE_DIR"/*.app ]] && rm -rf -- "${app:?}"
+  rm -rf -- "${GRAPE_NATIVE:?}/${id:?}" "${GRAPE_STATE:?}/icons/$id.png"
+  msg "🍇 $id removed 🗑️"
+}
+grape_native_upgrade() { # rebuild native apps whose Flathub recipe changed
+  local f id w old n=0
+  for f in "$GRAPE_NATIVE"/*/.grape; do
+    id=$(sed -n 's/^id=//p' "$f"); old=$(sed -n 's/^manifest=//p' "$f")
+    w=$(mktemp -d); grape_manifest "$id" "$w" 2>/dev/null || { rm -rf -- "${w:?}"; continue; }
+    if [[ $(sha256sum "$w/manifest.json" | cut -d' ' -f1) != "$old" ]]; then
+      msg "🍇 $id has an update: rebuilding it"; n=$((n + 1))
+      grape_native_install "$id" || warn "$id didn't rebuild ($GRAPE_FAIL), so the version you have stays"
+    fi
+    rm -rf -- "${w:?}"
+  done
+  (( n )) || msg2 "your native Grape apps are up to date"
+  return 0
+}
+
+grape_search() { # terms → Main GURT apps with a Flathub recipe (Grape can build those natively), like gurt search prints
+  local t=$*
+  [[ -n $t ]] || die "search for what tho"
+  ensure_repo
+  [[ $t == *.*.* && $t != *" "* ]] && printf 'flatpak/%s latest\n    the Flathub app %s, built natively\n' "$t" "$t"
+  awk -v t="${t,,}" '
+    function flush() { if (n != "" && fp && !h && c < 30 && (index(tolower(n), t) || index(tolower(d), t) || index(tolower(id), t))) { printf "gurt/%s %s\n    %s\n", n, (v == "" || v == "flathub" ? "latest" : v), d; c++ } n = d = v = id = ""; h = fp = 0 }
+    FNR == 1 { flush() }
+    /^pkgname = / { n = substr($0, 11) } /^pkgdesc = / { d = substr($0, 11) } /^pkgver = / { v = substr($0, 10) }
+    /^via_type = flatpak$/ { fp = 1 } /^via_pkg = / { id = substr($0, 11) } /^flathub = / { fp = 1; id = substr($0, 11) }
+    /^(hidden|secret) = true$/ { h = 1 }
+    END { flush() }' "$GURT_REPO_DIR"/packages/*/.gurtinfo
+  if grape_ready && [[ $(mac_vm_state || true) == Running ]]; then mac_vm_gurt search "$t" 2>/dev/null | grep -v '^gurt/' || true; fi
+  return 0
+}
+grape_install() { # [--vm] spec → a native Mac app when it can be, else into the VM (+ Launchpad)
+  local vm=false spec id
+  [[ ${1:-} == --vm ]] && { vm=true; shift; }
+  (( $# )) || die "install what tho"
+  spec=$1
+  if ! $vm && id=$(grape_flathub_id "$spec"); then
+    if grape_native_install "$id"; then return 0; fi
+    warn "$id can't run natively on a Mac: $GRAPE_FAIL"
+  elif ! $vm; then
+    msg2 "$spec has no Flathub build recipe, so it can't be built as a Mac app"
+  fi
+  msg "🍇 it can go in gurt's Linux VM instead (its windows show up on your Mac through XQuartz)"
+  if ! grape_ready; then   # XQuartz + a few GB of VM: never just because of -y
+    [[ -t 0 ]] && ask_really "set up the Linux VM for it? (XQuartz + Debian in Lima, a few GB)" || die "not without the Linux VM: gurt grape setup --vm sets it up"
+    grape_setup --vm
+  fi
+  mac_vm_gurt install "$spec"
+  grape_link_all
+}
+grape_remove() { # app (a native one: its id or name) or a VM spec
+  (( $# )) || die "remove what tho"
+  local id
+  if id=$(grape_native_find "$1"); then ask "remove $id (and its Mac app)?" || die "aborted, no cap"; grape_native_remove "$id"; return; fi
+  mac_vm_gurt remove "$@"
+  grape_link_all
+}
+grape_status() { # key=value, for GURT's app
+  local st; st=$(mac_vm_state || true)
+  printf '%s\n' "xquartz=$(grape_xquartz_app >/dev/null && echo yes || echo no)" "vm=${st:-none}" \
+    "x11=$(grape_x11_on && echo yes || echo no)" "vmready=$(grape_ready && echo yes || echo no)" "ready=yes" \
+    "native=$(find "$GRAPE_NATIVE" -mindepth 2 -maxdepth 2 -name .grape 2>/dev/null | grep -c . || true)" \
+    "display=$([[ -n ${DISPLAY:-}$(launchctl getenv DISPLAY 2>/dev/null || true) ]] && echo yes || echo no)" \
+    "apps=$( { [[ -f $GRAPE_STATE/apps.tsv ]] && grep -c . "$GRAPE_STATE/apps.tsv"; } || echo 0)" \
+    "linked=$(find "$GRAPE_STATE/links" -type f 2>/dev/null | grep -c . || true)" "dir=$GRAPE_DIR"
+}
+grape_app() { local b; for b in "$HOME/Applications/Grape.app" /Applications/Grape.app; do [[ -d $b ]] && { echo "$b"; return 0; }; done; return 1; }
+grape_help() {
+  cat <<EOF
+🍇 Grape: Linux apps, running natively on your Mac
+
+  gurt grape                  open Grape (the window)
+  gurt grape install <app>    a Linux app, built from its Flathub recipe as a real Mac app (in Launchpad)
+                              can't be native? it goes in gurt's Linux VM instead (--vm: straight there)
+  gurt grape remove <app>     and out again        gurt grape upgrade   rebuild the ones that updated
+  gurt grape setup [--vm]     the build tools from Homebrew (--vm: XQuartz + the Linux VM)
+  gurt grape search <term>    Linux apps Grape can build (Main GURT's Flathub apps, or any Flathub id)
+  gurt grape apps             the Linux apps you have (id, name, what it is)
+  gurt grape run <app> [file] open one (your files are at the same path in the VM)
+  gurt grape link <app>       put a VM app in Launchpad (~/Applications/Grape)   unlink: take it out
+  gurt grape status | start | stop
+EOF
+}
+grape_main() { # cmd args…
+  local cmd=${1:-} b; shift || true
+  case $cmd in
+    "")              if b=$(grape_app); then open -a "$b"; elif b=$(mac_app); then open -a "$b" --args --grape; else grape_help; fi ;;
+    setup|init)      grape_setup "$@" ;;
+    upgrade|update)  grape_native_upgrade ;;
+    apps|list|ls)    grape_apps "$@" | awk -F'\t' '{ printf "%-32s %s%s\n", $1, $2, ($3 == "" ? "" : "  - " $3) }' ;;
+    __apps)          grape_apps "$@" ;;
+    run|open)        grape_run "$@" ;;
+    link|add)        grape_vm_up; local a; for a; do grape_link "$a"; done ;;
+    unlink)          local a; for a; do grape_unlink "$a"; done ;;
+    relink|sync)     grape_vm_up; grape_link_all ;;
+    install|i|get)   grape_install "$@" ;;
+    remove|rm|yeet)  grape_remove "$@" ;;
+    status)          grape_status ;;
+    search|s)        grape_search "$@" ;;
+    start)           grape_vm_up; msg "gurt's Linux VM is running 🍇" ;;
+    stop)            limactl stop "$MAC_VM" >/dev/null && msg "gurt's Linux VM is asleep 💤 (Grape apps wake it up)" ;;
+    help|-h|--help)  grape_help ;;
+    *)               die "grape doesn't do '$cmd' (gurt grape help)" ;;
+  esac
+}
+
+# ── GURT's app: GURT.app, in ~/Applications (or /Applications) ──
+mac_app() { local b; for b in "$HOME/Applications/GURT.app" /Applications/GURT.app; do [[ -x $b/Contents/MacOS/gurt-app ]] && { echo "$b"; return 0; }; done; return 1; }
+mac_app_fetch() { # → GURT.app from the release (checked against its SHA256SUMS), into ~/Applications
+  local tag tmp want got
+  tmp=$(mktemp -d)
+  for tag in "download/v$GURT_VERSION" "latest/download"; do
+    curl -fsSL -o "$tmp/GURT-macos.zip" "$GURT_APP_URL/$tag/GURT-macos.zip" 2>/dev/null && curl -fsSL -o "$tmp/sums" "$GURT_APP_URL/$tag/SHA256SUMS" 2>/dev/null || continue
+    want=$(awk '$2 == "GURT-macos.zip" || $2 == "*GURT-macos.zip" { print $1 }' "$tmp/sums"); got=$(sha256sum "$tmp/GURT-macos.zip" | cut -d' ' -f1)
+    if [[ -n $want && $want == "$got" ]]; then
+      mkdir -p "$HOME/Applications" && rm -rf "$HOME/Applications/GURT.app" "$HOME/Applications/Grape.app" && ditto -x -k "$tmp/GURT-macos.zip" "$HOME/Applications" && { rm -rf "$tmp"; return 0; }
+    else warn "the downloaded app didn't match the release's checksum, not using it"; fi
+  done
+  rm -rf "$tmp"; return 1
+}
+mac_gui() { # [app args…]
+  local b
+  b=$(mac_app) || { msg "getting GURT's app 🍎"; mac_app_fetch || die "couldn't download GURT's app (offline?). gurt still works from Terminal"; b=$(mac_app); }
+  msg "opening GURT 🦆"
+  open -a "$b" --args --gurt "$(readlink -f "$0")" "$@"
+}
+mac_self_update() {
+  local self new; self=$(readlink -f "$0")
+  sync_main
+  new=$(repo_gurt_ver)
+  [[ -n $new ]] || die "couldn't find gurt in the main repo"
+  if ! vnewer "$GURT_VERSION" "$new" && ! $FORCE; then msg "gurt $GURT_VERSION is already the newest 😎"; return 0; fi
+  bash -n "$GURT_REPO_DIR/gurt" || die "the new gurt has a syntax error?? not installing it"
+  ask "update gurt $GURT_VERSION -> $new ($self)?" || die "aborted, no cap"
+  cp "$GURT_REPO_DIR/gurt" "$self.new.$$" && chmod 755 "$self.new.$$" && mv -f "$self.new.$$" "$self" || die "couldn't replace $self"
+  local m; for m in deps.map vibes.map gh-only.map keys.map packs.map; do [[ -d $MAC_SHARE && -f $GURT_REPO_DIR/$m ]] && cp "$GURT_REPO_DIR/$m" "$MAC_SHARE/$m"; done
+  if mac_app >/dev/null; then GURT_VERSION=$new mac_app_fetch && msg2 "GURT's app updated too"; fi
+  msg "gurt updated to $new ✅"
+}
+mac_paths() {
+  printf '%s\n' "version=$GURT_VERSION" "repo=$GURT_REPO_DIR" "db=$DB" "cache=$GURT_CACHE" "dirt=off" "pm=brew" "wsl=no" "cros=no" \
+    "dev=$(dev_state)" "nix=$(command -v nix >/dev/null && echo yes || echo no)" "hook=off" "root=sudo" "windows=no" "mac=yes" \
+    "vm=$([[ -n $(mac_vm_state || true) ]] && echo yes || echo no)" "grape=$(grape_ready && echo yes || echo no)"
+}
+mac_help() {
+  cat <<EOF
+gurt $GURT_VERSION on macOS 🍎 — every app, from wherever it is
+
+  gurt install <app>      Homebrew (casks, then formulae) → the Mac App Store → gurt's Linux VM
+  gurt install cask/<x>   brew/<x>   mas/<id>   pick one. aur/ apt/ flatpak/… go to the Linux VM
+  gurt remove <app>       what gurt installed
+  gurt search <term>      Main GURT + Homebrew (-a: the Linux VM's sources too)
+  gurt info <app>         where it would come from
+  gurt list               what gurt installed (--installed: one name per line)
+  gurt update             what's waiting      gurt upgrade    Homebrew + App Store + the VM, all of it
+  gurt pack <name>        a bunch of apps for one thing (gurt pack list)
+  gurt gui                GURT's app          gurt self-update
+  gurt vm <anything>      Linux gurt inside the VM (gurt sets the VM up the first time you need it)
+  gurt grape              🍇 Grape: Linux apps on your Mac, in Launchpad like Mac apps (gurt grape help)
+EOF
+}
+mac_main() { # cmd args…
+  local cmd=${1:-hi}; shift || true
+  case $cmd in
+    install|i|get|add)
+      (( $# )) || die "install what tho"
+      if (( $# == 1 )); then mac_install "$1" explicit; return; fi
+      local p failed=(); for p; do ( mac_install "$p" explicit ) || failed+=("$p"); done
+      (( ${#failed[@]} )) && die "$(( $# - ${#failed[@]} )) of $# installed. these didn't: ${failed[*]}"
+      return 0 ;;
+    remove|rm|uninstall|yeet) (( $# )) || die "remove what tho"; local p; for p; do mac_remove "$p"; done ;;
+    search|s)          mac_search "$@" ;;
+    info)              mac_info "$@" ;;
+    list|ls)           mac_list "$@" ;;
+    update|refresh|check) mac_update ;;
+    upgrade|up|sysup)  mac_upgrade ;;
+    pack|packs)        mac_pack "$@" ;;
+    sync)              sync_main ;;
+    gui|app)           mac_gui "$@" ;;
+    setup|wizard)      mac_gui --wizard ;;
+    self-update)       mac_self_update ;;
+    vm|linux)          mac_vm_gurt "$@" ;;
+    grape)             grape_main "$@" ;;
+    version|-v|hi|yo)  echo "gurt $GURT_VERSION (macOS $(sw_vers -productVersion 2>/dev/null))" ;;
+    help|-h)           mac_help ;;
+    __paths)           mac_paths ;;
+    hogs|utils|notify|hotwyr|hook|native|root|de|android) return 0 ;;   # Linux-only, nothing to do on a Mac (GURT's app asks for some)
+    *)
+      if [[ -n $(mac_vm_state || true) ]]; then mac_vm_gurt "$cmd" "$@"; return; fi
+      die "'$cmd' is a Linux gurt thing. it works in gurt's Linux VM: gurt vm $cmd $* (gurt sets the VM up the first time)" ;;
+  esac
+}
+
 main() {
   local args=()
   case ${1:-} in __pmhook|__cnf) args=("$@"); set -- ;; esac   # the hook passes your package manager's options through untouched
@@ -8214,6 +9243,8 @@ main() {
   # icontd runs gurt from scripts and installers (arch-chroot too): no terminal on stdin = no questions, yes to everything
   $ICONTD && [[ ! -t 0 ]] && NOCONFIRM=true
   set -- "${args[@]}"
+  # 🍎 macOS: its own commands (Homebrew, the App Store, the Linux VM); the few that only touch gurt's settings run below
+  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve) ;; *) mac_main "$@"; return ;; esac; fi
   local cmd=${1:-hi}; shift || true
   [[ $cmd == __complete ]] || ensure_completions
   dev_gate "$cmd"
@@ -8315,6 +9346,7 @@ main() {
     __aeryn-env)       $AERYN || die "this isn't AerynOS"; aeryn_env ;;
     __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)" ;;
     gui)               cmd_gui "$@" ;;
+    grape)             die "Grape is for Macs (Linux apps on macOS). you're on Linux: Linux apps just run here 🍇 gurt install <app>" ;;
     completions)       completion_script "${1:?usage: gurt completions bash|zsh|fish}" ;;
     outsource|os|clone) (( $# )) || die "outsource what tho — gurt outsource https://github.com/user/repo (or a file: gurt outsource ./app.deb)"
                        for p; do outsource_install "$p" explicit; done; ach_installs ;;

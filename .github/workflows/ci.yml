@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - name: shellcheck gurt
-        run: shellcheck -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh
+        run: shellcheck -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh
       - name: lint recipes
         run: ./tools/lint.sh
       - name: sys/ recipes (every variant parses, pinned ones pin every download, local files' sums are current)
@@ -192,6 +192,82 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: gurt-app-windows-screenshot, path: gurt-app-windows.png, if-no-files-found: ignore }
+
+  # 🍎 gurt on a real Mac: Homebrew installs + removes (and macOS's own bash 3.2 handing over to Homebrew's), then
+  # GURT's app for Apple Silicon + Intel, opened and screenshotted
+  macos:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: gurt on macOS
+        run: |
+          brew install bash coreutils gnu-sed gnu-tar findutils grep gawk >/dev/null
+          /bin/bash --version | head -n1
+          /bin/bash ./gurt version            # macOS's bash 3.2: gurt re-runs itself under Homebrew's
+          ./gurt __paths | tee paths.txt; grep -qx 'mac=yes' paths.txt; grep -qx 'pm=brew' paths.txt
+          ./gurt sync
+          ./gurt info jq
+          ./gurt -y install brew/hello
+          ./gurt list --installed | tee l.txt; grep -qx 'brew/hello' l.txt
+          hello
+          ./gurt update
+          ./gurt -y remove brew/hello
+          ./gurt list --installed | tee l.txt; ! grep -qx 'brew/hello' l.txt
+          ./gurt search jq | head -n 12
+          ./gurt pack list | head -n 3
+          ./gurt -y install aur/yay </dev/null && exit 1 || echo "a Linux-only app with no terminal: refused, like it should be"
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app }
+      - name: GURT.app (Apple Silicon + Intel)
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          ( cd app && cargo build --release --locked --target aarch64-apple-darwin && cargo build --release --locked --target x86_64-apple-darwin )
+          tools/make-mac-app.sh dist-mac app/target/aarch64-apple-darwin/release/gurt-app app/target/x86_64-apple-darwin/release/gurt-app
+      - name: GURT's app opens on macOS (and stays open)
+        run: |
+          mkdir -p ~/.config/gurt && echo '{"wizard":"done"}' > ~/.config/gurt/gui.json
+          rm -rf /tmp/appt && ditto -x -k dist-mac/GURT-macos.zip /tmp/appt
+          GURT_APP_SILENT=1 /tmp/appt/GURT.app/Contents/MacOS/gurt-app --gurt "$PWD/gurt" --size 1280x800 & P=$!
+          sleep 25
+          screencapture -x gurt-app-macos.png || echo "::warning::no screenshot"
+          kill -0 $P || { echo "::error::GURT's app quit by itself on macOS"; exit 1; }
+          kill $P
+          echo "GURT's app ran on macOS ✅"
+      - name: Grape (Linux apps on a Mac) opens, and gurt grape answers
+        run: |
+          test -x /tmp/appt/Grape.app/Contents/MacOS/gurt-app || { echo "::error::GURT-macos.zip has no Grape.app"; exit 1; }
+          ./gurt grape help
+          ./gurt grape status | tee g.txt; grep -qx 'vmready=no' g.txt
+          /tmp/appt/Grape.app/Contents/MacOS/gurt-app --gurt "$PWD/gurt" --size 1000x680 & P=$!
+          sleep 20
+          screencapture -x grape-macos.png || echo "::warning::no screenshot"
+          kill -0 $P || { echo "::error::Grape quit by itself on macOS"; exit 1; }
+          kill $P
+          echo "Grape ran on macOS 🍇"
+      - name: Grape builds a Linux app as a native Mac app (meson, cmake, autotools, git, patches, shared-modules)
+        run: tools/grape-selftest.sh "$PWD/gurt"
+      - name: Grape builds a real Flathub app natively (GNOME Text Editor; best effort, tells us how real apps do)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          ./gurt -y grape install flatpak/org.gnome.TextEditor </dev/null
+          test -x "$HOME/Applications/Grape/Text Editor.app/Contents/MacOS/grape-launch"
+          "$HOME/Applications/Grape/Text Editor.app/Contents/MacOS/grape-launch" & P=$!; sleep 15
+          screencapture -x grape-texteditor.png || true
+          kill -0 $P && echo "GNOME Text Editor runs natively on macOS 🍇" ; kill $P || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gurt-macos
+          path: |
+            gurt-app-macos.png
+            grape-macos.png
+            grape-texteditor.png
+            ~/.local/share/gurt/grape/logs/
+            dist-mac/GURT-macos.zip
+          if-no-files-found: ignore
 
   # builds every recipe the PR touched, on a few different distros
   build:

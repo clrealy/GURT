@@ -74,7 +74,7 @@ impl Wiz {
         if !miss.is_empty() && (self.utils || (self.srcs.contains("flatpak") && miss.iter().any(|m| m == "flatpak"))) {
             t.push(Task { label: format!("install the utilities apps need ({})", miss.join(", ")), args: s(&["-y", "utils"]), st: "", log: String::new() });
         }
-        for src in self.srcs.iter().filter(|_| !app.st.windows) {
+        for src in self.srcs.iter().filter(|_| !app.st.windows && !app.st.mac) {
             if src == "flatpak" {
                 continue;
             }
@@ -86,10 +86,10 @@ impl Wiz {
         for (i, a) in self.apps.iter().enumerate() {
             t.push(Task { label: format!("install {a} ({} of {n})", i + 1), args: s(&["-y", "install", a]), st: "", log: String::new() });
         }
-        if self.hook && !app.st.hook && !app.st.windows {
+        if self.hook && !app.st.hook && !app.st.windows && !app.st.mac {
             t.push(Task { label: "turn on Hotwyr (GURT backs up your package manager)".into(), args: s(&["hotwyr", "on"]), st: "", log: String::new() });
         }
-        if self.notify && !self.doc.as_ref().is_some_and(|d| d.notify) && !app.st.windows {
+        if self.notify && !self.doc.as_ref().is_some_and(|d| d.notify) && !app.st.windows && !app.st.mac {
             t.push(Task { label: "turn on update alerts".into(), args: s(&["notify", "on"]), st: "", log: String::new() });
         }
         t
@@ -345,6 +345,10 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
                 para(ui, "Windows apps come from winget first, then scoop, then Chocolatey. Apps that only exist for Linux go in WSL (Linux inside Windows): GURT sets it up the first time you ask for one.");
                 return;
             }
+            if app.st.mac {
+                para(ui, "Mac apps come from Homebrew (apps first, then command-line tools), and from the Mac App Store when a recipe names one. Apps that only exist for Linux go in a Linux VM: gurt sets it up the first time you ask for one, in Terminal.");
+                return;
+            }
             let pm = app.wiz.as_ref().unwrap().doc.as_ref().map(|d| format!(" ({})", d.pm)).unwrap_or_default();
             para(ui, &format!("where should GURT get apps? your own distro's repos{pm} and Main GURT always work. these are extra, and you can use any of them later too."));
             for (id, name, sub) in SRCS {
@@ -465,6 +469,10 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
             h(ui, "Extras");
             if app.st.windows {
                 para(ui, "nothing extra on Windows: winget, scoop and Chocolatey are ready as they are.");
+                return;
+            }
+            if app.st.mac {
+                para(ui, "nothing extra on a Mac: Homebrew is ready as it is.");
                 return;
             }
             para(ui, "a couple more things.");
