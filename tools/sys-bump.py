@@ -312,7 +312,18 @@ def open_pr(done):
     if have:
         subprocess.run(["gh", "pr", "edit", have, "--title", title, "--body", body], cwd=ROOT, check=True)
     else:
-        subprocess.run(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body], cwd=ROOT, check=True)
+        r = subprocess.run(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body],
+                           cwd=ROOT, capture_output=True, text=True)
+        if r.returncode:
+            git("checkout", "-q", base)
+            repo = os.environ.get("GITHUB_REPOSITORY", "clrealy/GURT")
+            print(r.stderr.strip())
+            hint = ("turn on Settings → Actions → General → Workflow permissions → \"Allow GitHub Actions to create and approve "
+                    "pull requests\" (or add a SYS_BOT_TOKEN secret)" if "not permitted to create" in r.stderr else "see gh's error above")
+            print(f"::error::the {branch} branch is pushed, but the PR couldn't be opened: {hint}. "
+                  f"open it by hand: https://github.com/{repo}/compare/{base}...{branch}?expand=1")
+            raise SystemExit(1)
+        print(r.stdout.strip())
     git("checkout", "-q", base)
 
 
