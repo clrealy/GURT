@@ -1,8 +1,8 @@
 # GNU coreutils from ftp.gnu.org: ls, cp, mv, cat, sort… (kill and uptime come from util-linux and procps)
 # version + checksum are pinned by the sys-update bot after it checks GNU's signature
 pkgname=coreutils
-pkgver=0
-_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+pkgver=9.12
+_sum=a480198559733e9b3da999e90543ac6f888a2caa544d8d664c5a1f17e528e210   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
 pkgrel=1
 pkgdesc="GNU coreutils (gnu.org): ls, cp, mv, cat, sort and the rest of the basic commands"
 url="https://www.gnu.org/software/coreutils/"
@@ -12,7 +12,7 @@ category="system"
 arch=(x86_64 aarch64)
 depends=(sys/glibc)
 makedepends=(cc make perl)
-validpgpkeys=()   # added by the sys-update bot from GNU's keyring, checked in its PR
+validpgpkeys=(6C37DC12121A5006BC1DB804DF6FD971306037D9)   # Pádraig Brady
 source=("https://ftp.gnu.org/gnu/coreutils/coreutils-$pkgver.tar.xz"
         "https://ftp.gnu.org/gnu/coreutils/coreutils-$pkgver.tar.xz.sig")
 sha256sums=("$_sum" SKIP)

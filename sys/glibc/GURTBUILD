@@ -3,8 +3,8 @@
 # laid out like Debian / Ubuntu (/usr/lib/<arch>-linux-gnu) so every program already on the system keeps finding it.
 # version + checksum are pinned by the sys-update bot after it checks GNU's signature
 pkgname=glibc
-pkgver=0
-_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+pkgver=2.44
+_sum=37f600f2bef3c5e8300147059568b2a2e40a7ad6ccc65ce942556d49429cc667   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
 _lsum_gurt_sysswap_c=d1e04750a8122893533ed7fa2ef686c6e9a4bb09ff08be2330119c2d687b138a   # (the bot keeps it current)
 pkgrel=1
 pkgdesc="The GNU C library (gnu.org), installed atomically with automatic rollback"
@@ -17,7 +17,7 @@ provides=(libc)
 core=yes
 sys_kind=libc
 makedepends=(cc make bison gawk python3 texinfo)
-validpgpkeys=()   # the glibc release manager's key: added by the sys-update bot from GNU's keyring, checked in its PR
+validpgpkeys=(35B17DF5752577CA0C541CEB94BFDF4484AD142F)   # Andreas K. Huettel (at work)
 source=("https://ftp.gnu.org/gnu/glibc/glibc-$pkgver.tar.xz"
         "https://ftp.gnu.org/gnu/glibc/glibc-$pkgver.tar.xz.sig"
         gurt-sysswap.c)

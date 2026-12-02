@@ -2,8 +2,8 @@
 # login, su, runuser and chsh / chfn are left out: they're tied to your PAM setup, so the ones you have stay.
 # version + checksum are pinned by the sys-update bot after it checks the signature (kernel.org signs the .tar)
 pkgname=util-linux
-pkgver=0
-_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+pkgver=2.42.4
+_sum=fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
 pkgrel=1
 pkgdesc="util-linux (kernel.org): mount, fdisk, lsblk, dmesg and the libraries systemd uses"
 url="https://github.com/util-linux/util-linux"
@@ -13,7 +13,7 @@ category="system"
 arch=(x86_64 aarch64)
 depends=(sys/glibc)
 makedepends=(cc make pkg-config)
-validpgpkeys=()   # Karel Zak's key: added by the sys-update bot from kernel.org, checked in its PR
+validpgpkeys=(B0C64D14301CC6EFAEDF60E4E4B71D5EEC39C284)   # Karel Zak
 _mm=$(cut -d. -f1,2 <<<"$pkgver")   # 2.40.2 → 2.40 (the folder on kernel.org)
 source=("https://cdn.kernel.org/pub/linux/utils/util-linux/v$_mm/util-linux-$pkgver.tar.xz"
         "https://cdn.kernel.org/pub/linux/utils/util-linux/v$_mm/util-linux-$pkgver.tar.sign")
