@@ -1,0 +1,77 @@
+# The Linux kernel from kernel.org, built by GURT: uname -r says <version>-gurt
+#   sys/linux-gurt            the newest stable kernel
+#   sys/linux-gurt:lts        the newest longterm kernel
+#   sys/linux-gurt:mainline   Linus' newest (release candidates included)
+# the three are separate packages (linux-gurt, linux-gurt-lts, linux-gurt-mainline) and can sit side by side.
+# versions + checksums are pinned by the sys-update bot (.github/workflows/sys-update.yml) after it checks
+# kernel.org's signature, so these lines change by themselves:
+_ver_stable=0
+_sum_stable=SKIP
+_ver_lts=0
+_sum_lts=SKIP
+_ver_mainline=0
+_sum_mainline=SKIP
+_lsum_gurt_config=0e55e6647d5b766b3f39e85c459cfd37418dde7c4fe72d739497feef7b30b953   # (the bot keeps it current)
+
+variants=(stable lts mainline)
+_variant=${GURT_VARIANT:-stable}
+case $_variant in
+  stable)   pkgname=linux-gurt;          _src=$_ver_stable;   _sum=$_sum_stable ;;
+  lts)      pkgname=linux-gurt-lts;      _src=$_ver_lts;      _sum=$_sum_lts ;;
+  mainline) pkgname=linux-gurt-mainline; _src=$_ver_mainline; _sum=$_sum_mainline ;;
+  *) die "linux-gurt comes as stable, lts or mainline (sys/linux-gurt:lts)" ;;
+esac
+pkgver=${_src//-/}      # 6.13-rc5 → 6.13rc5 (pkgver can't have a dash)
+pkgrel=1
+pkgdesc="The Linux kernel from kernel.org ($_variant), built by GURT: uname -r says <version>-gurt"
+url="https://www.kernel.org"
+license="GPL-2.0-only"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+provides=(linux)
+core=yes
+sys_kind=kernel
+makedepends=(cc make bc bison flex perl python3 cpio xz openssl libelf)
+# what uname -r says: 6.12 → 6.12.0-gurt, 6.12.9 → 6.12.9-gurt, 6.13-rc5 → 6.13.0-rc5-gurt
+_base=${_src%%-*}; _rc=""; [[ $_src == *-* ]] && _rc=-${_src#*-}
+[[ $_base == *.*.* ]] || _base=$_base.0
+kernel_release=$_base$_rc-gurt
+validpgpkeys=(ABAF11C65A2970B130ABE3C479BE3E4300411886    # Linus Torvalds (mainline)
+              647F28654894E3BD457199BE38DBBDC86092693E)   # Greg Kroah-Hartman (stable, longterm)
+if [[ $_src == *-rc* ]]; then
+  # release candidates only come as git.kernel.org snapshots, which aren't signed: the checksum is pinned instead
+  source=("linux-$_src.tar.gz::https://git.kernel.org/torvalds/t/linux-$_src.tar.gz" gurt.config)
+  sha256sums=("$_sum" "$_lsum_gurt_config")
+else
+  # kernel.org signs the .tar inside the .tar.xz: gurt unpacks it to check
+  source=("https://cdn.kernel.org/pub/linux/kernel/v${_src%%.*}.x/linux-$_src.tar.xz"
+          "https://cdn.kernel.org/pub/linux/kernel/v${_src%%.*}.x/linux-$_src.tar.sign"
+          gurt.config)
+  sha256sums=("$_sum" SKIP "$_lsum_gurt_config")
+fi
+
+_karch() { if [[ $CARCH == aarch64 ]]; then echo arm64; else echo x86; fi; }
+
+build() {
+  cd "linux-$_src"
+  local a; a=$(_karch)
+  make ARCH="$a" defconfig
+  scripts/kconfig/merge_config.sh -m .config "$srcdir/gurt.config"
+  make ARCH="$a" olddefconfig
+  local kr; kr=$(make -s ARCH="$a" kernelrelease)
+  [[ $kr == "$kernel_release" ]] || { error "this kernel says it's $kr, not $kernel_release"; return 1; }
+  make ARCH="$a" -j"$(nproc)" all
+}
+
+package() {
+  cd "linux-$_src"
+  local a img; a=$(_karch)
+  if [[ $a == arm64 ]]; then img=arch/arm64/boot/Image; else img=arch/x86/boot/bzImage; fi
+  install -Dm644 "$img" "$pkgdir/boot/vmlinuz-$kernel_release"
+  install -Dm644 System.map "$pkgdir/boot/System.map-$kernel_release"
+  install -Dm644 .config "$pkgdir/boot/config-$kernel_release"
+  make ARCH="$a" INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 modules_install
+  rm -f "$pkgdir/usr/lib/modules/$kernel_release/build" "$pkgdir/usr/lib/modules/$kernel_release/source"
+  if [[ $a == arm64 ]]; then make ARCH="$a" INSTALL_DTBS_PATH="$pkgdir/boot/dtbs/$kernel_release" dtbs_install; fi
+}

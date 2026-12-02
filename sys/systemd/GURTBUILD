@@ -1,0 +1,30 @@
+# systemd from its GitHub releases: the init system, udev, journald, logind…
+# systemd's release tarballs aren't signed, so the sys-update bot pins their sha256 (from the release tag on GitHub).
+# installing it doesn't restart anything: it takes over at your next boot (or: sudo systemctl daemon-reexec).
+# config files you already have in /etc stay yours (the new ones land next to them as .gurt-new)
+pkgname=systemd
+pkgver=0
+_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+pkgrel=1
+pkgdesc="systemd (github.com/systemd): init, udev, journald and logind"
+url="https://systemd.io"
+license="LGPL-2.1-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+provides=(udev)
+core=yes
+depends=(sys/glibc sys/util-linux)
+makedepends=(cc meson ninja gperf pkg-config python3 python3-jinja2 libcap libmount libcrypt)
+source=("systemd-$pkgver.tar.gz::https://github.com/systemd/systemd/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=("$_sum")
+
+build() {
+  meson setup build "systemd-$pkgver" --prefix=/usr --libdir="lib/$CARCH-linux-gnu" --sysconfdir=/etc --localstatedir=/var \
+    --buildtype=release -Dmode=release -Dtests=false -Dinstall-tests=false -Dman=disabled
+  meson compile -C build
+}
+
+package() {
+  DESTDIR="$pkgdir" meson install -C build --no-rebuild
+}

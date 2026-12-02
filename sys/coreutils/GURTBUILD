@@ -1,0 +1,31 @@
+# GNU coreutils from ftp.gnu.org: ls, cp, mv, cat, sort… (kill and uptime come from util-linux and procps)
+# version + checksum are pinned by the sys-update bot after it checks GNU's signature
+pkgname=coreutils
+pkgver=0
+_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+pkgrel=1
+pkgdesc="GNU coreutils (gnu.org): ls, cp, mv, cat, sort and the rest of the basic commands"
+url="https://www.gnu.org/software/coreutils/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make perl)
+validpgpkeys=()   # added by the sys-update bot from GNU's keyring, checked in its PR
+source=("https://ftp.gnu.org/gnu/coreutils/coreutils-$pkgver.tar.xz"
+        "https://ftp.gnu.org/gnu/coreutils/coreutils-$pkgver.tar.xz.sig")
+sha256sums=("$_sum" SKIP)
+
+build() {
+  cd "coreutils-$pkgver"
+  export FORCE_UNSAFE_CONFIGURE=1   # CI builds in a container, as root
+  ./configure --prefix=/usr --libexecdir=/usr/lib --enable-no-install-program=kill,uptime --disable-dependency-tracking
+  make -j"$(nproc)"
+}
+
+package() {
+  cd "coreutils-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -f "$pkgdir/usr/share/info/dir"
+}

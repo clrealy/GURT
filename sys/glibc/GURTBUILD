@@ -1,0 +1,50 @@
+# The GNU C library from ftp.gnu.org. it installs atomically: gurt-sysswap (static, inside this package) checks the
+# new library runs programs, swaps every file in, checks again, and puts the old library back if anything fails.
+# laid out like Debian / Ubuntu (/usr/lib/<arch>-linux-gnu) so every program already on the system keeps finding it.
+# version + checksum are pinned by the sys-update bot after it checks GNU's signature
+pkgname=glibc
+pkgver=0
+_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+_lsum_gurt_sysswap_c=d1e04750a8122893533ed7fa2ef686c6e9a4bb09ff08be2330119c2d687b138a   # (the bot keeps it current)
+pkgrel=1
+pkgdesc="The GNU C library (gnu.org), installed atomically with automatic rollback"
+url="https://www.gnu.org/software/libc/"
+license="LGPL-2.1-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+provides=(libc)
+core=yes
+sys_kind=libc
+makedepends=(cc make bison gawk python3 texinfo)
+validpgpkeys=()   # the glibc release manager's key: added by the sys-update bot from GNU's keyring, checked in its PR
+source=("https://ftp.gnu.org/gnu/glibc/glibc-$pkgver.tar.xz"
+        "https://ftp.gnu.org/gnu/glibc/glibc-$pkgver.tar.xz.sig"
+        gurt-sysswap.c)
+sha256sums=("$_sum" SKIP "$_lsum_gurt_sysswap_c")
+
+_triplet() { echo "$CARCH-linux-gnu"; }
+
+build() {
+  local t; t=$(_triplet)
+  mkdir -p "$srcdir/build" && cd "$srcdir/build"
+  # Debian / Ubuntu's layout: the libs and the loader in /usr/lib/<arch>-linux-gnu
+  printf 'slibdir=/usr/lib/%s\nrtlddir=/usr/lib/%s\n' "$t" "$t" > configparms
+  "$srcdir/glibc-$pkgver/configure" --prefix=/usr --libdir="/usr/lib/$t" --libexecdir="/usr/lib/$t" \
+    --enable-kernel=4.19 --enable-stack-protector=strong --enable-bind-now --disable-werror --disable-profile
+  make -j"$(nproc)"
+  # gurt-sysswap: static, so it works whatever state the C library is in
+  cc -static -O2 -o "$srcdir/gurt-sysswap" "$srcdir/gurt-sysswap.c"
+}
+
+package() {
+  local t ld; t=$(_triplet)
+  cd "$srcdir/build"
+  make install_root="$pkgdir" install
+  # the loader's ABI path points at the real one: /usr/lib64/ld-linux-x86-64.so.2, /usr/lib/ld-linux-aarch64.so.1
+  if [[ $CARCH == aarch64 ]]; then ld=ld-linux-aarch64.so.1; install -d "$pkgdir/usr/lib"; ln -sf "$t/$ld" "$pkgdir/usr/lib/$ld"
+  else ld=ld-linux-x86-64.so.2; install -d "$pkgdir/usr/lib64"; ln -sf "../lib/$t/$ld" "$pkgdir/usr/lib64/$ld"; fi
+  # your /etc (nsswitch.conf, ld.so.conf, gai.conf…) and caches stay yours
+  rm -rf "$pkgdir/etc" "$pkgdir/var" "$pkgdir/usr/share/info/dir"
+  install -Dm755 "$srcdir/gurt-sysswap" "$pkgdir/usr/lib/gurt/gurt-sysswap"
+}

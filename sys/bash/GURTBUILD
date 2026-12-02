@@ -1,0 +1,47 @@
+# GNU bash from ftp.gnu.org, with every official patch (bash ships its fixes as numbered patches, each signed)
+# version, patch level + checksums are pinned by the sys-update bot after it checks GNU's signatures.
+# /usr/bin/sh isn't touched (it stays whatever your system has, dash on Debian / Ubuntu)
+pkgname=bash
+_base=0          # the release tarball, like 5.2
+_patchlevel=0    # how many official patches go on top (bash52-001 … bash52-NNN)
+_patchsums=()    # their sha256, in order
+_sum=SKIP        # the tarball's sha256
+pkgver=$_base.$_patchlevel; [[ $_base == 0 ]] && pkgver=0   # 0 = not pinned yet
+pkgrel=1
+pkgdesc="GNU bash (gnu.org) with every official patch"
+url="https://www.gnu.org/software/bash/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make bison)
+validpgpkeys=()   # Chet Ramey's key: added by the sys-update bot from GNU's keyring, checked in its PR
+source=("https://ftp.gnu.org/gnu/bash/bash-$_base.tar.gz"
+        "https://ftp.gnu.org/gnu/bash/bash-$_base.tar.gz.sig")
+sha256sums=("$_sum" SKIP)
+for (( _i = 1; _i <= _patchlevel; _i++ )); do
+  _p=$(printf 'bash%s-%03d' "${_base//./}" "$_i")
+  source+=("https://ftp.gnu.org/gnu/bash/bash-$_base-patches/$_p" "https://ftp.gnu.org/gnu/bash/bash-$_base-patches/$_p.sig")
+  sha256sums+=("${_patchsums[_i - 1]:-SKIP}" SKIP)
+done
+
+prepare() {
+  cd "bash-$_base"
+  local i
+  for (( i = 1; i <= _patchlevel; i++ )); do
+    patch -p0 -i "$srcdir/$(printf 'bash%s-%03d' "${_base//./}" "$i")"
+  done
+}
+
+build() {
+  cd "bash-$_base"
+  ./configure --prefix=/usr --without-bash-malloc --enable-readline
+  make -j"$(nproc)"
+}
+
+package() {
+  cd "bash-$_base"
+  make DESTDIR="$pkgdir" install
+  rm -f "$pkgdir/usr/share/info/dir"
+}

@@ -322,6 +322,32 @@ No git needed (it grabs a tarball when git's missing). Then:
 - flatpak, snap and Waydroid need a real Linux, so for those gurt points you at Linux on ChromeOS
 - `gurt gui` prints a link to open in Chrome, and `gurt gurtd on` runs until you restart (ChromeOS doesn't start your stuff at login)
 
+## The base system: `sys/` 🧱
+
+`sys/` is a separate tree of the packages a Linux system is made of, built by GURT straight from upstream: no distro in between. They only install when you ask for `sys/<name>` (a bare `gurt install glibc` never touches them), and on a distro whose package manager already owns those files gurt stops, same as always. They're for systems with no package manager owning the base (Linux From Scratch style).
+
+| package | from | |
+|---|---|---|
+| `sys/linux-gurt` | kernel.org | `uname -r` says `<version>-gurt`. `sys/linux-gurt:lts` and `sys/linux-gurt:mainline` are the newest longterm and Linus' newest (rc included), side by side as `linux-gurt-lts` / `linux-gurt-mainline` |
+| `sys/glibc` | ftp.gnu.org | laid out like Debian / Ubuntu (`/usr/lib/<arch>-linux-gnu`) |
+| `sys/coreutils` `sys/bash` `sys/grub` | ftp.gnu.org | bash with every official patch |
+| `sys/util-linux` | kernel.org | login / su / chsh are left to your PAM setup |
+| `sys/systemd` | github.com/systemd | |
+
+```sh
+gurt search sys/                  # what's there
+gurt install sys/linux-gurt:lts   # the longterm kernel
+gurt install --build sys/bash     # compile it here even when there's a prebuilt one
+```
+
+- **Every download is checked.** Versions and sha256s are pinned in the recipes, and each upstream signature (GNU's `.sig`, kernel.org's `.sign` over the `.tar`) has to come from a key in the recipe's `validpgpkeys` (shipped in `sys/<name>/keys/`). systemd doesn't sign its releases, so its tarball's sha256 is the check.
+- **Prebuilt or from source.** GURT builds each one for x86_64 and aarch64 and signs it with GURT's release key (`sys/release-key.gpg`). gurt installs a prebuilt one only when that signature checks out, a bad one stops the install, and with no prebuilt (or `--build`) gurt builds it from the recipe.
+- **Core packages stay.** `linux-gurt`, `glibc` and `systemd` are `core=yes`: `gurt remove` won't, not even with `--force`. The one exception is a kernel you're not running while another one is installed.
+- **glibc swaps in atomically.** A broken C library means nothing runs, bash included, so `gurt-sysswap` (static, inside the glibc package) runs programs with the new library before touching anything, swaps each file in with `rename(2)`, runs them again, and puts the old library back if any of that fails. gurt never installs an older glibc than yours.
+- **A new kernel boots once first.** Its files all have new names, so the running kernel is never touched. gurt makes the initramfs (dracut, update-initramfs or mkinitcpio, when you have one), regenerates GRUB's menu (`GRUB_DEFAULT=saved`), and boots the new kernel once. When that boot gets all the way up, `gurt-kernel-ok.service` makes it the default. If it doesn't come up, restart and you're on the old one. Upgrades keep the kernel before it to fall back on. gurt never runs `grub-install`.
+- **Your config stays yours.** A file in /etc you already have is kept, and the package's version lands next to it as `.gurt-new`. Files the old base system had (no package owns them) are backed up in `/var/lib/gurt/sys-backup/` before they're replaced.
+- **They maintain themselves.** Every week the sys-update bot (`tools/sys-bump.py`) checks kernel.org, ftp.gnu.org and systemd's releases, checks the signatures, and opens a PR pinning the new versions. A signing key the recipe doesn't know yet is called out in bold for a human to check. Once it's merged, `sys-build` builds, signs and releases the prebuilt packages. `gurt upgrade` picks them up like everything else.
+
 ## Update your whole system 🐧
 
 gurt isn't just an installer: `gurt upgrade` updates **everything**. First your system, using your distro's own package manager the right way, then everything gurt installed, then flatpaks + snaps.
@@ -702,6 +728,7 @@ Flags: `-r`/`--repo SRC` (pick the source), `-y` (don't ask), `-f` (force), `-a`
 gurt                  the CLI (one bash script)
 deps.map              generic dep name → every distro's package names
 packages/<name>/      Main GURT, one folder per package
+sys/<name>/           the base system (sys/linux-gurt, sys/glibc…): pinned, signature-checked, kept current by tools/sys-bump.py
   GURTBUILD           the recipe
   .gurtinfo           generated metadata (so search/info never run recipe code)
 site/                 the package-browser website (GitHub Pages)
