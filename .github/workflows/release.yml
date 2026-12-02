@@ -63,7 +63,7 @@ jobs:
         run: |
           awk '/^## /{n++} n==1' CHANGELOG.md > notes.md
           { echo; echo "### Install"; echo "- **Windows:** GURTSetupWizard.exe"
-            echo "- **macOS:** in Terminal: curl -fsSL https://gurtproject.org/install.sh | sh (needs Homebrew; GURT-macos.zip is the app on its own)"
+            echo "- **macOS:** in Terminal: curl -fsSL https://gurtproject.org/install.sh | sh (needs Homebrew; GURT-macos.zip is GURT's app + Grape on their own)"
             echo "- **Linux:** download the GURTSetupWizard file for your distro and open it (.deb Debian/Ubuntu/Mint · .rpm Fedora/openSUSE · .pkg.tar.zst Arch · .apk Alpine · .xbps Void · .eopkg Solus)"; } >> notes.md
           # someone already made the release by hand on GitHub? add the files to it instead of failing
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then

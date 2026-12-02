@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# GURT's app for macOS: GURT.app (one universal binary, Apple Silicon + Intel), zipped as GURT-macos.zip.
+# GURT's app for macOS: GURT.app (one universal binary, Apple Silicon + Intel) and Grape.app (the same program: inside
+# Grape.app it opens Grape, Linux apps on your Mac), zipped together as GURT-macos.zip.
 # runs on a Mac (CI's macOS runner): lipo + codesign + ditto are Apple's.
 #   tools/make-mac-app.sh <out-dir> <gurt-app for arm64> <gurt-app for x86_64>
 # not notarized (that needs an Apple Developer ID): install.sh and gurt gui download it with curl, which leaves no
@@ -10,7 +11,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 ver=$(sed -n 's/^GURT_VERSION="\(.*\)"$/\1/p' "$root/gurt")
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 app="$out/GURT.app"
-rm -rf "$app" "$out/GURT-macos.zip"
+rm -rf "$app" "$out/Grape.app" "$out/GURT-macos.zip"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/gurt-app" "$arm" "$x86"
 cp "$root/app/macos/GURT.icns" "$app/Contents/Resources/GURT.icns"
@@ -41,7 +42,32 @@ cat > "$app/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+# 🍇 Grape.app: the same binary (it sees it's inside Grape.app), Grape's icon, no GURT file types
+grape="$out/Grape.app"
+mkdir -p "$grape/Contents/MacOS" "$grape/Contents/Resources"
+cp "$app/Contents/MacOS/gurt-app" "$grape/Contents/MacOS/gurt-app"
+cp "$root/app/macos/Grape.icns" "$grape/Contents/Resources/Grape.icns"
+cat > "$grape/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Grape</string>
+  <key>CFBundleDisplayName</key><string>Grape</string>
+  <key>CFBundleIdentifier</key><string>org.gurtproject.grape</string>
+  <key>CFBundleExecutable</key><string>gurt-app</string>
+  <key>CFBundleIconFile</key><string>Grape</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$ver</string>
+  <key>CFBundleVersion</key><string>$ver</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
 # Apple Silicon only runs signed code: an ad-hoc signature (no Developer ID needed) does it
 codesign --force --deep --sign - "$app"
-( cd "$out" && ditto -c -k --keepParent GURT.app GURT-macos.zip )
-echo "made $out/GURT-macos.zip (GURT $ver, $(lipo -archs "$app/Contents/MacOS/gurt-app"))"
+codesign --force --deep --sign - "$grape"
+( cd "$out" && ditto -c -k --keepParent GURT.app GURT-macos.zip && zip -qry GURT-macos.zip Grape.app )
+echo "made $out/GURT-macos.zip (GURT.app + Grape.app, $ver, $(lipo -archs "$app/Contents/MacOS/gurt-app"))"

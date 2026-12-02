@@ -36,8 +36,8 @@ if [ "$(uname -s)" = Darwin ]; then
   u=https://github.com/clrealy/GURT/releases/latest/download
   if curl -fsSL -o "$tmp/app.zip" "$u/GURT-macos.zip" 2>/dev/null && curl -fsSL -o "$tmp/sums" "$u/SHA256SUMS" 2>/dev/null &&
      [ "$(shasum -a 256 "$tmp/app.zip" | cut -d' ' -f1)" = "$(awk '$2 == "GURT-macos.zip" { print $1 }' "$tmp/sums")" ]; then
-    mkdir -p "$HOME/Applications" && rm -rf "$HOME/Applications/GURT.app" && ditto -x -k "$tmp/app.zip" "$HOME/Applications" &&
-      say "GURT's app is in your Applications folder 🖥️"
+    mkdir -p "$HOME/Applications" && rm -rf "$HOME/Applications/GURT.app" "$HOME/Applications/Grape.app" && ditto -x -k "$tmp/app.zip" "$HOME/Applications" &&
+      say "GURT's app is in your Applications folder 🖥️ (and Grape 🍇, for Linux apps: gurt grape)"
   else
     say "couldn't grab GURT's app right now (gurt gui gets it later)"
   fi

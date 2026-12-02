@@ -423,7 +423,7 @@ footer.site .cicada{color:#e7e7ea}
       </details>
       <details class="pick" id="pick-mac">
         <summary class="pickhead"><div><h2 id="pm-h">GURT for macOS</h2><small>Apple Silicon and Intel, macOS 11+</small></div><span class="mine" hidden>your system</span></summary>
-        <p><code>gurt install firefox</code> gets the Mac app from Homebrew (apps first, then command-line tools), or the Mac App Store when a recipe names one. Apps that only exist for Linux go in a Linux VM (Lima), which gurt sets up the first time you ask for one. You get a <code>gurt</code> command and GURT's app in your Applications folder, no sudo.</p>
+        <p><code>gurt install firefox</code> gets the Mac app from Homebrew (apps first, then command-line tools), or the Mac App Store when a recipe names one. Apps that only exist for Linux go to <b>Grape</b>, which builds them from source as real Mac apps from their Flathub recipe: their own icon in Launchpad, Mac windows, no VM. Apps that can't be native (KDE, Electron) run in a Linux VM. You get a <code>gurt</code> command, GURT's app and Grape in your Applications folder, no sudo.</p>
         <p>You need <a href="https://brew.sh">Homebrew</a> first. Then, in Terminal:</p>
         <pre class="crosinst mono">curl -fsSL https://gurtproject.org/install.sh | sh</pre>
       </details>
@@ -455,7 +455,7 @@ footer.site .cicada{color:#e7e7ea}
       <a class="frow" href="https://github.com/clrealy/GURT#convert-packages-gurt-convert-"><b>Convert anything</b><span>A .deb into an .rpm, an AppImage into a pacman package, a folder into a signed repo. Every file comes out signed.</span><i>gurt convert →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#trust--safety-"><b>Safe by default</b><span>Signatures get checked, build scripts get a sus check before anything runs, btrfs systems get a snapshot before big upgrades.</span><i>trust + safety →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#oops-buttons-undo-rollback-hold-exportimport-"><b>Oops buttons</b><span>Undo, roll back an update, hold a version, see your history, and take your whole app list to a new PC.</span><i>undo + rollback →</i></a>
-      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows natively (winget, scoop and Chocolatey, plus WSL for Linux-only apps), and macOS (Homebrew and the App Store, plus a Linux VM for Linux-only apps). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
+      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows natively (winget, scoop and Chocolatey, plus WSL for Linux-only apps), and macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
     </div>
   </div>
 </section>
