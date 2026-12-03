@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2023 aerynOS Developers
+# SPDX-License-Identifier: MPL-2.0
+# vendored from github.com/AerynOS/os-tools (crates/stone, 6f8b446): AerynOS's .stone package format, the same
+# code moss reads them with. unchanged except this file (no workspace, no benches)
+
+[package]
+name = "stone"
+version = "0.26.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MPL-2.0"
+publish = false
+
+[features]
+default = []
+ffi = []
+
+[dependencies]
+astr = { path = "../astr" }
+strum = { version = "0.27.1", features = ["derive"] }
+thiserror = "2.0.3"
+xxhash-rust = { version = "0.8.11", features = ["xxh3"] }
+zstd = { version = "0.13.2", features = ["zstdmt"] }

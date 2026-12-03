@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # builds the GURTSetupWizard installers: gurt + the app + a menu entry + a one-time wizard at login,
 # as every distro's own package, made by gurt convert itself (signed with your gurt key unless --no-sign)
-#   tools/make-setup-wizard.sh [out-dir] [--no-sign]   → GURTSetupWizard.deb .rpm .pkg.tar.zst .apk .xbps .eopkg
+#   tools/make-setup-wizard.sh [out-dir] [--no-sign]   → GURTSetupWizard.deb .rpm .pkg.tar.zst .apk .xbps .eopkg .stone
 #   tools/make-setup-wizard.sh [out-dir] --dev[=N]     → GURTSetupWizard-dev.<every ext>: version <ver>+dev.N. the .rpm adds
 #     the gurt-dev repo to zypper/dnf, so every new dev build arrives with zypper up / dnf upgrade (elsewhere: gurt self-update)
-#   --only=deb,rpm,…  just those formats (deb rpm pacman apk xbps eopkg)
+#   --only=deb,rpm,…  just those formats (deb rpm pacman apk xbps eopkg stone)
 #   --app=DIR         where GURT's app binaries are: DIR/gurt-app-x86_64 + DIR/gurt-app-aarch64 (tools/build-app.sh makes them;
 #                     default: dist-app/). a missing one is built for this PC with cargo, if it can
 
@@ -153,8 +153,10 @@ depends = curl
 INFO
 ( cd "$t" && tar -czf "$tmp/gurt-$ver-1-any.gurt" .PKGINFO usr etc )
 
-declare -A ext=([deb]=deb [rpm]=rpm [pacman]=pkg.tar.zst [apk]=apk [xbps]=xbps [eopkg]=eopkg)
-fmts=(deb rpm pacman apk xbps eopkg) name=GURTSetupWizard
+declare -A ext=([deb]=deb [rpm]=rpm [pacman]=pkg.tar.zst [apk]=apk [xbps]=xbps [eopkg]=eopkg [stone]=stone)
+fmts=(deb rpm pacman apk xbps eopkg stone) name=GURTSetupWizard
+# .stone (AerynOS) is written by GURT's app (AerynOS's own stone crate): this PC's build of it
+for f in "$appdir/gurt-app-$(uname -m)" "$root/app/target/release/gurt-app"; do [[ -x $f ]] && { export GURT_APP=$f; break; }; done
 [[ -n $dev ]] && name=GURTSetupWizard-dev
 if [[ -n $only ]]; then IFS=, read -ra fmts <<<"$only"; for f in "${fmts[@]}"; do [[ -n ${ext[$f]:-} ]] || { echo "--only: no format called $f" >&2; exit 1; }; done; fi
 for fmt in "${fmts[@]}"; do

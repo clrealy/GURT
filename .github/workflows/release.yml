@@ -18,7 +18,7 @@ jobs:
           ( cd app && cargo build --release --locked --target aarch64-apple-darwin && cargo build --release --locked --target x86_64-apple-darwin )
           tools/make-mac-app.sh dist-mac app/target/aarch64-apple-darwin/release/gurt-app app/target/x86_64-apple-darwin/release/gurt-app
       - uses: actions/upload-artifact@v4
-        with: { name: gurt-macos, path: dist-mac/GURT-macos.zip }
+        with: { name: gurt-macos, path: "dist-mac/GURT-macos.*" }
   release:
     needs: macos
     runs-on: ubuntu-latest
@@ -57,14 +57,14 @@ jobs:
       - name: the public key + checksums
         run: |
           if [ -z "$SIGN" ]; then ./gurt key export dist; fi
-          ( cd dist && sha256sum GURTSetupWizard.* gurt-app-* GURT-macos.zip > SHA256SUMS )
+          ( cd dist && sha256sum GURTSetupWizard.* gurt-app-* GURT-macos.zip GURT-macos.pkg > SHA256SUMS )
       - name: publish the release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           awk '/^## /{n++} n==1' CHANGELOG.md > notes.md
           { echo; echo "### Install"; echo "- **Windows:** GURTSetupWizard.exe"
-            echo "- **macOS:** in Terminal: curl -fsSL https://gurtproject.org/install.sh | sh (needs Homebrew; GURT-macos.zip is GURT's app + Grape on their own)"
-            echo "- **Linux:** download the GURTSetupWizard file for your distro and open it (.deb Debian/Ubuntu/Mint · .rpm Fedora/openSUSE · .pkg.tar.zst Arch · .apk Alpine · .xbps Void · .eopkg Solus)"; } >> notes.md
+            echo "- **macOS:** GURT-macos.pkg (double-click: GURT, Grape and the gurt command), or in Terminal: curl -fsSL https://gurtproject.org/install.sh | sh (needs Homebrew)"
+            echo "- **Linux:** download the GURTSetupWizard file for your distro and open it (.deb Debian/Ubuntu/Mint · .rpm Fedora/openSUSE · .pkg.tar.zst Arch · .apk Alpine · .xbps Void · .eopkg Solus · .stone AerynOS)"; } >> notes.md
           # someone already made the release by hand on GitHub? add the files to it instead of failing
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber

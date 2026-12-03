@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2023 aerynOS Developers
+# SPDX-License-Identifier: MPL-2.0
+# vendored from github.com/AerynOS/os-tools (crates/astr, 6f8b446), for the stone crate next to it
+
+[package]
+name = "astr"
+version = "0.26.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MPL-2.0"
+publish = false
+
+[dependencies]
+stable_deref_trait = "1.2.1"
+triomphe = { version = "0.1.15", default-features = false }

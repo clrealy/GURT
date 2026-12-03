@@ -319,6 +319,28 @@ moss_do() { # add|remove names… (as root, -y with gurt's -y)
   local v=$1 y=(); shift; $NOCONFIRM && y=(-y); MOSS_INST=""
   if moss_new; then asroot moss "${y[@]}" pkg "$v" "$@"; else asroot moss "${y[@]}" "$([[ $v == add ]] && echo install || echo remove)" "$@"; fi
 }
+# ── .stone: AerynOS's packages. GURT's app reads + writes them with AerynOS's own stone crate (app/vendor/stone).
+#    moss installs a .stone from a repository, never as a loose file, so gurt keeps a local one for the files you install ──
+STONE_REPO=${GURT_STONE_REPO:-/var/lib/gurt/moss-local}
+stone_tool() { # → a gurt-app that knows .stone
+  local a
+  for a in "$(gui_bin 2>/dev/null)" "$(gui_fetch 2>/dev/null)"; do
+    [[ -n $a ]] && "$a" --help 2>/dev/null | grep -q -- --stone-pack && { echo "$a"; return 0; }
+  done
+  die "reading and writing .stone packages needs a newer GURT app (gurt self-update)"
+}
+stone_field() { "$(stone_tool)" --stone-info "$1" | awk -F' = ' -v k="$2" '$1 == k { print substr($0, length(k) + 4); exit }'; }
+stone_moss_install() { # file.stone → moss installs it, from gurt's local moss repository (gurt-local)
+  local f=$1 name; name=$(stone_field "$f" name)
+  [[ -n $name ]] || die "couldn't read ${f##*/}'s name: is it a real .stone?"
+  asroot mkdir -p "$STONE_REPO" && asroot cp -f "$f" "$STONE_REPO/" || die "couldn't put ${f##*/} in $STONE_REPO"
+  asroot moss index -i "$STONE_REPO" >/dev/null || die "moss couldn't index ${f##*/}"
+  if ! moss repo list 2>/dev/null | grep -qw gurt-local; then
+    asroot moss repo add -p 100 -c "the .stone files you installed with GURT" gurt-local "file://$STONE_REPO/stone.index" || die "moss couldn't add gurt's local repository"
+  fi
+  asroot moss repo update gurt-local >/dev/null || die "moss couldn't read gurt's local repository"
+  moss_do add "$name"
+}
 gobo_url_ver() { local b=${1##*/}; b=${b#*--}; echo "${b%%--*}"; }   # …/Gimp--2.10.18--x86_64.tar.bz2 → 2.10.18
 
 # ── Gentoo: what's installed is /var/db/pkg/<category>/<name>-<version>/, the ebuilds are in /var/db/repos/<repo>/.
@@ -2635,6 +2657,8 @@ pkgfile_unpack() { # file to-dir scratch-dir
       python3 -c 'import sys, zipfile; open(sys.argv[2], "wb").write(zipfile.ZipFile(sys.argv[1]).read("install.tar.xz"))' "$file" "$x/install.tar.xz" ||
         die "weird .eopkg, no install.tar.xz inside"
       tar -xJf "$x/install.tar.xz" -C "$to" ;;
+    *.stone)      # AerynOS: GURT's app unpacks it (and checks its checksums), everything lands under usr/
+      "$(stone_tool)" --stone-unpack "$file" "$to" >/dev/null || die "couldn't open ${file##*/}" ;;
     *.gpkg.tar)   # Gentoo: a tar of metadata.tar.* + image.tar.* (the files, under image/)
       tar -xf "$file" -C "$x" || die "weird .gpkg.tar"
       data=$(find "$x" -maxdepth 2 -name 'image.tar*' ! -name '*.sig' | head -n1)
@@ -2743,10 +2767,10 @@ foreign_install() { # src name reason
 # ── any distro's package file, on any distro: gurt install ./thing.deb | .rpm | .pkg.tar.zst ──
 # no box: it's repacked and installed straight onto your system (same rules as apt/ dnf/ pacman/ — never over distro files)
 is_pkgfile() {
-  case ${1,,} in *.deb|*.rpm|*.pkg.tar|*.pkg.tar.*|*.apk|*.xbps|*.eopkg) ;; *) return 1 ;; esac
+  case ${1,,} in *.deb|*.rpm|*.pkg.tar|*.pkg.tar.*|*.apk|*.xbps|*.eopkg|*.stone) ;; *) return 1 ;; esac
   [[ $1 =~ ^https?:// || -f $1 ]]
 }
-pkgfile_fam() { case ${1,,} in *.deb) echo apt ;; *.rpm) echo dnf ;; *.apk) echo apk ;; *.xbps) echo xbps ;; *.eopkg) echo eopkg ;; *) echo pacman ;; esac; }
+pkgfile_fam() { case ${1,,} in *.deb) echo apt ;; *.rpm) echo dnf ;; *.apk) echo apk ;; *.xbps) echo xbps ;; *.eopkg) echo eopkg ;; *.stone) echo moss ;; *) echo pacman ;; esac; }
 
 # prints: name \t version \t deps \t description \t provides \t arch
 pkgfile_meta() { # file
@@ -2815,6 +2839,17 @@ PY
         $1 == "depend"   { x=nm($2); if (x != "") d = d (d == "" ? "" : ",") x }
         $1 == "provides" { x=nm($2); if (x != "") p = p (p == "" ? "" : ",") x }
         END { if (n != "") print n "\t" v "\t" d "\t" ds "\t" p "\t" a }' ;;
+    moss)   # AerynOS: deps look like soname(libc.so.6(x86_64)) / binary(sh) / pkgconfig(gtk4) / a name
+      "$(stone_tool)" --stone-info "$f" | awk -F' = ' '
+        function v() { return substr($0, length($1) + 4) }
+        function nm(x) { if (x ~ /^soname\(/) { sub(/^soname\(/, "", x); sub(/\(.*$/, "", x); sub(/\)$/, "", x); return x }
+                         if (x ~ /^(binary|sysbinary)\(/) { sub(/^[a-z]+\(/, "", x); sub(/\)$/, "", x); return x }
+                         return (x ~ /\(/) ? "" : x }
+        $1 == "name" { n = v() } $1 == "version" { ver = v() } $1 == "release" { r = v() } $1 == "architecture" { a = v() }
+        $1 == "summary" { ds = v(); gsub(/\t/, " ", ds) }
+        $1 == "depends"  { x = nm(v()); if (x != "") d = d (d == "" ? "" : ",") x }
+        $1 == "provides" { x = nm(v()); if (x != "") p = p (p == "" ? "" : ",") x }
+        END { if (n != "") print n "\t" ver (r == "" ? "" : "-" r) "\t" d "\t" ds "\t" p "\t" a }' ;;
     xbps|eopkg)   # Void (props.plist in a tarball) / Solus (metadata.xml in a zip)
       need_tool python3 "${f##*.} files"
       python3 - "$f" <<'PY'
@@ -2887,6 +2922,11 @@ pkgfile_install() { # file-or-url reason
     apk:apk) native="apk add --allow-untrusted" ;;
     eopkg:eopkg) native="eopkg install -y" ;;
   esac
+  if [[ $fam:$PM == moss:moss && -z $R ]]; then   # moss installs from a repository: gurt's local one
+    msg "${f##*/} is a native package for your distro — handing it to moss 👍"
+    ask "install $name $ver with moss?" || die "aborted, no cap"
+    stone_moss_install "$f"; msg "$name installed from ${f##*/} ✅"; return 0
+  fi
   if [[ -n $native && -z $R ]]; then
     msg "${f##*/} is a native package for your distro — handing it to $PM 👍"
     ask "install $name $ver with $PM?" || die "aborted, no cap"
@@ -2938,11 +2978,13 @@ conv_fmt() { # "deb" / "out.deb" / "arch" → format name, empty = not a format 
     apk|alpine) echo apk ;;
     xbps|void) echo xbps ;;
     eopkg|solus) echo eopkg ;;
+    stone|aeryn|aerynos|moss|serpentos) echo stone ;;
     appimage) echo appimage ;;
     gurt) echo gurt ;;
     zip) echo zip ;;
     tar|targz) echo tar.gz ;;
-    dmg|app|macos|mac|exe|msi|windows|win|pkg|msix|ipa) echo "nope:${l##*.}" ;;
+    pkg|macos|mac|osx) echo pkg ;;
+    dmg|app|exe|msi|windows|win|msix|ipa) echo "nope:${l##*.}" ;;
   esac
 }
 conv_canon_arch() { # whatever a package calls its CPU → x86_64 / aarch64 / any / …
@@ -2990,7 +3032,7 @@ conv_unpack() { # file tree scratch
   mkdir -p "$tree" "$x"
   nv=$(file_namever "$f"); CV_NAME=${nv%%$'\t'*}; CV_VER=${nv#*$'\t'}; CV_DEPS=""; CV_DESC=""; CV_ARCH=""; CV_FAM=none
   case $l in
-    *.deb|*.rpm|*.pkg.tar|*.pkg.tar.*|*.apk|*.xbps|*.eopkg)
+    *.deb|*.rpm|*.pkg.tar|*.pkg.tar.*|*.apk|*.xbps|*.eopkg|*.stone)
       if [[ $l == *.apk ]] && ! tar -tzf "$f" .PKGINFO >/dev/null 2>&1; then die "${f##*/} is an Android app 🤖, not an Alpine package — gurt can't convert those, but it can install them: gurt install ./${f##*/} (runs in Waydroid)"; fi
       row=$(pkgfile_meta "$f"); local F; tsv "$row"
       CV_NAME=${F[0]:-$CV_NAME}; CV_VER=${F[1]:-$CV_VER}; CV_DEPS=${F[2]:-}; CV_DESC=${F[3]:-}; CV_ARCH=${F[5]:-}; CV_FAM=$(pkgfile_fam "$f")
@@ -3023,7 +3065,69 @@ conv_unpack() { # file tree scratch
       write_desktop "$tree/usr/share/applications/$CV_NAME.desktop" "$CV_NAME" "/usr/bin/$CV_NAME" wine "Windows app (runs with Wine)"
       CV_DESC="$CV_NAME (Windows app, runs with Wine)"; CV_DEPS=wine; CV_FAM=gurt; CV_ARCH=any
       [[ $l == *.msi || ${l##*/} =~ (setup|install) ]] && warn "${f##*/} looks like an installer: the package will run the installer, not the app itself" ;;
-    *.dmg) die "${f##*/} is a macOS app 🍎 its programs only run on macOS, so there's nothing to turn into a Linux package" ;;
+    *.app) [[ -d $f ]] || die "${f##*/} isn't an app folder"
+           cp -a "$f" "$tree/"; CV_FAM=none ;;
+    *.dmg) die "${f##*/} is a macOS disk image 🍎 open it on a Mac and convert the .app inside (gurt convert Foo.app pkg)" ;;
+    *.pkg)   # a macOS installer: xar → each Payload (gzip or pbzx) → cpio
+      need_tool python3 "reading a .pkg"
+      row=$(python3 - "$f" "$tree" <<'PY'
+import sys, os, struct, zlib, gzip, lzma, re, xml.etree.ElementTree as ET
+f, tree = sys.argv[1:3]
+d = open(f, "rb").read()
+if d[:4] != b"xar!": sys.exit("==> nah: not a macOS .pkg (no xar header)")
+hs, _, clen, ulen, _ = struct.unpack(">HHQQI", d[4:28])
+toc = ET.fromstring(zlib.decompress(d[hs:hs + clen])); heap = hs + clen
+def files(el, pre=""):
+    for x in el.findall("file"):
+        n = pre + x.findtext("name")
+        yield n, x
+        yield from files(x, n + "/")
+name = ver = ""
+for n, x in files(toc.find("toc")):
+    dat = x.find("data")
+    if dat is None: continue
+    off, ln = int(dat.findtext("offset")), int(dat.findtext("length"))
+    raw = d[heap + off:heap + off + ln]
+    enc = dat.find("encoding").get("style") if dat.find("encoding") is not None else ""
+    if "gzip" in enc: raw = zlib.decompress(raw)
+    elif "bzip2" in enc: import bz2; raw = bz2.decompress(raw)
+    base = n.rsplit("/", 1)[-1]
+    if base == "PackageInfo" and not name:
+        pi = ET.fromstring(raw); name = pi.get("identifier", ""); ver = pi.get("version", "")
+    if base != "Payload": continue
+    if raw[:2] == b"\x1f\x8b": raw = gzip.decompress(raw)
+    elif raw[:4] == b"pbzx":   # Apple's chunked xz
+        out, i = b"", 12
+        while i < len(raw):
+            _, size = struct.unpack(">QQ", raw[i:i + 16]); i += 16
+            ch = raw[i:i + size]; i += size
+            out += lzma.decompress(ch) if ch[:6] == b"\xfd7zXZ\x00" else ch
+        raw = out
+    i = 0
+    while i < len(raw):
+        if raw[i:i + 6] != b"070707": sys.exit("==> nah: the Payload isn't a cpio archive gurt can read")
+        h = raw[i:i + 76]
+        mode = int(h[18:24], 8); nsz = int(h[59:65], 8); fsz = int(h[65:76], 8)
+        nm = raw[i + 76:i + 76 + nsz - 1].decode(); data = raw[i + 76 + nsz:i + 76 + nsz + fsz]; i += 76 + nsz + fsz
+        if nm == "TRAILER!!!": break
+        rel = os.path.normpath(nm.lstrip("./") or ".")
+        if rel == "." : continue
+        if rel.startswith("..") or os.path.isabs(rel): sys.exit("==> nah: 🚩 %s tries to write outside the package" % nm)
+        p = os.path.join(tree, rel)
+        kind = mode & 0o170000
+        if kind == 0o040000: os.makedirs(p, exist_ok=True); continue
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if kind == 0o120000:
+            if os.path.lexists(p): os.remove(p)
+            os.symlink(data.decode(), p)
+        else:
+            open(p, "wb").write(data); os.chmod(p, mode & 0o7777)
+short = re.sub(r"^(com|org|net|io)\.[^.]+\.(pkg\.)?", "", name) or os.path.basename(f).rsplit(".", 1)[0]
+print("%s\t%s" % (short.lower(), ver or "1.0"))
+PY
+) || die "couldn't read ${f##*/}"
+      CV_NAME=${row%%$'\t'*}; CV_VER=${row#*$'\t'}; CV_DESC="$CV_NAME (from a macOS installer)"; CV_FAM=none
+      [[ -d $tree/usr/local ]] && { cp -a "$tree/usr/local/." "$tree/usr/"; rm -rf -- "${tree:?}/usr/local"; } ;;
     *.tar|*.tar.*|*.tgz|*.tbz2|*.txz|*.tzst|*.zip)
       extract_any "$f" "$x/t" 2>/dev/null || { mkdir -p "$x/t"; extract_any "$f" "$x/t"; }
       local top="$x/t" one
@@ -3279,7 +3383,7 @@ conv_arch_for() { # fmt canon-arch
   case $1:$2 in
     deb:x86_64) echo amd64 ;; deb:aarch64) echo arm64 ;; deb:i686) echo i386 ;; deb:armv7) echo armhf ;; deb:ppc64le) echo ppc64el ;; deb:any) echo all ;;
     rpm:any|apk:any|xbps:any) echo noarch ;; rpm:armv7) echo armv7hl ;; pacman:armv7) echo armv7h ;; apk:armv7|xbps:armv7) echo armv7l ;;
-    eopkg:any) echo x86_64 ;; *) echo "$2" ;;
+    eopkg:any) echo x86_64 ;; stone:any|stone:) echo "$CARCH" ;; *) echo "$2" ;;
   esac
 }
 # write the package (python does the formats that are just tar/zip/ar with a little metadata)
@@ -3436,6 +3540,105 @@ elif fmt == "rpm":   # RPM v4: lead + signature header + main header + gzip'd cp
     archnum = {"x86_64": 1, "i686": 1, "aarch64": 19, "noarch": 255}.get(m["arch"], 1)
     lead = b"\xed\xab\xee\xdb\x03\x00" + struct.pack(">hh", 0, archnum) + ("%s-%s" % (m["name"], full_ver)).encode()[:65].ljust(66, b"\0") + struct.pack(">hh", 1, 5) + b"\0" * 16
     open(out, "wb").write(lead + sig + main + payload)
+elif fmt == "pkg":   # macOS: a flat installer package (product archive) = xar [Distribution, base.pkg/{PackageInfo, Bom, Payload}]
+    import struct, zlib
+    from xml.sax.saxutils import escape as x
+    def cksum(data):   # POSIX cksum (what a Bom stores): the cksum tool, it's on every Mac and Linux
+        r = subprocess.run(["cksum"], input=data, capture_output=True, check=True)
+        return int(r.stdout.split()[0])
+    ents = [(".", tree)] + [("./" + rel, full) for rel, full in walk()]
+    gid_of = lambda rel: 80 if rel == "./Applications" or rel.startswith("./Applications/") else 0   # admin owns /Applications
+    nodes, cpio, files, kb = {}, b"", 0, 0
+    for i, (rel, full) in enumerate(ents):
+        st = os.lstat(full); gid = gid_of(rel); mt = int(st.st_mtime)
+        if os.path.islink(full): data = os.readlink(full).encode(); typ = 3
+        elif os.path.isdir(full): data = b""; typ = 2
+        else: data = open(full, "rb").read(); typ = 1; files += 1
+        kb += (len(data) + 1023) // 1024
+        mode = st.st_mode & 0xffff
+        nodes[rel] = (typ, mode, gid, mt, len(data) if typ != 2 else 0, cksum(data) if typ != 2 else 0, data if typ == 3 else b"")
+        cpio += b"070707" + b"".join(b"%06o" % v for v in (0, i + 1, mode, 0, gid, 1, 0)) + b"%011o" % mt + b"%06o" % (len(rel) + 1) + b"%011o" % len(data) + rel.encode() + b"\0" + data
+    cpio += b"070707" + b"%06o" % 0 * 7 + b"%011o" % 0 + b"%06o" % 11 + b"%011o" % 0 + b"TRAILER!!!\0"
+    payload = gzip.compress(cpio, 9, mtime=0)
+    # the Bom: a BOMStore with the file tree (what pkgutil / lsbom read, and what Installer checks against)
+    blocks = [b""]
+    def block(d): blocks.append(d); return len(blocks) - 1
+    tree_map = {}
+    for rel in nodes:
+        parent = rel.rsplit("/", 1)[0] if rel != "." else None
+        tree_map.setdefault(parent, []).append(rel)
+    order, queue, ids = [], [(0, ".")], {}
+    # breadth first from the root, children by name (like mkbom: "." is path 1, its parent is 0)
+    first = True
+    while queue:
+        pid, rel = queue.pop(0)
+        if first: order.append((pid, rel)); ids[rel] = 1; first = False; queue_children = rel
+        for c in sorted(tree_map.get(rel, []), key=lambda r: r.rsplit("/", 1)[1].encode()):
+            order.append((ids[rel], c)); ids[c] = len(order)
+            if nodes[c][0] == 2: queue.append((ids[c], c))
+    leaves, cur = [], []
+    for pid, rel in order:
+        typ, mode, gid, mt, size, ck, link = nodes[rel]
+        info2 = struct.pack(">BBHHIIIIBII", typ, 1, 3, mode, 0, gid, mt, size, 1, ck, len(link) + 1 if typ == 3 else 0) + (link + b"\0" if typ == 3 else b"")
+        i1 = block(struct.pack(">II", ids[rel], block(info2)))
+        name = rel.rsplit("/", 1)[1] if rel != "." else "."
+        f = block(struct.pack(">I", pid) + name.encode() + b"\0")
+        cur.append((i1, f))
+        if len(cur) == 256: leaves.append(cur); cur = []
+    if cur or not leaves: leaves.append(cur)
+    leaf_ids = []
+    for n, lf in enumerate(leaves):
+        leaf_ids.append(block(b""))   # filled in below, once the neighbours are known
+    for n, lf in enumerate(leaves):
+        fwd = leaf_ids[n + 1] if n + 1 < len(leaf_ids) else 0; back = leaf_ids[n - 1] if n else 0
+        blocks[leaf_ids[n]] = struct.pack(">HHII", 1, len(lf), fwd, back) + b"".join(struct.pack(">II", a, b) for a, b in lf)
+    if len(leaves) > 1:
+        root = block(struct.pack(">HHII", 0, len(leaves), 0, 0) + b"".join(struct.pack(">II", leaf_ids[n], lf[-1][1]) for n, lf in enumerate(leaves)))
+    else: root = leaf_ids[0]
+    num = len(order)
+    variables = []
+    variables.append(("BomInfo", block(struct.pack(">III", 1, num + 1, 1 if num else 0) + (b"\0" * 16 if num else b""))))
+    variables.append(("Paths", block(b"tree" + struct.pack(">IIIIB", 1, root, 4096, num, 0))))
+    empty = lambda: block(struct.pack(">HHII", 1, 0, 0, 0))
+    variables.append(("HLIndex", block(b"tree" + struct.pack(">IIIIB", 1, empty(), 4096, 0, 0))))
+    vtree = block(b"tree" + struct.pack(">IIIIB", 1, empty(), 128, 0, 0))
+    variables.append(("VIndex", block(struct.pack(">IIIB", 1, vtree, 0, 0))))
+    variables.append(("Size64", block(b"tree" + struct.pack(">IIIIB", 1, empty(), 4096, 0, 0))))
+    vars_b = struct.pack(">I", len(variables)) + b"".join(struct.pack(">IB", i, len(nm)) + nm.encode() for nm, i in variables)
+    body, ptrs, off = b"", [(0, 0)], 512 + len(vars_b)
+    for d in blocks[1:]: ptrs.append((off + len(body), len(d))); body += d
+    table = struct.pack(">I", len(ptrs)) + b"".join(struct.pack(">II", a, l) for a, l in ptrs)
+    free = struct.pack(">I", 0) + b"\0" * 16
+    index_off = 512 + len(vars_b) + len(body)
+    bom = (b"BOMStore" + struct.pack(">IIIIII", 1, len(blocks) - 1, index_off, len(table) + len(free), 512, len(vars_b))).ljust(512, b"\0") + vars_b + body + table + free
+    ident = "org.gurtproject.pkg." + m["name"]
+    ver = m["ver"]
+    pkginfo = ('<?xml version="1.0" encoding="utf-8"?>\n<pkg-info format-version="2" identifier="%s" version="%s" install-location="/" auth="root" generator-version="gurt">\n'
+               '  <payload installKBytes="%d" numberOfFiles="%d"/>\n</pkg-info>\n') % (x(ident), x(ver), kb, len(nodes))
+    dist = ('<?xml version="1.0" encoding="utf-8"?>\n<installer-gui-script minSpecVersion="2">\n  <title>%s</title>\n'
+            '  <options customize="never" require-scripts="false" hostArchitectures="x86_64,arm64"/>\n  <domains enable_localSystem="true"/>\n'
+            '  <choices-outline><line choice="default"><line choice="%s"/></line></choices-outline>\n  <choice id="default"/>\n'
+            '  <choice id="%s" visible="false"><pkg-ref id="%s"/></choice>\n'
+            '  <pkg-ref id="%s" version="%s" onConclusion="none" installKBytes="%d">#base.pkg</pkg-ref>\n</installer-gui-script>\n') % (
+            x(m["desc"] or m["name"]), x(ident), x(ident), x(ident), x(ident), x(ver), kb)
+    # xar: header, zlib'd XML table of contents, then the heap (sha1 of the TOC first, then each file as-is)
+    heap, toc_files, fid = b"", [], [0]
+    def xfile(name, data):
+        nonlocal_heap.append(data); fid[0] += 1
+        sha = hashlib.sha1(data).hexdigest(); offset = 20 + sum(len(d) for d in nonlocal_heap[:-1])
+        return ('<file id="%d"><name>%s</name><type>file</type><mode>0644</mode><uid>0</uid><gid>0</gid><data><length>%d</length><offset>%d</offset>'
+                '<size>%d</size><encoding style="application/octet-stream"/><archived-checksum style="sha1">%s</archived-checksum>'
+                '<extracted-checksum style="sha1">%s</extracted-checksum></data></file>') % (fid[0], x(name), len(data), offset, len(data), sha, sha)
+    nonlocal_heap = []
+    xml_files = xfile("Distribution", dist.encode())
+    fid[0] += 1; dir_id = fid[0]
+    inner = xfile("PackageInfo", pkginfo.encode()) + xfile("Bom", bom) + xfile("Payload", payload)
+    xml_files += '<file id="%d"><name>base.pkg</name><type>directory</type><mode>0755</mode><uid>0</uid><gid>0</gid>%s</file>' % (dir_id, inner)
+    toc = ('<?xml version="1.0" encoding="UTF-8"?>\n<xar><toc><checksum style="sha1"><offset>0</offset><size>20</size></checksum>'
+           '<creation-time>%s</creation-time>%s</toc></xar>') % (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()), xml_files)
+    ztoc = zlib.compress(toc.encode(), 9)
+    with open(out, "wb") as o:
+        o.write(b"xar!" + struct.pack(">HHQQI", 28, 1, len(ztoc), len(toc.encode()), 1) + ztoc + hashlib.sha1(ztoc).digest() + b"".join(nonlocal_heap))
 elif fmt == "zip":
     z = zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED)
     for rel, full in walk():
@@ -3446,6 +3649,16 @@ PY
 conv_pack() { # fmt tree out — CV_* already set for the target
   local fmt=$1 tree=$2 out=$3 work=${4:-} d
   case $fmt in
+    pkg)
+      conv_mac_tree "$tree"
+      if $MACOS && [[ -z ${GURT_PKG_PY:-} ]] && command -v pkgbuild >/dev/null; then   # on a Mac: Apple's own tools
+        pkgbuild --quiet --root "$tree" --identifier "org.gurtproject.pkg.$CV_NAME" --version "$CVU" --install-location / --ownership recommended "$work/base.pkg" &&
+          productbuild --quiet --package "$work/base.pkg" "$out" || die "pkgbuild couldn't make the .pkg"
+      else
+        need_tool python3 "converting to .pkg"; need_tool cksum "converting to .pkg"
+        CV_META=$(CV_NAME=$CV_NAME CV_TVER=$CVU CV_DESC=$CV_DESC python3 -c 'import os, json; print(json.dumps({"name": os.environ["CV_NAME"], "ver": os.environ["CV_TVER"], "desc": os.environ["CV_DESC"], "epoch": "", "arch": "any", "from": "", "deps": []}))') \
+          python3 -c "$CONV_PY" pkg "$tree" "$out" || die "couldn't write the .pkg"
+      fi ;;
     deb|rpm|apk|xbps|eopkg|zip)
       need_tool python3 "converting to .$fmt"
       local deps_json; deps_json=$(printf '%s\n' "${CV_TDEPS[@]}" | python3 -c 'import sys, json; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')
@@ -3477,7 +3690,72 @@ print(json.dumps({"name": os.environ["CV_NAME"], "ver": os.environ["CV_TVER"], "
       rm -f "$tree/.PKGINFO" "$tree/.MTREE" ;;
     appimage)
       conv_appimage "$tree" "$out" "$work" ;;
+    stone)
+      local st; st=$(stone_tool)
+      conv_stone_tree "$tree"
+      "$st" --stone-pack "$tree" "$out" "$CV_NAME" "$CVU" "$CVR" "$CV_TARCH" "$CV_DESC" "${CV_TDEPS[@]}" || die "couldn't make the .stone" ;;
   esac
+}
+# a Mac app (Foo.app, at the top or in Applications/): its name + version from its Info.plist
+conv_app_meta() { # tree
+  local a nv
+  for a in "$1"/*.app "$1"/Applications/*.app; do
+    [[ -f $a/Contents/Info.plist ]] || continue
+    nv=$(python3 -c 'import sys, plistlib
+p = plistlib.load(open(sys.argv[1], "rb"))
+print((p.get("CFBundleName") or p.get("CFBundleExecutable") or "").lower().replace(" ", "-") + "\t" + str(p.get("CFBundleShortVersionString") or p.get("CFBundleVersion") or ""))' "$a/Contents/Info.plist" 2>/dev/null) || continue
+    [[ -n ${nv%%$'\t'*} ]] && CV_NAME=${nv%%$'\t'*}; [[ -n ${nv#*$'\t'} ]] && CV_VER=${nv#*$'\t'}
+    [[ -n $CV_DESC ]] || CV_DESC="${a##*/} (macOS app)"
+    return 0
+  done
+  return 0
+}
+# a Mac lets installers write to /usr/local, never /usr (System Integrity Protection), and apps live in /Applications:
+# usr/… → usr/local/…, a top-level .app → Applications/, etc/ → usr/local/etc. Linux programs inside won't run there
+conv_mac_tree() { # tree
+  local t=${1:?} d elf=""
+  for d in "$t"/*.app; do mkdir -p "$t/Applications"; mv "$d" "$t/Applications/"; done
+  if [[ -d $t/usr ]]; then
+    mkdir -p "$t/usr.local"; cp -a "$t/usr/." "$t/usr.local/"; rm -rf -- "${t:?}/usr"
+    if [[ -d $t/usr.local/local ]]; then cp -a "$t/usr.local/local/." "$t/usr.local/"; rm -rf -- "${t:?}/usr.local/local"; fi
+    mkdir -p "$t/usr"; mv "$t/usr.local" "$t/usr/local"
+    msg2 "macOS only lets installers into /usr/local: /usr/… → /usr/local/…"
+  fi
+  if [[ -d $t/etc ]]; then mkdir -p "$t/usr/local/etc"; cp -a "$t/etc/." "$t/usr/local/etc/"; rm -rf -- "${t:?}/etc"; fi
+  if [[ -d $t/opt ]]; then mkdir -p "$t/usr/local/opt"; cp -a "$t/opt/." "$t/usr/local/opt/"; rm -rf -- "${t:?}/opt"; fi
+  local l tg   # links into what moved follow it
+  while IFS= read -r l; do
+    tg=$(readlink "$l")
+    case $tg in /usr/local/*) ;; /usr/*) ln -sfn "/usr/local/${tg#/usr/}" "$l" ;; /opt/*|/etc/*) ln -sfn "/usr/local$tg" "$l" ;; esac
+  done < <(find "$t" -type l)
+  elf=$(find "$t" -type f -size +3c -exec sh -c 'head -c 4 "$1" | grep -q "ELF"' _ {} \; -print -quit 2>/dev/null || true)
+  [[ -n $elf ]] && warn "it has Linux programs in it (${elf#"$t"}): they won't run on a Mac. scripts, fonts and data do"
+  return 0
+}
+# moss owns /usr and only /usr, so a .stone can't put anything anywhere else: /etc goes to the defaults AerynOS reads
+# (/usr/share/defaults/etc, /etc/xdg → /usr/share/xdg), /opt → /usr/lib/opt, /bin /lib… → /usr/bin /usr/lib…
+conv_stone_tree() { # tree
+  local t=${1:?} d l moved=() dropped=()
+  if [[ -d $t/etc/xdg ]]; then mkdir -p "$t/usr/share/xdg"; cp -a "$t/etc/xdg/." "$t/usr/share/xdg/"; rm -rf -- "${t:?}/etc/xdg"; moved+=("/etc/xdg → /usr/share/xdg"); fi
+  if [[ -d $t/etc && -n $(find "$t/etc" -mindepth 1 -print -quit) ]]; then
+    mkdir -p "$t/usr/share/defaults/etc"; cp -a "$t/etc/." "$t/usr/share/defaults/etc/"; moved+=("/etc → /usr/share/defaults/etc")
+  fi
+  rm -rf -- "${t:?}/etc"
+  if [[ -d $t/opt ]]; then
+    mkdir -p "$t/usr/lib/opt"; cp -a "$t/opt/." "$t/usr/lib/opt/"; rm -rf -- "${t:?}/opt"; moved+=("/opt → /usr/lib/opt")
+    while IFS= read -r l; do   # links + menu entries that pointed into /opt follow it
+      if [[ -L $l ]] && [[ $(readlink "$l") == /opt/* ]]; then ln -sfn "/usr/lib$(readlink "$l")" "$l"
+      elif [[ -f $l && $l == *.desktop ]]; then sed -i 's|=/opt/|=/usr/lib/opt/|g; s| /opt/| /usr/lib/opt/|g' "$l"; fi
+    done < <(find "$t/usr" \( -type l -o -name '*.desktop' \))
+  fi
+  for d in bin sbin lib lib64; do
+    [[ -d $t/$d && ! -L $t/$d ]] || continue
+    mkdir -p "$t/usr/$d"; cp -a "$t/$d/." "$t/usr/$d/"; rm -rf -- "${t:?}/$d"; moved+=("/$d → /usr/$d")
+  done
+  for d in "$t"/*; do [[ ${d##*/} == usr ]] || { dropped+=("/${d##*/}"); rm -rf -- "${d:?}"; }; done
+  (( ${#moved[@]} )) && msg2 "moss only installs into /usr: ${moved[*]}"
+  (( ${#dropped[@]} )) && warn "left out (a .stone can only install into /usr): ${dropped[*]}"
+  mkdir -p "$t/usr"
 }
 conv_appimage() { # tree out work
   local tree=$1 out=$2 work=$3 dir="$3/AppDir" desk exe icon tool rel
@@ -3525,12 +3803,12 @@ EOF
 }
 cmd_convert() { # file|url format|out-file [-o dir]
   local in=${1:-} want=${2:-} fmt outdir=$PWD out="" work tree from
-  [[ -n $in && -n $want ]] || die "usage: gurt convert <file|url> <format>   (deb rpm pacman apk xbps eopkg appimage gurt tar.gz zip — or an output file name like app.rpm)"
+  [[ -n $in && -n $want ]] || die "usage: gurt convert <file|url> <format>   (deb rpm pacman apk xbps eopkg stone pkg appimage gurt tar.gz zip — or an output file name like app.rpm)"
   [[ ${3:-} == -o && -n ${4:-} ]] && outdir=$4
   fmt=$(conv_fmt "$want")
   case $fmt in
-    "") die "gurt can't make '$want' 🤔 it makes: deb rpm pacman (.pkg.tar.zst) apk (Alpine) xbps eopkg appimage gurt tar.gz zip" ;;
-    nope:*) die "can't make a .${fmt#nope:} 💀 that's a macOS/Windows/phone format, and Linux programs don't run there no matter what box you put them in. gurt converts between Linux formats (deb rpm pacman apk xbps eopkg appimage gurt tar.gz zip)" ;;
+    "") die "gurt can't make '$want' 🤔 it makes: deb rpm pacman (.pkg.tar.zst) apk (Alpine) xbps eopkg stone (AerynOS) pkg (macOS) appimage gurt tar.gz zip" ;;
+    nope:*) die "can't make a .${fmt#nope:} 💀 that's a Windows/phone/disk-image format. gurt makes deb rpm pacman apk xbps eopkg stone (AerynOS) pkg (macOS) appimage gurt tar.gz zip" ;;
   esac
   case ${want,,} in pkg.tar.zst|tar.gz) ;; *.*) out=$want ;; esac   # "app.rpm" = the output file name
   in=$(fetch_arg "$in")
@@ -3540,8 +3818,9 @@ cmd_convert() { # file|url format|out-file [-o dir]
   CV_FROM=${in##*/}
   msg "opening $CV_FROM"
   conv_unpack "$in" "$tree" "$work/x"
+  conv_app_meta "$tree"
   conv_ver "$CV_VER"
-  local key; case $fmt in deb) key=apt ;; rpm) key=dnf ;; pacman) key=pacman ;; apk) key=apk ;; xbps) key=xbps ;; eopkg) key=eopkg ;; *) key=gurt ;; esac
+  local key; case $fmt in deb) key=apt ;; rpm) key=dnf ;; pacman) key=pacman ;; apk) key=apk ;; xbps) key=xbps ;; eopkg) key=eopkg ;; stone) key=moss ;; *) key=gurt ;; esac
   if [[ $key == gurt ]]; then   # gurt/tar/zip/appimage: gurt's generic names
     if [[ $CV_FAM == gurt || $CV_FAM == none ]]; then CV_DROPPED=() CV_TDEPS=(); [[ -n $CV_DEPS ]] && IFS=, read -ra CV_TDEPS <<<"$CV_DEPS"
     else conv_deps "$CV_FAM" gurt_generic; fi
@@ -3549,6 +3828,7 @@ cmd_convert() { # file|url format|out-file [-o dir]
     [[ $CV_FAM == none || $CV_FAM == gurt ]] && from=gurt || from=$CV_FAM
     conv_deps "$from" "$key"
   fi
+  [[ $fmt == pkg ]] && CV_TDEPS=() CV_DROPPED=()   # a macOS installer has no dependencies
   CV_TARCH=$(conv_arch_for "$fmt" "$CV_ARCH")
   case $fmt in
     deb)    CV_TVER="${CVE:+$CVE:}$CVU-$CVR" ;;
@@ -3564,6 +3844,7 @@ cmd_convert() { # file|url format|out-file [-o dir]
             [[ $CVU =~ ^([0-9]+(\.[0-9]+)*) ]] && CVU=${BASH_REMATCH[1]}; CV_TVER="$CVU$CVX-r$CVR" ;;
     xbps)   CV_TVER="${CVU//_/.}_$CVR" ;;
     eopkg)  CV_TVER="$CVU-$CVR" ;;
+    stone)  CVR=${CVR//[!0-9]/}; CVR=${CVR:-1}; CV_TVER="$CVU-$CVR" ;;   # moss's release is a number
     *)      CV_TVER="$CVU-$CVR" ;;
   esac
   if [[ -z $out ]]; then
@@ -3574,6 +3855,8 @@ cmd_convert() { # file|url format|out-file [-o dir]
       apk)      out="$CV_NAME-$CV_TVER.apk" ;;
       xbps)     out="$CV_NAME-$CV_TVER.$CV_TARCH.xbps" ;;
       eopkg)    out="$CV_NAME-$CVU-$CVR-1-$CV_TARCH.eopkg" ;;
+      stone)    out="$CV_NAME-$CVU-$CVR-1-$CV_TARCH.stone" ;;
+      pkg)      out="$CV_NAME-$CVU.pkg" ;;
       appimage) out="$CV_NAME-$CVU-$CARCH.AppImage" ;;
       gurt)     out="$CV_NAME-$CVU-$CVR-$CV_ARCH.gurt" ;;
       tar.gz)   out="$CV_NAME-$CVU.tar.gz" ;;
@@ -3608,7 +3891,7 @@ cmd_convert() { # file|url format|out-file [-o dir]
 # .deb .rpm .pkg.tar.* .apk .xbps .eopkg → repacked like above · .AppImage → installed + menu entry
 # .tar.* .zip .7z .gz/.xz/.zst/.bz2 → source trees get built, prebuilt apps get installed · lone binaries too
 # .snap .flatpak .flatpakref → handed to snap/flatpak · .exe .msi → wine · .dmg → Darling (yes really 🍎)
-OS_FILE_RE='\.(gurtsrc|deb|rpm|pkg\.tar(\.[a-z0-9]+)?|apk|xbps|eopkg|appimage|dmg|exe|msi|snap|flatpak|flatpakref|tar(\.[a-z0-9]+)?|tgz|tbz2?|txz|tzst|zip|7z|gz|xz|bz2|zst)$'
+OS_FILE_RE='\.(gurtsrc|deb|rpm|pkg\.tar(\.[a-z0-9]+)?|pkg|stone|apk|xbps|eopkg|appimage|dmg|exe|msi|snap|flatpak|flatpakref|tar(\.[a-z0-9]+)?|tgz|tbz2?|txz|tzst|zip|7z|gz|xz|bz2|zst)$'
 is_os_file() { # arg → is it a file (or a url to one) rather than a git repo?
   [[ -f $1 ]] && return 0
   local l=${1,,}; l=${l%%[?#]*}
@@ -3623,14 +3906,14 @@ fetch_arg() { # file-or-url → prints a local path
     download "$1" "$dl.part" >&2 && mv "$dl.part" "$dl"
     echo "$dl"
   else
-    [[ -f $1 ]] || die "no file called $1"
+    [[ -f $1 || ( -d $1 && $1 == *.app ) ]] || die "no file called $1"
     readlink -f "$1"
   fi
 }
 # "Some_App-1.2.3-linux-x64.tar.gz" → "some_app\t1.2.3"
 file_namever() { # path
   local b=${1##*/} n v
-  b=$(sed -E 's/\.(gurtsrc|pkg\.tar(\.[a-z0-9]+)?|tar(\.[a-z0-9]+)?|tgz|tbz2?|txz|tzst|zip|7z|gz|xz|bz2|zst|appimage|dmg|exe|msi|snap|flatpak|flatpakref|deb|rpm|apk|xbps|eopkg)$//I' <<<"$b")
+  b=$(sed -E 's/\.(gurtsrc|pkg\.tar(\.[a-z0-9]+)?|tar(\.[a-z0-9]+)?|tgz|tbz2?|txz|tzst|zip|7z|gz|xz|bz2|zst|appimage|dmg|exe|msi|snap|flatpak|flatpakref|deb|rpm|apk|xbps|eopkg|stone)$//I' <<<"$b")
   b=$(sed -E 's/([-_.](linux|gnu|musl|x86[-_]64|amd64|x64|arm64|aarch64|static|portable|setup|installer|win(32|64)?|windows|mac(os)?|osx|darwin|universal))+$//I' <<<"$b")
   if [[ $b =~ ^(.+)[-_]v?([0-9][0-9A-Za-z.+~]*)$ ]]; then n=${BASH_REMATCH[1]}; v=${BASH_REMATCH[2]}
   else n=$b; v="0.file$(date +%Y%m%d)"; fi
@@ -4679,13 +4962,14 @@ outsource_file() { # file-or-url reason
   is_android_apk "$f" && { android_install_file "$f" "$reason"; return; }
   nv=$(file_namever "$f"); name=${nv%%$'\t'*}; ver=${nv#*$'\t'}
   case $l in
-    *.deb|*.rpm|*.pkg.tar|*.pkg.tar.*|*.apk|*.xbps|*.eopkg) pkgfile_install "$f" "$reason" ;;
+    *.deb|*.rpm|*.pkg.tar|*.pkg.tar.*|*.apk|*.xbps|*.eopkg|*.stone) pkgfile_install "$f" "$reason" ;;
     *.appimage)
       ask "install $name $ver (AppImage)?" || die "aborted, no cap"
       appimage_install "$f" "$name" "$ver" "$reason" ;;
     *.gurt)       install_file "$f" "$reason" ;;
     *.gurtsrc)    gurtsrc_install "$f" "$reason" ;;
     *.dmg)        dmg_install "$f" "$reason" ;;
+    *.pkg)        die "${f##*/} is a macOS installer 🍎 it installs on a Mac. to see what's inside or get its files on Linux: gurt convert ${f##*/} tar.gz" ;;
     *.exe|*.msi)  win_install "$f" "$name" "$ver" "$reason" ;;
     *.snap)       ensure_snap; msg "${f##*/} → snap (unsigned, so --dangerous)"; asroot snap install --dangerous "$f" || die "snap couldn't install it"
                   msg2 "it's managed by snap: snap list · snap remove <name>" ;;
@@ -6529,7 +6813,7 @@ gui_desktop_entry() { # add "GURT" to your app menu (just for you, no sudo)
 }
 # .gurt and .gurtsrc files get their own types + icons, and double-clicking one opens it in GURT. source tarballs and
 # zips get "Open with GURT" too (it builds them), but your archive app stays their default
-GURT_MIMES="application/x-gurt-package;application/x-gurt-source;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-zstd-compressed-tar;application/zip;"
+GURT_MIMES="application/x-gurt-package;application/x-gurt-source;application/x-stone;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-zstd-compressed-tar;application/zip;"
 gui_mime_types() { # data-dir icon-png
   local data=$1 png=$2 xml
   xml='<?xml version="1.0" encoding="UTF-8"?>
@@ -6545,6 +6829,11 @@ gui_mime_types() { # data-dir icon-png
     <sub-class-of type="application/x-compressed-tar"/>
     <icon name="application-x-gurt-source"/>
     <glob pattern="*.gurtsrc" weight="90"/>
+  </mime-type>
+  <mime-type type="application/x-stone">
+    <comment>AerynOS package</comment>
+    <magic priority="80"><match type="string" value="\x00mos" offset="0"/></magic>
+    <glob pattern="*.stone"/>
   </mime-type>
 </mime-info>'
   mkdir -p "$data/mime/packages" "$data/icons/hicolor/256x256/mimetypes" 2>/dev/null || return 0
@@ -7331,7 +7620,8 @@ cmd_uninstall() {
   # installed from a GURTSetupWizard package: let the distro's package manager take it off, so it stays in sync
   if [[ $self == /usr/bin/gurt ]] && case $PM in
        apt) dpkg -S /usr/bin/gurt ;; dnf|yum|zypper) rpm -qf /usr/bin/gurt ;; pacman) pacman -Qo /usr/bin/gurt ;;
-       apk) apk info -W /usr/bin/gurt ;; xbps) xbps-query -o /usr/bin/gurt ;; eopkg) eopkg search-file /usr/bin/gurt ;; *) false ;;
+       apk) apk info -W /usr/bin/gurt ;; xbps) xbps-query -o /usr/bin/gurt ;; eopkg) eopkg search-file /usr/bin/gurt ;;
+       moss) moss search-file /usr/bin/gurt | grep -qw gurt ;; *) false ;;
      esac >/dev/null 2>&1; then
     msg "bye from gurt 🫡 removing the gurt package"
     case $PM in
@@ -7343,6 +7633,7 @@ cmd_uninstall() {
       apk)    exec_root apk del gurt ;;
       xbps)   exec_root xbps-remove -y gurt ;;
       eopkg)  exec_root eopkg remove -y gurt ;;
+      moss)   if moss_new; then exec_root moss -y pkg remove gurt; else exec_root moss -y remove gurt; fi ;;
     esac
   fi
   # running straight out of a folder (a git clone): that folder is yours, leave it alone
@@ -7461,7 +7752,7 @@ is_dev() { [[ $GURT_VERSION == *+dev* ]]; }   # a GURTSetupWizard-dev build
 DEV_URL=https://gurtproject.org/dev   # the dev builds: /dev/rpm/GURTSetupWizard-dev.rpm (an rpm repo too), /dev/GURTSetupWizard-dev.<ext>
 own_pkg_ext() { # → the GURTSetupWizard file ending your package manager takes
   case $PM in
-    apt) echo deb ;; dnf|yum|zypper) echo rpm ;; pacman) echo pkg.tar.zst ;; apk) echo apk ;; xbps) echo xbps ;; eopkg) echo eopkg ;;
+    apt) echo deb ;; dnf|yum|zypper) echo rpm ;; pacman) echo pkg.tar.zst ;; apk) echo apk ;; xbps) echo xbps ;; eopkg) echo eopkg ;; moss) echo stone ;;
     *) return 1 ;;
   esac
 }
@@ -7475,6 +7766,7 @@ own_pkg_install() { # file — install a GURTSetupWizard package with your packa
     apk)     asroot apk add --allow-untrusted "$f" ;;
     xbps)    asroot xbps-rindex -a "$f" >/dev/null && asroot xbps-install -y -f --repository="${f%/*}" gurt ;;
     eopkg)   asroot eopkg install -y "$f" ;;
+    moss)    stone_moss_install "$f" ;;
     *)       return 1 ;;
   esac
 }
@@ -8254,6 +8546,46 @@ mac_vm_install() { # spec
   else msg2 "it runs inside the VM. to open it like a Mac app (its windows on your Mac, in Launchpad): gurt grape setup 🍇"; fi
 }
 
+# a .pkg (macOS's own installers): Apple's installer puts it in, gurt remembers it as pkg/<id> so gurt remove can take
+# it out again (pkgutil knows every file each one installed)
+mac_pkg_ids() { # file.pkg → the package ids inside it
+  python3 -c '
+import sys, struct, zlib, re
+d = open(sys.argv[1], "rb").read(); hs, _, cl = struct.unpack(">HHQ", d[4:16])
+toc = zlib.decompress(d[hs:hs + cl])
+pi = [m for m in re.findall(rb"<name>PackageInfo</name>.*?<length>(\d+)</length><offset>(\d+)</offset>", toc, re.S)]
+heap = hs + cl; out = []
+for ln, off in pi:
+    out += re.findall(r"identifier=\"([^\"]+)\"", d[heap + int(off):heap + int(off) + int(ln)].decode(errors="replace"))
+print("\n".join(dict.fromkeys(out)))' "$1" 2>/dev/null || true
+}
+mac_pkg_install() { # file.pkg reason
+  local f reason=${2:-explicit} before new id ver
+  f=$(readlink -f "$1")
+  pkgutil --check-signature "$f" 2>/dev/null | sed -n '2,3p' | sed 's/^/  /' >&2 || true
+  ask "install ${f##*/} with macOS's installer? (it asks for your Mac password)" || die "aborted, no cap"
+  before=$(pkgutil --pkgs 2>/dev/null | sort)
+  asroot installer -pkg "$f" -target / || die "macOS's installer couldn't install ${f##*/}"
+  new=$(comm -13 <(echo "$before") <(pkgutil --pkgs 2>/dev/null | sort))
+  [[ -n $new ]] || new=$(mac_pkg_ids "$f")   # (installed before: the ids inside it)
+  id=$(head -n1 <<<"$new"); [[ -n $id ]] || id=$(basename "$f" .pkg)
+  ver=$(pkgutil --pkg-info "$id" 2>/dev/null | sed -n 's/^version: //p')
+  mac_record pkg "$id" "${ver:-latest}" "installed from ${f##*/}" "" "$reason"
+  printf 'pkgid = %s\n' $new >> "$DB/pkg:$id/info"
+  msg "pkg/$id installed ✅"
+}
+mac_pkg_remove() { # id → every file it installed, then macOS forgets it
+  local id=$1 p vol rel ids
+  ids=$(info_get "$DB/pkg:$id/info" pkgid); [[ -n $ids ]] || ids=$id
+  for p in $ids; do
+    vol=$(pkgutil --pkg-info "$p" 2>/dev/null | sed -n 's/^volume: //p'); vol=${vol:-/}
+    rel=$(pkgutil --pkg-info "$p" 2>/dev/null | sed -n 's/^location: //p')
+    pkgutil --only-files --files "$p" 2>/dev/null | while IFS= read -r f; do asroot rm -f -- "${vol%/}/${rel:+$rel/}$f"; done
+    pkgutil --only-dirs --files "$p" 2>/dev/null | sort -r | while IFS= read -r f; do asroot rmdir -- "${vol%/}/${rel:+$rel/}$f" 2>/dev/null || true; done
+    asroot pkgutil --forget "$p" >/dev/null || true
+  done
+}
+
 # ── install / remove ──
 mac_split() { if [[ $1 == */* ]]; then MS=${1%%/*}; MN=${1#*/}; else MS=""; MN=$1; fi; MS=${MS,,}; [[ $MS == formula ]] && MS=brew; return 0; }
 mac_install() { # spec [reason]
@@ -8345,6 +8677,7 @@ mac_remove() { # spec
       cask) brew uninstall --cask "${k#*:}" ;;
       brew) brew uninstall "${k#*:}" ;;
       mas)  if mas uninstall --help >/dev/null 2>&1; then sudo mas uninstall "${k#*:}"; else warn "this mas can't uninstall: drag it from Applications to the Trash"; fi ;;
+      pkg)  mac_pkg_remove "${k#*:}" ;;
     esac || { warn "couldn't remove $(pretty "$k")"; return 1; }
     rm -rf -- "${DB:?}/$k"; log_hist remove "$k" 2>/dev/null || true
     msg "$(pretty "$k") removed 🗑️"
@@ -9179,6 +9512,7 @@ mac_main() { # cmd args…
   case $cmd in
     install|i|get|add)
       (( $# )) || die "install what tho"
+      if (( $# == 1 )) && [[ -f $1 && ${1,,} == *.pkg ]]; then mac_pkg_install "$1" explicit; return; fi
       if (( $# == 1 )); then mac_install "$1" explicit; return; fi
       local p failed=(); for p; do ( mac_install "$p" explicit ) || failed+=("$p"); done
       (( ${#failed[@]} )) && die "$(( $# - ${#failed[@]} )) of $# installed. these didn't: ${failed[*]}"
@@ -9271,6 +9605,7 @@ main() {
                        install_one() { if is_pkgfile "$1"; then pkgfile_install "$1" explicit
                                        elif [[ ${1,,} == *.gurt && -f $1 ]]; then install_file "$1" explicit
                                        elif [[ ${1,,} == *.gurtsrc && -f $1 ]]; then gurtsrc_install "$1" explicit
+                                       elif [[ ${1,,} == *.pkg && -f $1 ]]; then outsource_file "$1" explicit   # (a Mac installer: says so)
                                        elif $SCAN && [[ $1 != */* ]]; then scan_install "$1"; else install_any "$1" explicit; fi; }
                        if (( $# == 1 )); then install_one "$1"
                        else   # a few at once: each on its own, so one that fails doesn't stop the rest

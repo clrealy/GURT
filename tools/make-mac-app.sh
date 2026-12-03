@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # GURT's app for macOS: GURT.app (one universal binary, Apple Silicon + Intel) and Grape.app (the same program: inside
-# Grape.app it opens Grape, Linux apps on your Mac), zipped together as GURT-macos.zip.
+# Grape.app it opens Grape, Linux apps on your Mac), zipped together as GURT-macos.zip, and GURT-macos.pkg: the
+# installer you double-click (both apps + the gurt command).
 # runs on a Mac (CI's macOS runner): lipo + codesign + ditto are Apple's.
 #   tools/make-mac-app.sh <out-dir> <gurt-app for arm64> <gurt-app for x86_64>
 # not notarized (that needs an Apple Developer ID): install.sh and gurt gui download it with curl, which leaves no
@@ -11,7 +12,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 ver=$(sed -n 's/^GURT_VERSION="\(.*\)"$/\1/p' "$root/gurt")
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 app="$out/GURT.app"
-rm -rf "$app" "$out/Grape.app" "$out/GURT-macos.zip"
+rm -rf "$app" "$out/Grape.app" "$out/GURT-macos.zip" "$out/GURT-macos.pkg"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/gurt-app" "$arm" "$x86"
 cp "$root/app/macos/GURT.icns" "$app/Contents/Resources/GURT.icns"
@@ -70,4 +71,14 @@ EOF
 codesign --force --deep --sign - "$app"
 codesign --force --deep --sign - "$grape"
 ( cd "$out" && ditto -c -k --keepParent GURT.app GURT-macos.zip && zip -qry GURT-macos.zip Grape.app )
+# 📦 GURT-macos.pkg: the double-click installer. GURT.app + Grape.app into /Applications, gurt into /usr/local/bin
+# (gurt itself still needs Homebrew for its bash + GNU tools: it says so the first time you run it)
+pk=$(mktemp -d)
+mkdir -p "$pk/root/Applications" "$pk/root/usr/local/bin" "$pk/root/usr/local/share/gurt"
+cp -R "$app" "$grape" "$pk/root/Applications/"
+install -m755 "$root/gurt" "$pk/root/usr/local/bin/gurt"
+for m in deps.map vibes.map gh-only.map keys.map packs.map; do install -m644 "$root/$m" "$pk/root/usr/local/share/gurt/$m"; done
+pkgbuild --quiet --root "$pk/root" --identifier org.gurtproject.gurt --version "$ver" --install-location / --ownership recommended "$pk/gurt.pkg"
+productbuild --quiet --identifier org.gurtproject.gurt --version "$ver" --package "$pk/gurt.pkg" "$out/GURT-macos.pkg"
+rm -rf "$pk"
 echo "made $out/GURT-macos.zip (GURT.app + Grape.app, $ver, $(lipo -archs "$app/Contents/MacOS/gurt-app"))"

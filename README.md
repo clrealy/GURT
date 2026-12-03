@@ -217,6 +217,8 @@ Your **GitHub account is your GURT account**. There are no new passwords, and GU
 | Fedora, openSUSE, RHEL… | `GURTSetupWizard.rpm` |
 | Arch, CachyOS, Manjaro… | `GURTSetupWizard.pkg.tar.zst` |
 | Alpine · Void · Solus | `GURTSetupWizard.apk` · `.xbps` · `.eopkg` |
+| AerynOS | `GURTSetupWizard.stone` (`gurt install ./GURTSetupWizard.stone` from an install.sh gurt, or put it in a local moss repo) |
+| macOS | `GURT-macos.pkg` (double-click: GURT, Grape and the `gurt` command) |
 
 On Linux, your software center installs it like any other app. Then open **GURT Setup Wizard** from your app menu (it also opens by itself at your next login). It's its own app, separate from GURT, and walks you through the rest: a system check, where apps come from, your look, a few starter apps (or 📥 import your list from your old PC), and update alerts. GURT made these files itself with `gurt convert`.
 
@@ -316,6 +318,7 @@ gurt runs on AerynOS: `curl -fsSL https://gurtproject.org/install.sh | sh`.
 - **Everything gurt installs lives in /opt/gurt**, gurt itself too. moss swaps in a whole new /usr on every install and update (/usr/local included), so anything else in there would vanish. Other distros' packages get moved over when they install: `/usr/bin/x` becomes `/opt/gurt/bin/x`, and their app menu entries, symlinks and libraries follow. gurt puts /opt/gurt on your PATH, library path and app menu (`/etc/profile.d`, `/etc/ld.so.conf.d`, `/etc/environment.d`), so open a new terminal (or log in again for the menu) after the first one.
 - A package that hooks into the system (services, udev rules, PAM) goes in a box instead (`--box`), since those only work from /usr.
 - Heads up: an app with /usr paths baked into it might not find its files from /opt/gurt. Flathub, AppImage and `gh/` apps don't care, so they're the safest picks on AerynOS.
+- **`.stone` files** (AerynOS's own packages) install through moss: moss only installs from a repository, so gurt keeps a local one (`/var/lib/gurt/moss-local`, repo `gurt-local`), indexes the file there and has moss add it by name. `gurt convert <any package> stone` makes them (below).
 
 ### GoboLinux 🐟
 
@@ -542,7 +545,8 @@ gurt outsource ./Photoshop.dmg                            # yes, we went that fa
 
 | you give it | what gurt does |
 |---|---|
-| `.deb` `.rpm` `.pkg.tar.zst` `.apk` (Alpine) `.xbps` (Void) `.eopkg` (Solus) | reads the name/version/deps out of it, repacks it and installs it straight onto your system. If it's your own distro's format, your package manager does it |
+| `.deb` `.rpm` `.pkg.tar.zst` `.apk` (Alpine) `.xbps` (Void) `.eopkg` (Solus) `.stone` (AerynOS) | reads the name/version/deps out of it, repacks it and installs it straight onto your system. If it's your own distro's format, your package manager does it |
+| `.pkg` (macOS) | on a Mac: macOS's own installer puts it in, and `gurt remove pkg/<id>` takes every file back out (pkgutil knows them). On Linux: it says it's a Mac installer (`gurt convert` it to see inside) |
 | `.tar.gz` `.tar.xz` `.tar.zst` `.zip` `.7z` … with **source code** inside | builds it like a git repo (make / cmake / meson / cargo / go / GURTBUILD / PKGBUILD), keeping the tarball's version |
 | `.tar.*` `.zip` `.7z` `.zst` … with a **prebuilt app** inside, or a lone program | puts it in `/usr/local/lib/gurt-apps/<name>`, links its programs into `/usr/local/bin` and adds a menu entry |
 | `.AppImage` | installs it with its own menu entry + icon (runs even without FUSE 2) |
@@ -568,9 +572,12 @@ gurt convert app.rpm deb -o ~/Downloads  # pick where it goes
 
 | reads | makes |
 | --- | --- |
-| `.deb` `.rpm` `.pkg.tar.*` `.apk` (Alpine) `.xbps` `.eopkg` `.gurt` `.gurtsrc` (built from source) AppImage `.tar.gz`/`.zip` (laid out like `usr/…`), `.exe`/`.msi` (runs through Wine) | `deb` `rpm` `pacman` `apk` `xbps` `eopkg` `appimage` `gurt` `tar.gz` `zip` |
+| `.deb` `.rpm` `.pkg.tar.*` `.apk` (Alpine) `.xbps` `.eopkg` `.stone` (AerynOS) `.pkg` (macOS) `Foo.app` `.gurt` `.gurtsrc` (built from source) AppImage `.tar.gz`/`.zip` (laid out like `usr/…`), `.exe`/`.msi` (runs through Wine) | `deb` `rpm` `pacman` `apk` `xbps` `eopkg` `stone` `pkg` `appimage` `gurt` `tar.gz` `zip` |
 
-The files go across as-is. Dependencies get translated through `deps.map`, and any gurt doesn't know the new names for get listed instead of guessed. gurt writes `.deb`, `.rpm`, `.apk`, `.xbps` and `.eopkg` itself (no rpmbuild or dpkg needed). Making AppImages uses appimagetool, which gurt downloads for you. In the app it's **The Congurter™** (📥 Install a file tab): drop a package in the hopper, pick a format, smash the 🔘, and it drops into the **Download Zone™** as `<file>-converted.<ext>`. Hit ⬇️ retrieve to put it in your Downloads.
+The files go across as-is. Dependencies get translated through `deps.map`, and any gurt doesn't know the new names for get listed instead of guessed. gurt writes `.deb`, `.rpm`, `.apk`, `.xbps`, `.eopkg` and `.pkg` itself (no rpmbuild, dpkg or a Mac needed), and `.stone` with AerynOS's own stone code, built into GURT's app (`gurt-app --stone-pack`), so moss reads it like one of its own.
+
+- **`.stone`** (AerynOS): moss only installs into /usr, so `/etc` goes to `/usr/share/defaults/etc` (`/etc/xdg` → `/usr/share/xdg`), `/opt` → `/usr/lib/opt` (links and menu entries follow), `/bin`, `/lib`… → `/usr/…`. Deps are translated to moss's names (`binary(…)`, `soname(…)` work too).
+- **`.pkg`** (macOS): a real installer, the one you double-click (product archive: Distribution + PackageInfo + Bom + Payload). macOS only lets installers into /usr/local, so `usr/…` → `usr/local/…`, and a `Foo.app` goes to /Applications (its name and version come from its Info.plist). On a Mac gurt uses Apple's `pkgbuild`; anywhere else it writes the package itself. Linux programs inside one still won't run on a Mac: gurt warns when it sees them. Making AppImages uses appimagetool, which gurt downloads for you. In the app it's **The Congurter™** (📥 Install a file tab): drop a package in the hopper, pick a format, smash the 🔘, and it drops into the **Download Zone™** as `<file>-converted.<ext>`. Hit ⬇️ retrieve to put it in your Downloads.
 
 **Double-click a `.gurt` file** and it opens in GURT, ready to install. GURT registers the file type the first time you open the app.
 
@@ -590,7 +597,7 @@ Everything gurt convert makes is signed with your own key. gurt makes the key th
 | AppImage | inside, made by appimagetool |
 | `.pkg.tar.zst` | `.sig` next to it, which `pacman -U` checks |
 | `.xbps` | `.sig2` next to it, like `xbps-rindex --sign-pkg` makes |
-| `.gurt` `.eopkg` `.tar.gz` `.zip` | `.asc` next to it (`gpg --verify`) |
+| `.gurt` `.eopkg` `.stone` `.pkg` `.tar.gz` `.zip` | `.asc` next to it (`gpg --verify`) |
 
 ```sh
 gurt key               # your key's fingerprint and where it's kept
