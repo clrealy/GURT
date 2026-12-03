@@ -1,0 +1,14 @@
+pkgname = spool
+pkgver = 1.0.0
+pkgrel = 1
+pkgdesc = Pack ROMs you own into .spl files and play them offline in SpoolLoader, an HTML page with the emulator built in
+url = https://github.com/clrealy/spool
+license = MIT
+maintainer = clrealy
+category = gaming
+arch = any
+depends = python3
+source = spool::https://raw.githubusercontent.com/clrealy/romcom/ac990eacffa1735c58019c3205f60afad3d5675e/spool
+source = loader-template.html::https://raw.githubusercontent.com/clrealy/romcom/ac990eacffa1735c58019c3205f60afad3d5675e/loader-template.html
+alias = romcom
+alias = rom2html
