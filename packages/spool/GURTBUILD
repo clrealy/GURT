@@ -2,9 +2,9 @@
 # used to be romcom (romcom is still a command, it runs spool html)
 # spool gui = Spool Converter, the desktop app (Tk)
 pkgname=spool
-pkgver=1.1.1
+pkgver=1.2.0
 pkgrel=1
-pkgdesc="Pack ROMs you own into .spl files and play them offline in SpoolLoader, an HTML page with the emulator built in. Comes with the Spool Converter app"
+pkgdesc="Pack ROMs and PS1 discs you own into .spl files and play them offline in SpoolLoader, an HTML page with the emulator built in. Comes with the Spool Converter app"
 aliases=(romcom rom2html)
 url="https://github.com/clrealy/spool"
 license="MIT"
@@ -13,11 +13,11 @@ category="gaming"
 arch=(any)
 depends=(python3 python3-tk)
 makedepends=()
-_commit=7b2c03756c65187be6b0d0ec1f9cc3f30c3d233f
+_commit=f594036c92d8d3f47f92a12a9b96a266fc98dec7
 _raw="https://raw.githubusercontent.com/clrealy/romcom/${_commit}"
 source=("spool::${_raw}/spool" "loader-template.html::${_raw}/loader-template.html" "spool-mime.xml::${_raw}/spool-mime.xml")
-sha256sums=("28f8b17c63b76f97c7f636d1a91e9336bbf0fa7b309a56fa9486891d055ede09"
-            "29d57253b061d6b36b8ff5ec6d7c62fe36af9ab784e730093e2669ae316172ef"
+sha256sums=("4537c91a2a7b6ca67bbc82949e5dae3270e33631d8061abc86417bf2dcedbbca"
+            "486b179ec63841f4fdb5e2984784ffc6dbd18af34ac950cbab2fcb44ba7a493e"
             "5592779ba3aa0fbcda0e67f2b7acbe29073ff265332ca6c15b151e5325ce5208")
 
 package() {
