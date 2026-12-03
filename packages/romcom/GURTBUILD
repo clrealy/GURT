@@ -1,0 +1,21 @@
+# romcom: turns a ROM you own into one playable .html (or .svg) file 💀
+# packs the ROM into the page as base64, EmulatorJS runs it (core loads from cdn.emulatorjs.org on first open)
+pkgname=romcom
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="Pack a ROM you own into one playable .html or .svg file (NES, SNES, GB/GBA, N64, DS, Genesis and more)"
+aliases=(rom2html)
+url="https://github.com/clrealy/romcom"
+license="MIT"
+maintainer="clrealy"
+category="gaming"
+arch=(any)
+depends=(python3)
+makedepends=()
+_commit=d23781e59270159e487551025a42b2e39b7b2fd5
+source=("romcom::https://raw.githubusercontent.com/clrealy/romcom/${_commit}/romcom")
+sha256sums=("d7c0cf3f6e26f578d1ac48fb0a62d2f556bf36a01e9154b48636e7085f20587d")
+
+package() {
+  install -Dm755 "$srcdir/romcom" "$pkgdir$prefix/bin/romcom"
+}
