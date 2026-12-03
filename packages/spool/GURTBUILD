@@ -1,0 +1,26 @@
+# spool: pack ROMs you own into .spl files and play them in SpoolLoader, one HTML page with the emulator built in 🧵
+# used to be romcom (romcom is still a command, it runs spool html)
+pkgname=spool
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Pack ROMs you own into .spl files and play them offline in SpoolLoader, an HTML page with the emulator built in"
+aliases=(romcom rom2html)
+url="https://github.com/clrealy/spool"
+license="MIT"
+maintainer="clrealy"
+category="gaming"
+arch=(any)
+depends=(python3)
+makedepends=()
+_commit=ac990eacffa1735c58019c3205f60afad3d5675e
+_raw="https://raw.githubusercontent.com/clrealy/romcom/${_commit}"
+source=("spool::${_raw}/spool" "loader-template.html::${_raw}/loader-template.html")
+sha256sums=("9bba1a89cd4d90e723d530ce5c5459f5ee425054fa003d9992dd018b2d0ec183"
+            "884abc4c28e1027a91da9de2da5ea79c363a10932252cbcb3718b44c0a1639af")
+
+package() {
+  install -Dm755 "$srcdir/spool" "$pkgdir$prefix/bin/spool"
+  ln -sf spool "$pkgdir$prefix/bin/romcom"
+  # spool finds this at ../share/spool next to its own bin/
+  install -Dm644 "$srcdir/loader-template.html" "$pkgdir$prefix/share/spool/loader-template.html"
+}
