@@ -402,7 +402,7 @@ footer.site .cicada{color:#e7e7ea}
       <div class="pickhead"><div><h2 id="pl-h">GURT for Linux</h2><small>the GURT Setup Wizard as your distro's own package</small></div><span class="mine" hidden>your system</span></div>
       <p>Open it like any package: it installs GURT and the app, then the setup wizard runs. Updates come with your system's.</p>
       <div class="dlbtns" id="dl-linux"></div>
-      <p class="nixnote">Gentoo, GoboLinux and AerynOS: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, GoboLinux's InstallPackage and Compile, or moss for deps, updates and your distro's own apps (on AerynOS, gurt keeps its apps in /opt/gurt).</p>
+      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt.</p>
     </section>
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
@@ -424,7 +424,9 @@ footer.site .cicada{color:#e7e7ea}
       <details class="pick" id="pick-mac">
         <summary class="pickhead"><div><h2 id="pm-h">GURT for macOS</h2><small>Apple Silicon and Intel, macOS 11+</small></div><span class="mine" hidden>your system</span></summary>
         <p><code>gurt install firefox</code> gets the Mac app from Homebrew (apps first, then command-line tools), or the Mac App Store when a recipe names one. Apps that only exist for Linux go to <b>Grape</b>, which builds them from source as real Mac apps from their Flathub recipe: their own icon in Launchpad, Mac windows, no VM. Apps that can't be native (KDE, Electron) run in a Linux VM. You get a <code>gurt</code> command, GURT's app and Grape in your Applications folder, no sudo.</p>
-        <p>You need <a href="https://brew.sh">Homebrew</a> first. Then, in Terminal:</p>
+        <p>Double-click the installer (macOS asks for your password once). GURT's command still needs <a href="https://brew.sh">Homebrew</a>, so get that first.</p>
+        <div class="dlbtns" id="dl-mac"></div>
+        <p>Or in Terminal:</p>
         <pre class="crosinst mono">curl -fsSL https://gurtproject.org/install.sh | sh</pre>
       </details>
       <details class="pick" id="pick-cros">
@@ -662,7 +664,8 @@ const $ = s => document.querySelector(s);
   const REL = "https://github.com/clrealy/GURT/releases/latest/download/";
   const FILES = [["win", "GURTSetupWizard.exe", "Windows 10 / 11", ""], ["deb", "GURTSetupWizard.deb", "Debian · Ubuntu · Mint", ""],
     ["rpm", "GURTSetupWizard.rpm", "Fedora · openSUSE", ""], ["arch", "GURTSetupWizard.pkg.tar.zst", "Arch · CachyOS", ""],
-    ["apk", "GURTSetupWizard.apk", "Alpine", ""], ["xbps", "GURTSetupWizard.xbps", "Void", ""], ["eopkg", "GURTSetupWizard.eopkg", "Solus", ""]];
+    ["apk", "GURTSetupWizard.apk", "Alpine", ""], ["xbps", "GURTSetupWizard.xbps", "Void", ""], ["eopkg", "GURTSetupWizard.eopkg", "Solus", ""],
+    ["stone", "GURTSetupWizard.stone", "AerynOS", ""]];
   const ua = navigator.userAgent, plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
   const isCros = /CrOS/.test(ua) || /Chrome OS|ChromeOS/i.test(plat), isWin = !isCros && (/Win/i.test(plat) || /Windows/i.test(ua)),
     isMac = !isCros && !isWin && /Mac/i.test(plat + " " + ua) && !/iPhone|iPad/i.test(ua),
@@ -671,6 +674,7 @@ const $ = s => document.querySelector(s);
   $("#dl-linux").innerHTML = FILES.filter(f => f[0] !== "win").map((f, i) => btn(f, i > 2)).join("");
   $("#dl-win").innerHTML = FILES.filter(f => f[0] === "win").map(f => btn(f, false)).join("");
   $("#dl-cros").innerHTML = btn(["deb", "GURTSetupWizard.deb", "for Linux on ChromeOS"], false);
+  $("#dl-mac").innerHTML = btn(["pkg", "GURT-macos.pkg", "GURT + Grape"], false);
   const mine = isWin ? "#pick-win" : isMac ? "#pick-mac" : isCros ? "#pick-cros" : isLinux ? "#pick-linux" : "";   // your system's card gets marked (and goes first on phones)
   if (mine) { $(mine).classList.add("is-mine"); $(mine + " .mine").hidden = false; }
   if (isWin || isMac || isCros) $(mine).open = true;   // on Windows, a Mac or a Chromebook, that panel opens in the "other" card

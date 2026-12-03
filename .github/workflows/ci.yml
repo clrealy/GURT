@@ -44,6 +44,9 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: build for x86_64 + aarch64
         run: tools/build-app.sh dist-app
+      - name: .stone (AerynOS) and .pkg (macOS) packages, both ways
+        env: { GURT_APP: "${{ github.workspace }}/dist-app/gurt-app-x86_64" }
+        run: tools/pkgfmt-selftest.sh "$PWD/gurt"
       - name: it opens (and stays open) under a virtual display
         run: |
           file dist-app/gurt-app-aarch64 | grep -q 'ARM aarch64'
@@ -235,6 +238,23 @@ jobs:
           kill -0 $P || { echo "::error::GURT's app quit by itself on macOS"; exit 1; }
           kill $P
           echo "GURT's app ran on macOS ✅"
+      - name: GURT-macos.pkg + .pkg files gurt writes itself, checked by Apple's own tools
+        run: |
+          pkgutil --payload-files dist-mac/GURT-macos.pkg | tee p.txt; grep -q 'Applications/Grape.app' p.txt; grep -q 'usr/local/bin/gurt' p.txt
+          mkdir -p t/X.app/Contents/MacOS t/root/usr/bin
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleName</key><string>Gurt Test</string><key>CFBundleShortVersionString</key><string>1.2</string><key>CFBundleExecutable</key><string>X</string></dict></plist>\n' > t/X.app/Contents/Info.plist
+          printf '#!/bin/sh\necho gurt test\n' > t/X.app/Contents/MacOS/X; chmod 755 t/X.app/Contents/MacOS/X
+          # gurt's own writer (the one Linux uses), not pkgbuild
+          GURT_PKG_PY=1 ./gurt -y convert t/X.app pkg -o t/out --no-sign
+          p=$(ls t/out/*.pkg); lsbom "$(pkgutil --expand "$p" t/x >/dev/null && echo t/x/base.pkg/Bom)" | tee b.txt; grep -q 'X.app/Contents/MacOS/X' b.txt
+          pkgutil --payload-files "$p"
+          ./gurt -y install "$p"
+          test -x "/Applications/X.app/Contents/MacOS/X" && /Applications/X.app/Contents/MacOS/X
+          pkgutil --pkg-info org.gurtproject.pkg.gurt-test
+          ./gurt list --installed | tee l.txt; grep -qx 'pkg/org.gurtproject.pkg.gurt-test' l.txt
+          ./gurt -y remove pkg/org.gurtproject.pkg.gurt-test
+          [ ! -e /Applications/X.app/Contents/MacOS/X ] && ! pkgutil --pkg-info org.gurtproject.pkg.gurt-test 2>/dev/null
+          echo "gurt's .pkg installs + removes with Apple's installer ✅"
       - name: Grape (Linux apps on a Mac) opens, and gurt grape answers
         run: |
           test -x /tmp/appt/Grape.app/Contents/MacOS/gurt-app || { echo "::error::GURT-macos.zip has no Grape.app"; exit 1; }
@@ -265,6 +285,7 @@ jobs:
             gurt-app-macos.png
             grape-macos.png
             grape-texteditor.png
+            dist-mac/GURT-macos.pkg
             ~/.local/share/gurt/grape/logs/
             dist-mac/GURT-macos.zip
           if-no-files-found: ignore

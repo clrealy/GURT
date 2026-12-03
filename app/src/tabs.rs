@@ -1061,9 +1061,10 @@ pub fn setup(app: &mut App, ui: &mut Ui) {
 }
 
 // ── Install a file + The Congurter™ + the Download Zone™ ──
-pub const CONV: [(&str, &str, &str); 10] = [
+pub const CONV: [(&str, &str, &str); 12] = [
     ("deb", ".deb (Debian, Ubuntu, Mint)", ".deb"), ("rpm", ".rpm (Fedora, openSUSE)", ".rpm"), ("pacman", ".pkg.tar.zst (Arch, CachyOS)", ".pkg.tar.zst"),
-    ("apk", ".apk (Alpine)", ".apk"), ("xbps", ".xbps (Void)", ".xbps"), ("eopkg", ".eopkg (Solus)", ".eopkg"), ("appimage", "AppImage (any distro)", ".AppImage"),
+    ("apk", ".apk (Alpine)", ".apk"), ("xbps", ".xbps (Void)", ".xbps"), ("eopkg", ".eopkg (Solus)", ".eopkg"), ("stone", ".stone (AerynOS)", ".stone"),
+    ("pkg", ".pkg (macOS installer)", ".pkg"), ("appimage", "AppImage (any distro)", ".AppImage"),
     ("gurt", ".gurt", ".gurt"), ("tar.gz", ".tar.gz", ".tar.gz"), ("zip", ".zip", ".zip"),
 ];
 const CURSED: [&str; 5] = ["WHY ARE YOU LIKE THIS", "THE MACHINE HAS SEEN THINGS", "ERROR: TOO CURSED", "THE CONGURTER REFUSES", "THAT'S NOT FOOD"];
@@ -1107,7 +1108,7 @@ impl App {
         let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (fmt, label, ext) = CONV[self.cg_fmt];
         let same = match ext_of(&name).as_str() {
-            "deb" => "deb", "rpm" => "rpm", "pkg.tar.zst" => "pacman", "apk" => "apk", "xbps" => "xbps", "eopkg" => "eopkg",
+            "deb" => "deb", "rpm" => "rpm", "pkg.tar.zst" => "pacman", "apk" => "apk", "xbps" => "xbps", "eopkg" => "eopkg", "stone" => "stone", "pkg" => "pkg",
             "appimage" => "appimage", "gurt" => "gurt", "tar.gz" => "tar.gz", "zip" => "zip", _ => "",
         };
         let what = label.split(' ').next().unwrap_or(fmt);

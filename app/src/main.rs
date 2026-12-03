@@ -9,6 +9,8 @@ mod grape;
 mod icons;
 mod jobs;
 mod skin;
+#[cfg(unix)]
+mod stone;
 mod sound;
 mod tabs;
 mod widgets;
@@ -18,7 +20,7 @@ const ICON: &[u8] = include_bytes!("../../site/assets/apple-touch-icon.png");
 const GRAPE_ICON: &[u8] = include_bytes!("../macos/grape.png");
 
 fn usage() -> ! {
-    println!("gurt-app {}: GURT's app window\n\n  gurt-app                  open GURT\n  gurt-app --wizard         the GURT Setup Wizard\n  gurt-app --daemon         run GURTd (gurt gurtd on does this for you)\n  gurt-app --grape          Grape: Linux apps on a Mac (Grape.app opens this)\n  gurt-app <file>           open GURT and install that package\n  --gurt <path>             which gurt to drive (default: gurt on your PATH)", env!("CARGO_PKG_VERSION"));
+    println!("gurt-app {}: GURT's app window\n\n  gurt-app                  open GURT\n  gurt-app --wizard         the GURT Setup Wizard\n  gurt-app --daemon         run GURTd (gurt gurtd on does this for you)\n  gurt-app --grape          Grape: Linux apps on a Mac (Grape.app opens this)\n  gurt-app --stone-pack <tree> <out> <name> <ver> <release> <arch> <summary> [deps]   AerynOS .stone packages\n  gurt-app --stone-unpack <file> <dir> | --stone-info <file>\n  gurt-app <file>           open GURT and install that package\n  --gurt <path>             which gurt to drive (default: gurt on your PATH)", env!("CARGO_PKG_VERSION"));
     std::process::exit(0)
 }
 
@@ -33,6 +35,19 @@ fn main() {
                 // sudo runs us like this (see jobs.rs): hand it the password you type in the window
                 let prompt: Vec<String> = args.collect();
                 std::process::exit(jobs::askpass_main(prompt.join(" ")));
+            }
+            // .stone (AerynOS): gurt convert / gurt install hand these to us
+            "--stone-pack" | "--stone-unpack" | "--stone-info" => {
+                let rest: Vec<String> = args.collect();
+                #[cfg(unix)]
+                let r = if a == "--stone-pack" { stone::pack(&rest) } else { stone::unpack(&rest) };
+                #[cfg(not(unix))]
+                let r: Result<(), String> = { let _ = rest; Err(".stone packages are for AerynOS".into()) };
+                if let Err(e) = r {
+                    eprintln!("==> nah: {e}");
+                    std::process::exit(1);
+                }
+                std::process::exit(0);
             }
             "--wizard" => wizard = true,
             "--from-app" => from_app = true,
