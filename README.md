@@ -27,7 +27,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, Solus, Devuan and anything else built on those.
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, Solus, Devuan and anything else built on those, plus ChromeOS, and natively on Windows and macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
 
 ## Sources
 
@@ -117,6 +117,7 @@ Things inside a box manage **the box**, not your host. dnfdragora in `gurt-fedor
 gurt install ./google-chrome-stable_current_amd64.deb   # on Fedora, Arch, openSUSE, whatever
 gurt install ~/Downloads/some-app.rpm                   # on Debian/Ubuntu/Mint
 gurt install ./thing-1.0-1-x86_64.pkg.tar.zst           # Arch packages too
+gurt install ./thing-1.0-1-1-x86_64.stone               # AerynOS packages too (through moss, on AerynOS)
 gurt install https://example.com/app.deb                # urls work
 ```
 
@@ -250,15 +251,22 @@ gurt runs natively on Windows 10 / 11. Run `GURTSetupWizard.exe` from the [lates
 - **GURT's app is a real Windows app** now (no WSL needed), with every skin. The Windows 11, XP and 95 skins finally get their real fonts 🪟
 - winget installs most apps for your user; Chocolatey needs admin, so Windows asks when one installs. Want a different WSL distro than your default? Set `GURT_WSL_DISTRO=Debian`.
 - Recipes can say what an app is called on Windows: `win_winget=`, `win_scoop=`, `win_choco=`, or `win=no` for Linux-only apps.
+
 ### On macOS 🍎
 
-Get [Homebrew](https://brew.sh), then in Terminal: `curl -fsSL https://gurtproject.org/install.sh | sh`. It puts `gurt` next to Homebrew's commands and GURT's app in your Applications folder (Apple Silicon and Intel), no sudo.
+Get [Homebrew](https://brew.sh) first (gurt's command runs on its bash and GNU tools). Then either:
+
+- **double-click `GURT-macos.pkg`** from the [latest release](https://github.com/clrealy/GURT/releases/latest): GURT.app and Grape.app go in /Applications and `gurt` in /usr/local/bin (macOS asks for your password once), or
+- in Terminal, `curl -fsSL https://gurtproject.org/install.sh | sh`: `gurt` next to Homebrew's commands and both apps in ~/Applications, no sudo.
+
+Both work on Apple Silicon and Intel.
 
 - `gurt install firefox` gets the Mac app: a Homebrew cask first, then a formula (command-line tools), then the Mac App Store when a recipe names one (`mac_mas=<id>`, needs [mas](https://github.com/mas-cli/mas) and you signed in). Main GURT's Flathub recipes find their Mac version on their own (org.gimp.GIMP is the `gimp` cask); recipes can pin it with `mac_cask=` / `mac_brew=`, or say `mac=no`.
 - **Apps that only exist for Linux** go to Grape 🍇 (below): it builds them from source as real Mac apps. `aur/`, `apt/`… go in gurt's Linux VM ([Lima](https://lima-vm.io), Debian, with Linux gurt inside), which gurt sets up the first time you ask for one, in Terminal (it's a few GB, so it asks first). `gurt vm <anything>` runs Linux gurt in it.
 - `gurt list`, `remove`, `search`, `info`, `update`, `upgrade` (all of Homebrew, App Store apps and the VM) and `pack` work on all of it.
 - gurt runs on macOS's own bash too: it hands itself to Homebrew's bash 5 with GNU's tools (install.sh gets them).
-- GURT's app isn't notarized (that needs a paid Apple account). install.sh and `gurt gui` download it so macOS opens it right away; if you downloaded GURT-macos.zip in a browser, right-click GURT → Open the first time.
+- `.pkg` installers you downloaded: `gurt install ./Thing.pkg` runs macOS's own installer and remembers it as `pkg/<id>`, so `gurt remove` takes every file back out.
+- GURT's apps aren't notarized (that needs a paid Apple account). install.sh and `gurt gui` download them so macOS opens them right away; if you downloaded GURT-macos.pkg or .zip in a browser and macOS refuses, right-click → Open the first time.
 
 ### Grape 🍇: Linux apps, running natively on your Mac
 
@@ -507,7 +515,7 @@ gurt gui
 
 Opens GURT as an app: browse Main GURT, search every source, install or remove with one click, and see updates, holds and rollbacks, with gurt's output live at the bottom. When something needs sudo, it asks for your password in the app. After the first run, **GURT** is in your app menu (with its icon 🦆). The ☀️/🌙 button up top flips between light and dark. It starts on your system theme and remembers what you pick (`~/.config/gurt/gui.json`).
 
-It's a native app written in Rust (`app/`, with egui): one ~10 MB program, no browser, no python, no server. The GURTSetupWizard packages bring it for x86_64 and aarch64. Installed with `install.sh` or from a git checkout? `gurt gui` downloads the one for your CPU from GURT's GitHub release and checks it against the release's `SHA256SUMS` (no release file for your version yet: it builds it with cargo). `gurt gui --setup` also installs the few libraries a window needs (EGL and xkbcommon) if your system doesn't have them. It runs X11 and Wayland, and on Windows it's a native Windows app (`gurt-app-windows-x86_64.exe`, which GURTSetupWizard.exe brings).
+It's a native app written in Rust (`app/`, with egui): one ~10 MB program, no browser, no python, no server. The GURTSetupWizard packages bring it for x86_64 and aarch64. Installed with `install.sh` or from a git checkout? `gurt gui` downloads the one for your CPU from GURT's GitHub release and checks it against the release's `SHA256SUMS` (no release file for your version yet: it builds it with cargo). `gurt gui --setup` also installs the few libraries a window needs (EGL and xkbcommon) if your system doesn't have them. It runs X11 and Wayland, on Windows it's a native Windows app (`gurt-app-windows-x86_64.exe`, which GURTSetupWizard.exe brings), and on macOS it's GURT.app (one program for Apple Silicon and Intel), with Grape.app next to it.
 
 **Sound effects 🔊**: clicks, lottery ticks + a jackpot jingle, a chime when something finishes (a buzz if it fails). The 🔊 button mutes them, and the app and the website both remember it. In the app, every skin has its own sound set: Windows 11 is soft and round, XP gets bells and a big swelly startup-style chord, and 95 is chunky square waves with a brassy ta-da. Switching skins plays its "startup" sound. They're all homemade synth lookalikes, not Microsoft's actual sound files. The website has its own 🌙/☀️ dark mode button too.
 
@@ -515,9 +523,9 @@ It's a native app written in Rust (`app/`, with egui): one ~10 MB program, no br
 
 **No sound?** The app plays its sounds through `paplay` (PulseAudio / PipeWire), `pw-cat` or `aplay`, whichever you have.
 
-**Drop in files 📥**: drag a `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz`, `.zip`, `.flatpak`, `.exe` or `.dmg` anywhere onto the app (or open the **📥 Install a file** tab and click the big box) and gurt installs it, same as `gurt outsource <file>`. It asks first. On a narrow window the tab hides itself and a 📥 button shows up next to the Discover search instead.
+**Drop in files 📥**: drag a `.deb`, `.rpm`, `.pkg.tar.zst`, `.stone`, AppImage, `.tar.gz`, `.zip`, `.flatpak`, `.exe` or `.dmg` anywhere onto the app (or open the **📥 Install a file** tab and click the big box) and gurt installs it, same as `gurt outsource <file>`. It asks first. On a narrow window the tab hides itself and a 📥 button shows up next to the Discover search instead.
 
-**Skins 🪟**: next to the light/dark button there's a skin picker: 🦆 GURT, Windows 11, Windows XP (Luna blue + the green start button) and Windows 95 (grey bevels on teal). It remembers what you pick.
+**Skins 🪟**: next to the light/dark button there's a skin picker: 🦆 GURT, Windows 11, Windows XP (Luna blue + the green start button), Windows 95 (grey bevels on teal), 🌴 Vaporwave and 💻 Hacker. It remembers what you pick, and Grape uses the same one.
 
 ## Build any git repo: `gurt outsource` 🛠️
 
@@ -558,7 +566,7 @@ Everything tracked shows up as `file/<name>` (`gurt remove file/<name>`). Same s
 
 ## Convert packages: `gurt convert` 🔁
 
-Got an `.rpm` but you're on Debian? Turn it into a `.deb`. Any Linux package format goes into any other:
+Got an `.rpm` but you're on Debian? Turn it into a `.deb`. Any Linux package format goes into any other, AerynOS's `.stone` included, and into a macOS `.pkg` installer too:
 
 ```sh
 gurt convert app.rpm deb                 # → app_1.0-1_amd64.deb
@@ -567,6 +575,8 @@ gurt convert thing.xbps app.pkg.tar.zst  # or just name the file you want
 gurt convert Cool.AppImage rpm           # an AppImage wrapped up as a real package
 gurt convert app.deb appimage            # the other way too
 gurt convert game.exe deb                # a package that runs it with Wine 🍷
+gurt convert app.deb stone               # → .stone for AerynOS (moss installs it)
+gurt convert Cool.app pkg                # a Mac app (or a zip of one) → a .pkg installer for /Applications
 gurt convert app.rpm deb -o ~/Downloads  # pick where it goes
 ```
 
@@ -577,13 +587,15 @@ gurt convert app.rpm deb -o ~/Downloads  # pick where it goes
 The files go across as-is. Dependencies get translated through `deps.map`, and any gurt doesn't know the new names for get listed instead of guessed. gurt writes `.deb`, `.rpm`, `.apk`, `.xbps`, `.eopkg` and `.pkg` itself (no rpmbuild, dpkg or a Mac needed), and `.stone` with AerynOS's own stone code, built into GURT's app (`gurt-app --stone-pack`), so moss reads it like one of its own.
 
 - **`.stone`** (AerynOS): moss only installs into /usr, so `/etc` goes to `/usr/share/defaults/etc` (`/etc/xdg` → `/usr/share/xdg`), `/opt` → `/usr/lib/opt` (links and menu entries follow), `/bin`, `/lib`… → `/usr/…`. Deps are translated to moss's names (`binary(…)`, `soname(…)` work too).
-- **`.pkg`** (macOS): a real installer, the one you double-click (product archive: Distribution + PackageInfo + Bom + Payload). macOS only lets installers into /usr/local, so `usr/…` → `usr/local/…`, and a `Foo.app` goes to /Applications (its name and version come from its Info.plist). On a Mac gurt uses Apple's `pkgbuild`; anywhere else it writes the package itself. Linux programs inside one still won't run on a Mac: gurt warns when it sees them. Making AppImages uses appimagetool, which gurt downloads for you. In the app it's **The Congurter™** (📥 Install a file tab): drop a package in the hopper, pick a format, smash the 🔘, and it drops into the **Download Zone™** as `<file>-converted.<ext>`. Hit ⬇️ retrieve to put it in your Downloads.
+- **`.pkg`** (macOS): a real installer, the one you double-click (product archive: Distribution + PackageInfo + Bom + Payload). macOS only lets installers into /usr/local, so `usr/…` → `usr/local/…`, and a `Foo.app` goes to /Applications (its name and version come from its Info.plist). On a Mac gurt uses Apple's `pkgbuild`; anywhere else it writes the package itself. Linux programs inside one still won't run on a Mac: gurt warns when it sees them.
+
+Making AppImages uses appimagetool, which gurt downloads for you. In the app it's **The Congurter™** (📥 Install a file tab): drop a package in the hopper, pick a format, smash the 🔘, and it drops into the **Download Zone™** as `<file>-converted.<ext>`. Hit ⬇️ retrieve to put it in your Downloads.
 
 **Double-click a `.gurt` file** and it opens in GURT, ready to install. GURT registers the file type the first time you open the app.
 
 **Apps that build themselves 🧱** A `.gurtsrc` is an app as its source code plus its GURTBUILD. Double-click it and GURT compiles it on your computer, then installs it (as `git/<name>`, so `gurt remove` / `gurt upgrade` work). Make one: `gurt srcpack ./myapp` → `myapp-1.0.gurtsrc`. A downloaded source `.tar.gz` / `.zip` works too: right-click → Open with GURT, and it figures out the build (GURTBUILD, PKGBUILD, CMake, meson, cargo, go, make).
 
-What it won't do: make a `.dmg`, `.exe` or `.msi`. Those are for macOS and Windows, and a Linux program doesn't run there no matter what box it's in 💀
+What it won't do: make a `.dmg`, `.exe` or `.msi`. And while it makes `.pkg` installers, a Linux program inside one still doesn't run on a Mac, no matter what box it's in 💀 (for that there's Grape, which builds the app for macOS).
 
 ### Signed 🔏
 
@@ -760,21 +772,30 @@ Flags: `-r`/`--repo SRC` (pick the source), `-y` (don't ask), `-f` (force), `-a`
 ## Repo layout
 
 ```
-gurt                  the CLI (one bash script)
+gurt                  the CLI (one bash script, Linux + macOS)
+gurt.ps1              gurt on Windows (PowerShell)
+install.sh            the Linux / macOS / ChromeOS installer (install.ps1 for Windows)
 deps.map              generic dep name → every distro's package names
 packages/<name>/      Main GURT, one folder per package
-sys/<name>/           the base system (sys/linux-gurt, sys/glibc…): pinned, signature-checked, kept current by tools/sys-bump.py
   GURTBUILD           the recipe
   .gurtinfo           generated metadata (so search/info never run recipe code)
+dirt/<name>/          DIRT, the opt-in 18+ section
+sys/<name>/           the base system (sys/linux-gurt, sys/glibc…): pinned, signature-checked, kept current by tools/sys-bump.py
 site/                 the package-browser website (GitHub Pages)
-app/                  GURT's app (Rust + egui): gurt gui, the setup wizard, GURTd
-tools/build-app.sh    builds the app for x86_64 + aarch64 (glibc 2.28, cargo-zigbuild)
+app/                  GURT's app (Rust + egui): gurt gui, the setup wizard, GURTd, Grape (grape.rs), .stone files (stone.rs)
+  vendor/             AerynOS's stone + astr crates (MPL-2.0), for .stone packages
+  macos/              the Mac icons (GURT.icns, Grape.icns)
+tools/build-app.sh    builds the app for x86_64 + aarch64 (glibc 2.28, cargo-zigbuild) and Windows
+tools/make-setup-wizard.sh   every GURTSetupWizard package (.deb .rpm .pkg.tar.zst .apk .xbps .eopkg .stone)
+tools/make-mac-app.sh GURT.app + Grape.app → GURT-macos.zip + GURT-macos.pkg (on a Mac)
 tools/lint.sh         recipe checks (CI runs these on every PR)
 tools/gen-index.py    builds site/packages.json
+tools/bump.py         the bump bot (Main GURT recipes); tools/sys-bump.py for sys/
+tools/*-selftest.sh   Grape's and the .stone / .pkg formats' end-to-end tests (CI runs them)
 ```
 
 ## Releasing (maintainers) 📦
-Push a tag like `v1.0.1` and the release workflow builds every GURTSetupWizard, attaches them to a GitHub release, then refreshes the stable repo on gurtproject.org. Bump `GURT_VERSION` in `gurt` and the top of `CHANGELOG.md` first, since the tag has to match.
+Push a tag like `v1.0.1` and the release workflow builds every GURTSetupWizard (the Linux packages, `.stone` for AerynOS, the Windows `.exe`), GURT's app for each CPU, and GURT.app + Grape.app on a macOS runner (`GURT-macos.zip` and the `GURT-macos.pkg` installer), attaches them all to a GitHub release with their `SHA256SUMS`, then refreshes the stable repo on gurtproject.org. Bump `GURT_VERSION` in `gurt` and the top of `CHANGELOG.md` first, since the tag has to match.
 
 **The signing key (one time).** Releases and the repos are signed with the `GURT_SIGNING_KEY` repo secret. Without it they're unsigned, and apt users don't get updates. Make the key on your own computer:
 ```sh
