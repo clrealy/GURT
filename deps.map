@@ -14,6 +14,10 @@ cmake       emerge=dev-build/cmake
 meson       emerge=dev-build/meson
 ninja       apt=ninja-build  dnf=ninja-build  apk=samurai  emerge=dev-build/ninja
 pkg-config  apt=pkg-config  dnf=pkgconf-pkg-config  pacman=pkgconf  zypper=pkgconf-pkg-config  apk=pkgconf  xbps=pkg-config  emerge=dev-util/pkgconf
+clang       apt=clang  dnf=clang  pacman=clang  zypper=clang  apk=clang  xbps=clang  emerge=llvm-core/clang
+lld         apt=lld  dnf=lld  pacman=lld  zypper=lld  apk=lld  xbps=lld  emerge=llvm-core/lld
+llvm-dev    apt=llvm-dev,libclang-dev,libclang-cpp-dev  dnf=llvm-devel,llvm-static,clang-devel  pacman=llvm,clang  zypper=llvm-devel,clang-devel  apk=llvm-dev,llvm-static,clang-dev  xbps=llvm,clang-devel  emerge=llvm-core/llvm
+glslang     apt=glslang-tools  dnf=glslang  pacman=glslang  apk=glslang  xbps=glslang  emerge=dev-util/glslang
 autotools   apt=autoconf,automake,libtool  dnf=autoconf,automake,libtool  pacman=autoconf,automake,libtool  zypper=autoconf,automake,libtool  apk=autoconf,automake,libtool  xbps=autoconf,automake,libtool  emerge=-
 git         emerge=dev-vcs/git
 curl        emerge=net-misc/curl

@@ -27,6 +27,7 @@ gurt on Windows is real Windows now: winget, scoop and Chocolatey first, WSL onl
 - Recipes can name an app's Windows package: `win_winget=`, `win_scoop=`, `win_choco=` (or `win=no` for Linux-only apps).
 - **doas 🔐** GURT's app can type your doas password now (doas has no askpass like sudo, so it gets a terminal of its own just for the password), Hotwyr wraps `doas apt install …` like `sudo apt install …`, and update alerts auto-update when doas needs no password (`nopass`). Have both sudo and doas? `gurt root doas` picks doas (`gurt root auto` goes back to sudo first; `GURT_SUDO=doas` for one command).
 - New in Main GURT: cookie (run Android apps on Linux in their own windows).
+- New in Main GURT: mandarin (make the USB stick that installs macOS on a PC, from a terminal or the Mandarin USB Writer window). It builds from source: LLVM 21 or newer, and the first build takes hours.
 
 ## 1.4.2: Swap 🔄
 
