@@ -13,10 +13,10 @@ category="gaming"
 arch=(any)
 depends=(python3 python3-tk 7zip)
 makedepends=()
-_commit=2080682143971ee17167556710a76ae2dac9ad1f
+_commit=a01f58d6fd9a0ef4c107711fc1cc0ca73b8555e3
 _raw="https://raw.githubusercontent.com/clrealy/romcom/${_commit}"
 source=("spool::${_raw}/spool" "loader-template.html::${_raw}/loader-template.html" "spool-mime.xml::${_raw}/spool-mime.xml")
-sha256sums=("0141cad51e07d3504aef30d35ef59abe914d0c61e8e29c6f4157eb0c03f5d630"
+sha256sums=("8eede0995d10352cdf56f021492f555810cce6ee576a56733c0e2cd9fa678a68"
             "22c0f198cbe312ccb90b7de20b30d434ed053a78c66ad659c48c72b6aa08216e"
             "5592779ba3aa0fbcda0e67f2b7acbe29073ff265332ca6c15b151e5325ce5208")
 
