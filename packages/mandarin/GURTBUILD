@@ -1,0 +1,65 @@
+# Make the USB stick that installs macOS on a PC (Mandarin USB Writer GUI included)
+pkgname=mandarin
+pkgver=0.5.0
+pkgrel=1
+pkgdesc="Make the USB stick that boots and installs macOS on a PC, from a terminal or a window"
+url="https://github.com/clrealy/Mandarin"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64)
+aliases=(mandarin-gui mandarin-usb-writer)
+# Mandarin builds its boot image from pinned Linux, Mesa and LLVM sources: LLVM 21 or newer with
+# Clang, LLD and libclang, glslang 12.2+ and SPIR-V tools (built below). The first build takes hours.
+makedepends=(cc cmake ninja git python3 pkg-config clang lld llvm-dev glslang)
+_commit=32c1510de013b7a5208ea5aa86b08b0a8b996b82
+_rustup=1.29.3
+# rust-toolchain.toml pins Rust 1.99.1 with the musl and UEFI targets, which a distro's cargo
+# doesn't have, so the build gets its own rustup in $srcdir (nothing lands in your home)
+source=("Mandarin::git+https://github.com/clrealy/Mandarin.git#commit=$_commit"
+        "rustup-init::https://static.rust-lang.org/rustup/archive/$_rustup/x86_64-unknown-linux-gnu/rustup-init")
+sha256sums=(SKIP
+            b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55)
+noextract=(rustup-init)
+
+# the newest LLVM 21+ there is: Debian/Ubuntu's /usr/lib/llvm-N first (apt.llvm.org), else llvm-config's
+_llvm() {
+  local v cfg
+  for v in 23 22 21; do
+    [[ -x /usr/lib/llvm-$v/bin/clang ]] && { _llvm_bin=/usr/lib/llvm-$v/bin; _llvm_cmake=/usr/lib/llvm-$v/lib/cmake/llvm; return 0; }
+  done
+  for cfg in llvm-config llvm-config-23 llvm-config-22 llvm-config-21; do
+    command -v "$cfg" >/dev/null || continue
+    v=$("$cfg" --version); v=${v%%.*}
+    (( v >= 21 )) || continue
+    _llvm_bin=$("$cfg" --bindir); _llvm_cmake=$("$cfg" --cmakedir); return 0
+  done
+  echo "Mandarin needs LLVM 21 or newer with Clang, LLD and libclang (Debian/Ubuntu: apt.llvm.org's llvm-21)" >&2
+  return 1
+}
+
+build() {
+  _llvm
+  export RUSTUP_HOME="$srcdir/rustup" CARGO_HOME="$srcdir/cargo"
+  install -m755 "$(readlink -f rustup-init)" "$srcdir/rustup-init.bin"
+  "$srcdir/rustup-init.bin" -y -q --no-modify-path --profile minimal --default-toolchain none
+  export PATH="$_llvm_bin:$CARGO_HOME/bin:$PATH"
+  cd Mandarin
+  LLVM_DIR="$_llvm_cmake" bash .github/spirv.sh .tools/spirv
+  export PKG_CONFIG_PATH="$PWD/.tools/spirv/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+  # builds mandarin.efi, then mandarin with it inside, then mandarin-gui next to it
+  cargo xtask dist
+}
+
+package() {
+  cd Mandarin
+  install -Dm755 target/release/mandarin "$pkgdir$prefix/bin/mandarin"
+  # mandarin-gui runs the mandarin in its own folder
+  install -Dm755 target/release/mandarin-gui "$pkgdir$prefix/bin/mandarin-gui"
+  install -Dm644 assets/mandarin-icon.png "$pkgdir$prefix/share/pixmaps/mandarin.png"
+  printf '[Desktop Entry]\nType=Application\nName=Mandarin USB Writer\nGenericName=macOS USB installer maker\nComment=%s\nExec=%s/bin/mandarin-gui\nIcon=%s/share/pixmaps/mandarin.png\nTerminal=false\nCategories=System;Utility;\nKeywords=usb;macos;installer;mandarin;\n' \
+    "$pkgdesc" "$prefix" "$prefix" > mandarin-gui.desktop
+  install -Dm644 mandarin-gui.desktop "$pkgdir$prefix/share/applications/mandarin-gui.desktop"
+  install -Dm644 LICENSE "$pkgdir$prefix/share/licenses/$pkgname/LICENSE"
+  install -Dm644 NOTICE "$pkgdir$prefix/share/licenses/$pkgname/NOTICE"
+}
