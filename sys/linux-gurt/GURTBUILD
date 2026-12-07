@@ -5,12 +5,12 @@
 # the three are separate packages (linux-gurt, linux-gurt-lts, linux-gurt-mainline) and can sit side by side.
 # versions + checksums are pinned by the sys-update bot (.github/workflows/sys-update.yml) after it checks
 # kernel.org's signature, so these lines change by themselves:
-_ver_stable=0
-_sum_stable=SKIP
-_ver_lts=0
-_sum_lts=SKIP
-_ver_mainline=0
-_sum_mainline=SKIP
+_ver_stable=7.3.8
+_sum_stable=92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec
+_ver_lts=6.18.67
+_sum_lts=5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c
+_ver_mainline=7.4-rc6
+_sum_mainline=82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825
 _lsum_gurt_config=0e55e6647d5b766b3f39e85c459cfd37418dde7c4fe72d739497feef7b30b953   # (the bot keeps it current)
 
 variants=(stable lts mainline)
