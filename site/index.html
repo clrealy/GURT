@@ -407,11 +407,11 @@ footer.site .cicada{color:#e7e7ea}
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
     <h2 class="gethead" id="get-h">Other Operating Systems</h2>
-    <p class="getsub" id="getsub">GURT on Windows (native), on Macs, on Chromebooks and on the BSDs.</p>
+    <p class="getsub" id="getsub">GURT on Windows (apps in WSL), on Macs, on Chromebooks and on the BSDs.</p>
     <div class="choose">
       <details class="pick" id="pick-win">
-        <summary class="pickhead"><div><h2 id="pw-h">GURT for Windows</h2><small>Windows 10 / 11, native</small></div><span class="mine" hidden>your system</span></summary>
-        <p>Native: <code>gurt install firefox</code> gets the Windows version from winget, then scoop, then Chocolatey. Apps that only exist for Linux go in WSL, which GURT sets up the first time you ask for one. You get a <code>gurt</code> command and the GURT app in your Start menu, no admin needed.</p>
+        <summary class="pickhead"><div><h2 id="pw-h">GURT for Windows</h2><small>Windows 10 / 11, apps in WSL</small></div><span class="mine" hidden>your system</span></summary>
+        <p>Your apps live in WSL (Linux inside Windows), and their windows open right on your desktop. <code>gurt install firefox</code> in PowerShell runs gurt inside WSL, and the first app sets WSL up if you don't have it yet. You get a <code>gurt</code> command and the GURT app in your Start menu, no admin needed.</p>
         <div class="dlbtns" id="dl-win"></div>
 <div class="smartscreen" id="smartscreen" hidden>
         <b>Windows might say "Windows protected your PC". GURT isn't malware, here's why that shows up:</b>
@@ -463,7 +463,7 @@ footer.site .cicada{color:#e7e7ea}
       <a class="frow" href="https://github.com/clrealy/GURT#convert-packages-gurt-convert-"><b>Convert anything</b><span>A .deb into an .rpm, an AppImage into a pacman package, a folder into a signed repo. Every file comes out signed.</span><i>gurt convert →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#trust--safety-"><b>Safe by default</b><span>Signatures get checked, build scripts get a sus check before anything runs, btrfs systems get a snapshot before big upgrades.</span><i>trust + safety →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#oops-buttons-undo-rollback-hold-exportimport-"><b>Oops buttons</b><span>Undo, roll back an update, hold a version, see your history, and take your whole app list to a new PC.</span><i>undo + rollback →</i></a>
-      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows natively (winget, scoop and Chocolatey, plus WSL for Linux-only apps), macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps), and the BSDs (pkg, pkg_add, pkgin, and Linux apps through FreeBSD's Linux layer). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
+      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows (apps in WSL, GURT's app as a Windows program), macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps), and the BSDs (pkg, pkg_add, pkgin, and Linux apps through FreeBSD's Linux layer). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
     </div>
   </div>
 </section>

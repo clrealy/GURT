@@ -1,5 +1,5 @@
-# gurt on Windows: native. Windows apps come from winget / scoop / Chocolatey; Linux-only apps go to WSL, which gurt
-# offers to set up the first time you ask for one (nothing about WSL happens here).
+# gurt on Windows: your apps live in WSL (Linux inside Windows). `gurt` here runs Linux gurt in WSL, and offers to set
+# WSL up the first time you install an app (nothing about WSL happens here).
 # usage (PowerShell):  irm https://raw.githubusercontent.com/clrealy/GURT/main/install.ps1 | iex
 #   (GURTSetupWizard.exe runs this too, next to its own copies of gurt.ps1 and the app)
 #
@@ -68,6 +68,9 @@ function Install-Gurt {
     Start-Process -FilePath $app -ArgumentList '--gurt', "`"$(Join-Path $bin 'gurt.ps1')`"", '--wizard'
   }
   Info 'open a new terminal, then:  gurt install firefox   (or: gurt gui)'
-  Info 'apps that only exist for Linux go in WSL: gurt sets it up the first time you ask for one'
+  $lx = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+  if (-not ((Test-Path $lx) -and @(Get-ChildItem $lx -ErrorAction SilentlyContinue).Count)) {
+    Info 'your apps live in WSL (Linux inside Windows): the first gurt install sets it up (Windows asks for admin once)'
+  }
 }
 Install-Gurt

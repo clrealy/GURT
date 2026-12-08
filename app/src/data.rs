@@ -55,9 +55,10 @@ pub fn hidden(c: &mut Command) -> &mut Command {
     }
     c
 }
-/// gurt.ps1's db folders are <source>@<id> (Windows can't have ':' in a name); everywhere else <source>:<id>
+/// db folders are <source>:<id>. Windows sees WSL's through \\wsl$, where a ':' in a name shows up as U+F03A
+/// (and gurt.ps1 used to keep its own as <source>@<id>)
 pub fn split_key(key: &str) -> Option<(&str, &str)> {
-    key.split_once(':').or_else(|| if cfg!(windows) { key.split_once('@') } else { None })
+    key.split_once(':').or_else(|| if cfg!(windows) { key.split_once('\u{f03a}').or_else(|| key.split_once('@')) } else { None })
 }
 
 /// run gurt quietly (no colours) and hand back what it printed
@@ -648,9 +649,10 @@ pub fn load_state() -> State {
     let mut installed = Vec::new();
     let mut keys: Vec<String> = fs::read_dir(&db).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     keys.sort();
-    for key in keys {
-        let info = kv(&db.join(&key).join("info"));
-        let reason = fs::read_to_string(db.join(&key).join("reason")).map(|s| s.trim().to_string()).unwrap_or_default();
+    for dir in keys {
+        let info = kv(&db.join(&dir).join("info"));
+        let reason = fs::read_to_string(db.join(&dir).join("reason")).map(|s| s.trim().to_string()).unwrap_or_default();
+        let key = dir.replace('\u{f03a}', ":"); // read through \\wsl$ on Windows
         let (mut src, mut name) = match split_key(&key) {
             Some((a, b)) => (a.to_string(), b.to_string()),
             None => ("gurt".to_string(), key.clone()),
@@ -665,7 +667,7 @@ pub fn load_state() -> State {
         }
         let spec = if src == "gurt" && via.is_empty() { key.clone() } else if !via.is_empty() { name.clone() } else { format!("{src}/{name}") };
         let ver = { let v = one(&info, "pkgver"); let v = if v.is_empty() { "?".to_string() } else { v }; if rel.is_empty() { v } else { format!("{v}-{rel}") } };
-        installed.push(Installed { held: db.join(&key).join("held").exists(), desc: one(&info, "pkgdesc"), key, via, spec, name, src, ver, reason });
+        installed.push(Installed { held: db.join(&dir).join("held").exists(), desc: one(&info, "pkgdesc"), key, via, spec, name, src, ver, reason });
     }
     let flatpaks: HashSet<String> = if has("flatpak") {
         Command::new("flatpak").args(["list", "--app", "--columns=application"]).stderr(Stdio::null()).output()
@@ -901,11 +903,13 @@ pub struct Doctor {
     pub missing: Vec<String>,
     pub notify: bool,
 }
-// Windows: winget / scoop / Chocolatey need nothing extra, and admin is asked for when an app needs it
+// Windows: the apps live in WSL, and gurt.ps1 sets WSL + gurt up the first time an app needs them
 #[cfg(windows)]
 pub fn doctor() -> Doctor {
     let p = paths();
-    Doctor { distro: "Windows".into(), pm: p.get("pm").cloned().unwrap_or_else(|| "?".into()), wsl: false, cros: false, sudo: true, root: String::new(), missing: vec![], notify: false }
+    let d = p.get("wsldistro").cloned().unwrap_or_default();
+    let distro = if d.is_empty() { "Windows (WSL isn't set up yet)".to_string() } else { format!("Windows + {d} in WSL") };
+    Doctor { distro, pm: p.get("pm").cloned().unwrap_or_else(|| "?".into()), wsl: true, cros: false, sudo: true, root: "sudo".into(), missing: vec![], notify: false }
 }
 // macOS: Homebrew is all gurt needs; sudo is there, and Homebrew asks for it itself when an app's installer wants it
 #[cfg(target_os = "macos")]

@@ -153,20 +153,30 @@ jobs:
           $v = (Select-String -Path gurt -Pattern '^GURT_VERSION="(.*)"').Matches[0].Groups[1].Value
           $w = (Select-String -Path gurt.ps1 -Pattern "^\`$GURT_VERSION = '(.*)'").Matches[0].Groups[1].Value
           if ($v -ne $w) { Write-Host "::error file=gurt.ps1::gurt.ps1 says $w, gurt says $v (bump both)"; exit 1 }
-      - name: native gurt on Windows (Windows PowerShell 5.1, like people have)
+      # gurt on Windows = Linux gurt in WSL: a real WSL distro, with gurt from this checkout inside
+      - uses: Vampire/setup-wsl@v3
+        with: { distribution: Ubuntu-22.04, additional-packages: curl git python3 zstd binutils xz-utils ca-certificates }
+      - name: gurt inside WSL (from this checkout)
+        shell: wsl-bash {0}
+        run: |
+          install -Dm755 gurt /usr/local/bin/gurt
+          for f in deps.map vibes.map gh-only.map keys.map packs.map; do install -Dm644 "$f" "/usr/local/share/gurt/$f"; done
+      - name: gurt on Windows runs everything in WSL (Windows PowerShell 5.1, like people have)
         shell: powershell
-        env: { GURT_HOME: "${{ runner.temp }}\\gurt" }
+        env: { GURT_HOME: "${{ runner.temp }}\\gurt", GURT_ALLOW_ROOT: "1", GURT_PLAIN: "1", GURT_NO_WIZARD: "1" }
         run: |
           $g = "$PWD\gurt.ps1"
           function G { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $g @args; if ($LASTEXITCODE -ne 0) { throw "gurt $args failed ($LASTEXITCODE)" } }
           G version
-          G __paths
-          G sync
-          G info jq
-          G -y install choco/jq
-          $l = (G list) -join "`n"; Write-Host $l; if ($l -notmatch 'choco/jq') { throw 'jq missing from gurt list' }
-          G -y remove choco/jq
-          $l = (G list) -join "`n"; Write-Host $l; if ($l -match 'choco/jq') { throw 'jq still in gurt list' }
+          $p = (G __paths) -join "`n"; Write-Host $p
+          if ($p -notmatch '(?m)^windows=yes' -or $p -notmatch '(?m)^db=\\\\wsl\$\\') { throw '__paths should say windows=yes and point at WSL through \\wsl$' }
+          G -y install jq
+          wsl.exe -e jq --version
+          $l = (G list) -join "`n"; Write-Host $l; if ($l -notmatch 'jq') { throw 'jq missing from gurt list' }
+          $db = (($p -split "`n") | Where-Object { $_ -like 'db=*' } | Select-Object -First 1).Substring(3)
+          Get-ChildItem $db | ForEach-Object { Write-Host "db (from Windows): $($_.Name)" }
+          G -y remove jq
+          $l = (G list) -join "`n"; if ($l -match '(?m)^jq') { throw 'jq still in gurt list' }
           G pack list
       - uses: actions/download-artifact@v4
         with: { name: gurt-app, path: dist-app }

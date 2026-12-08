@@ -27,7 +27,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), and natively on Windows and macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), Windows (in WSL), and natively on macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
 
 ## Sources
 
@@ -243,14 +243,13 @@ You need `bash`, `git`, GNU `tar`, and `curl` or `wget`. The foreign sources als
 
 ### On Windows 🪟
 
-gurt runs natively on Windows 10 / 11. Run `GURTSetupWizard.exe` from the [latest release](https://github.com/clrealy/GURT/releases/latest) (no admin needed), or in PowerShell: `irm https://raw.githubusercontent.com/clrealy/GURT/main/install.ps1 | iex`.
+On Windows 10 / 11 your apps live in **WSL** (Linux inside Windows), and their windows open right on your desktop (WSLg). Run `GURTSetupWizard.exe` from the [latest release](https://github.com/clrealy/GURT/releases/latest) (no admin needed), or in PowerShell: `irm https://raw.githubusercontent.com/clrealy/GURT/main/install.ps1 | iex`.
 
-- **`gurt install firefox`** gets the Windows version: **winget** first, then **scoop**, then **Chocolatey**, whichever has it. Main GURT names work (`gurt install gimp`), and so does picking one: `gurt install winget/Mozilla.Firefox`, `scoop/neovim`, `choco/7zip`.
-- **Apps that only exist for Linux go in WSL** (Linux inside Windows). No WSL yet? gurt offers to set it up the first time you ask for one, then installs gurt in there too. Linux sources work the same way: `gurt install apt/cowsay`, `aur/yay`, `flatpak/…`. Their apps show up in your Start menu (WSLg).
-- **`gurt list`, `gurt remove`, `gurt update` / `upgrade`, `gurt search`, `gurt info`, `gurt pack`** all work, for what gurt installed with winget, scoop and Chocolatey and for what it put in WSL. The rest of gurt (`convert`, `hogs`, the lottery…) runs in WSL: `gurt wsl <anything>`.
-- **GURT's app is a real Windows app** now (no WSL needed), with every skin. The Windows 11, XP and 95 skins finally get their real fonts 🪟
-- winget installs most apps for your user; Chocolatey needs admin, so Windows asks when one installs. Want a different WSL distro than your default? Set `GURT_WSL_DISTRO=Debian`.
-- Recipes can say what an app is called on Windows: `win_winget=`, `win_scoop=`, `win_choco=`, or `win=no` for Linux-only apps.
+- **`gurt` in PowerShell or cmd runs Linux gurt inside WSL**, every command of it: `gurt install firefox`, `apt/cowsay`, `aur/yay`, `flatpak/…`, `gurt list`, `upgrade`, `convert`, the lottery. Their apps show up in your Start menu.
+- **No WSL yet?** The first `gurt install` offers to set up WSL + Ubuntu (Windows asks for admin once and might want a reboot), then installs gurt in there. From GURT's app too.
+- **GURT's app is a Windows program**, with every skin (the Windows 11, XP and 95 skins in their real fonts 🪟). It reads gurt's files in WSL through `\\wsl$`, and when sudo in WSL wants your Linux password, a Windows password box asks.
+- Want a different WSL distro than your default? Set `GURT_WSL_DISTRO=Debian`.
+- Apps gurt installed with winget, scoop or Chocolatey before (gurt 1.5.0) stay where they are: update or remove them with those, or in Settings → Apps.
 
 ### On macOS 🍎
 

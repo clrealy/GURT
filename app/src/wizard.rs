@@ -74,7 +74,7 @@ impl Wiz {
         if !miss.is_empty() && (self.utils || (self.srcs.contains("flatpak") && miss.iter().any(|m| m == "flatpak"))) {
             t.push(Task { label: format!("install the utilities apps need ({})", miss.join(", ")), args: s(&["-y", "utils"]), st: "", log: String::new() });
         }
-        for src in self.srcs.iter().filter(|s| !app.st.windows && !app.st.mac && app.st.src_ok(s)) {
+        for src in self.srcs.iter().filter(|s| !app.st.mac && app.st.src_ok(s)) {
             if src == "flatpak" {
                 continue;
             }
@@ -342,8 +342,7 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
         2 => {
             h(ui, "App sources");
             if app.st.windows {
-                para(ui, "Windows apps come from winget first, then scoop, then Chocolatey. Apps that only exist for Linux go in WSL (Linux inside Windows): GURT sets it up the first time you ask for one.");
-                return;
+                para(ui, "on Windows your apps live in WSL (Linux inside Windows), and their windows open right on your desktop. no WSL yet? GURT sets it up with the first app (Windows asks for admin once, and might want a reboot).");
             }
             if app.st.mac {
                 para(ui, "Mac apps come from Homebrew (apps first, then command-line tools), and from the Mac App Store when a recipe names one. Apps that only exist for Linux go in a Linux VM: gurt sets it up the first time you ask for one, in Terminal.");
@@ -468,7 +467,7 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
         5 => {
             h(ui, "Extras");
             if app.st.windows {
-                para(ui, "nothing extra on Windows: winget, scoop and Chocolatey are ready as they are.");
+                para(ui, "nothing extra on Windows: GURT keeps the apps in WSL up to date with the rest.");
                 return;
             }
             if app.st.mac {

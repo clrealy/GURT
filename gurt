@@ -153,6 +153,24 @@ cros_milestone() { cat /dev/.cros_milestone 2>/dev/null || true; }
 cros_downloads() { local d=/mnt/chromeos/MyFiles/Downloads; [[ -d $d ]] && echo "$d"; }
 # running inside WSL (gurt on Windows)?
 is_wsl() { [[ -n ${WSL_DISTRO_NAME:-} || -n ${WSL_INTEROP:-} ]] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; }
+# GURT's Windows app runs gurt in WSL with no terminal (gurt.ps1 sets GURT_WIN_ASKPASS): sudo asks for your Linux
+# password in a Windows dialog, through PowerShell (WSL runs Windows programs). the password goes to sudo, nowhere else
+win_askpass() {
+  [[ ${GURT_WIN_ASKPASS:-} == 1 && -z ${SUDO_ASKPASS:-} ]] && is_wsl || return 0
+  local ps=powershell.exe a want enc; command -v "$ps" >/dev/null || ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+  [[ -x $ps || $ps == powershell.exe ]] && command -v iconv >/dev/null || return 0
+  # -EncodedCommand (UTF-16, base64): nothing in it can get mangled on its way from WSL to Windows
+  enc=$(printf '$c = $Host.UI.PromptForCredential("GURT", "GURT needs your Linux password (sudo, in WSL)", "%s", ""); if (-not $c) { exit 1 }; $c.GetNetworkCredential().Password' "${USER:-}" |
+    iconv -f UTF-8 -t UTF-16LE | base64 -w0) || return 0
+  a="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/gurt-win-askpass"
+  want="#!/bin/sh
+# gurt (GURT's Windows app): sudo's password question, as a Windows dialog
+p=\$('$ps' -NoProfile -EncodedCommand $enc 2>/dev/null) || exit 1
+printf '%s\\n' \"\$p\" | tr -d '\\r'"
+  [[ $(cat "$a" 2>/dev/null) == "$want" ]] || { mkdir -p "${a%/*}" && ( umask 077; printf '%s\n' "$want" > "$a" ) && chmod 700 "$a"; } || return 0
+  export SUDO_ASKPASS=$a GURT_GUI=${GURT_GUI:-1}
+}
+win_askpass
 
 depmap_file() {
   local f
@@ -797,7 +815,6 @@ load_recipe() {
   pkgname="" pkgbase="" pkgver="" pkgrel=1 epoch="" pkgdesc="" url="" license="" maintainer="" install=""
   via_repo="" via_type="" via_url="" via_suite="" via_components="" via_key="" via_fingerprint="" via_pkg=""
   native="" native_apt="" native_dnf="" native_zypper="" native_pacman="" native_apk="" native_xbps="" native_eopkg="" native_pkg="" native_pkg_add="" native_pkgin=""
-  win="" win_winget="" win_scoop="" win_choco=""   # gurt on Windows (gurt.ps1): win=no → Linux-only, else these pins
   aliases=() hidden="" desktop_icon="" secret="" category="" icon=""
   provides=() core="" sys_kind="" kernel_release="" variants=() validpgpkeys=()   # sys/ recipes (and provides for any)
   arch=() depends=() makedepends=() checkdepends=() source=() noextract=() sums=() SUMALGO=sha256
@@ -884,7 +901,7 @@ print_srcinfo() {
   case ${hidden,,} in 1|true|yes) printf 'hidden = true\n' ;; esac
   case ${desktop_icon,,} in 1|true|yes) printf 'desktop_icon = true\n' ;; esac
   case ${secret,,} in 1|true|yes) printf 'secret = true\n' ;; esac
-  for x in via_repo via_type via_url via_suite via_components via_key via_fingerprint via_pkg native native_apt native_dnf native_zypper native_pacman native_apk native_xbps native_eopkg native_pkg native_pkg_add native_pkgin win win_winget win_scoop win_choco; do
+  for x in via_repo via_type via_url via_suite via_components via_key via_fingerprint via_pkg native native_apt native_dnf native_zypper native_pacman native_apk native_xbps native_eopkg native_pkg native_pkg_add native_pkgin; do
     [[ -n ${!x} ]] && printf '%s = %s\n' "$x" "${!x}"
   done
   return 0
