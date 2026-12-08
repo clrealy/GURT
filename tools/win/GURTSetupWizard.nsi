@@ -85,5 +85,6 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\GURT.lnk"
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GURT"
+  DeleteRegKey HKCU "Software\Classes\gpm"
   MessageBox MB_ICONINFORMATION "GURT is off Windows. gurt inside WSL and the apps it installed there stay; to remove those too, run in WSL: gurt uninstall"
 SectionEnd

@@ -57,6 +57,16 @@ function Install-Gurt {
       $sc.Save()
       Info 'added GURT to your Start menu'
     } catch { Info "couldn't make the Start menu shortcut ($($_.Exception.Message)), run: gurt gui" }
+    # gpm:// links (a website's "install with GURT" button) open GURT's app, which asks before it does anything
+    try {
+      $k = 'HKCU:\Software\Classes\gpm'
+      New-Item -Force -Path "$k\shell\open\command" | Out-Null
+      Set-ItemProperty -Path $k -Name '(default)' -Value 'URL:GURT link'
+      Set-ItemProperty -Path $k -Name 'URL Protocol' -Value ''
+      if (Test-Path $ico) { New-Item -Force -Path "$k\DefaultIcon" | Out-Null; Set-ItemProperty -Path "$k\DefaultIcon" -Name '(default)' -Value $ico }
+      Set-ItemProperty -Path "$k\shell\open\command" -Name '(default)' -Value "`"$app`" --gurt `"$(Join-Path $bin 'gurt.ps1')`" `"%1`""
+      Info 'gpm:// links open in GURT'
+    } catch { Info "couldn't register gpm:// links ($($_.Exception.Message))" }
   }
 
   Say "getting Main GURT's app list"

@@ -1066,6 +1066,79 @@ pub fn droppable(name: &str) -> bool {
 }
 
 /// a package name / spec that's safe to hand to gurt
+/// 🔗 a gpm:// link: gpm://install/a,b · gpm://pack/<id> · gpm://setup?apps=a,b&packs=x&srcs=flatpak&skin=xp
+/// (the same rules as gurt's gpm_parse: anything odd and it's not a link at all)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Link {
+    pub kind: String,
+    pub apps: Vec<String>,
+    pub packs: Vec<String>,
+    pub srcs: Vec<String>,
+    pub skin: String,
+}
+pub const LINK_SKINS: [&str; 6] = ["gurt", "win11", "xp", "w95", "vapor", "hacker"];
+fn url_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' => {
+                let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(h, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+fn ident_ok(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+pub fn parse_link(url: &str) -> Option<Link> {
+    let u = url.strip_prefix("gpm://").or_else(|| url.strip_prefix("gpm:"))?.trim_start_matches('/').trim_end_matches('/');
+    let (kind, rest) = match u.find(['/', '?']) {
+        Some(i) => (&u[..i], u[i..].trim_start_matches('/')),
+        None => (u, ""),
+    };
+    let mut l = Link { kind: kind.to_string(), ..Default::default() };
+    let list = |v: &str| -> Option<Vec<String>> { url_decode(v)?.split(',').filter(|x| !x.is_empty()).map(|x| Some(x.to_string())).collect() };
+    match kind {
+        "install" => l.apps = list(rest.split('?').next().unwrap_or(""))?,
+        "pack" => {
+            let id = url_decode(rest.split(['/', '?']).next().unwrap_or(""))?;
+            ident_ok(&id, 40).then_some(())?;
+            l.packs = vec![id];
+        }
+        "setup" => {
+            for kv in rest.trim_start_matches('?').split('&').filter(|x| !x.is_empty()) {
+                let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+                match k {
+                    "apps" => l.apps = list(v)?,
+                    "packs" => l.packs = list(v)?,
+                    "srcs" => l.srcs = list(v)?,
+                    "skin" => l.skin = url_decode(v).filter(|s| LINK_SKINS.contains(&s.as_str())).unwrap_or_default(),
+                    _ => {}
+                }
+            }
+        }
+        _ => return None,
+    }
+    let ok = l.apps.iter().all(|a| spec_ok(a) && !a.contains(".."))
+        && l.packs.iter().all(|p| ident_ok(p, 40))
+        && l.srcs.iter().all(|s| s.len() <= 20 && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+    let any = !l.apps.is_empty() || !l.packs.is_empty() || !l.srcs.is_empty() || !l.skin.is_empty();
+    (ok && any && l.apps.len() <= 60).then_some(l)
+}
+
 pub fn spec_ok(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 200
@@ -1077,4 +1150,27 @@ pub fn url_ok(s: &str) -> bool {
     let is_url = (s.starts_with("https://") || s.starts_with("http://") || s.starts_with("git@")) && s.len() < 300 && !s.chars().any(|c| c.is_whitespace());
     let is_repo = s.split('/').count() == 2 && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.-/".contains(c)) && !s.starts_with('-');
     is_url || is_repo
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::parse_link;
+    #[test]
+    fn good_links() {
+        let l = parse_link("gpm://install/firefox,flatpak/org.gimp.GIMP").unwrap();
+        assert_eq!((l.kind.as_str(), l.apps.clone()), ("install", vec!["firefox".to_string(), "flatpak/org.gimp.GIMP".into()]));
+        assert_eq!(parse_link("gpm://pack/dev").unwrap().packs, vec!["dev".to_string()]);
+        let s = parse_link("gpm://setup?apps=gimp,krita&packs=dev&srcs=flatpak&skin=xp").unwrap();
+        assert_eq!((s.apps.len(), s.packs.len(), s.srcs.len(), s.skin.as_str()), (2, 1, 1, "xp"));
+        assert_eq!(parse_link("gpm://setup?apps=g%2B%2B").unwrap().apps, vec!["g++".to_string()]);
+        assert_eq!(parse_link("gpm://setup?apps=x&skin=gold").unwrap().skin, ""); // a locked skin: no skin
+    }
+    #[test]
+    fn odd_links() {
+        for u in ["gpm://install/--force", "gpm://install/../../etc", "gpm://nuke/x", "gpm://install/$(id)", "gpm://install/", "gpm://pack/Dev!", "gpm://install/a%20b", "https://x", "gpm://setup?srcs=a/b"] {
+            assert!(parse_link(u).is_none(), "{u} should be refused");
+        }
+        let many = format!("gpm://install/{}", vec!["a"; 61].join(","));
+        assert!(parse_link(&many).is_none());
+    }
 }

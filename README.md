@@ -503,6 +503,23 @@ gurt lottery gaming   # only from one category (browsers chat media creative off
 
 The site and the app have a 🎰 button too.
 
+## GURT links: `gpm://` 🔗
+
+A link that opens GURT. Put one behind an "install with GURT" button on your site, or send a friend your whole setup:
+
+| link | what it does |
+|---|---|
+| `gpm://install/firefox` · `gpm://install/gimp,flatpak/org.gnome.Boxes` | installs those apps |
+| `gpm://pack/gaming` | a package pack |
+| `gpm://setup?apps=gimp,krita&packs=coding&srcs=flatpak&skin=xp` | the GURT Setup Wizard, with all of that already picked |
+
+A link never installs anything by itself. GURT's app shows what it wants and where each app comes from, and only a click says yes (not Enter, so a page can't rush you). Anything odd in a link (an option like `--force`, `..`, an unknown kind, more than 60 apps) and GURT ignores the link. A setup link opens the wizard with its apps ticked and its look on, and you click through it like always.
+
+- `gurt link firefox gimp` makes a link, `gurt link --setup gimp krita` a setup link, `gurt link --mine` a setup link with every app you installed on purpose, `gurt link --pack gaming` a pack's.
+- `gurt open gpm://…` does the same in a terminal (it asks too).
+- On the website, "Build your setup" has **copy setup link** (`gurtproject.org/#setup=apps=…`: whoever opens it gets your apps picked, with an "open in GURT" button) and **open in GURT**, and every app's page has an **open in GURT** button.
+- Linux and the BSDs: GURT's desktop entry handles `gpm://` (`x-scheme-handler/gpm`). Windows: install.ps1 registers it for you (no admin). macOS: GURT.app does.
+
 ## Aliases + hidden packages
 
 In a GURTBUILD:
@@ -716,7 +733,7 @@ bash and fish set themselves up the first time you run gurt; open a new terminal
 
 ## Bump bot 🤖
 
-Every day `.github/workflows/bump.yml` runs `tools/bump.py`, which checks every recipe with a GitHub source that uses `$pkgver`, also through a helper like `_tag=v$pkgver` and in per-arch `source_x86_64=()` arrays. When upstream has a newer release, it opens a PR with the new pkgver, pkgrel reset to 1, and fresh checksums (every `sha256sums_<arch>` too) + `.gurtinfo`. At most 15 PRs per run (`GURT_BUMP_MAX`); the rest come the next day. Add `nobump=true` to a recipe to opt out. Run it yourself with `python3 tools/bump.py` (dry run) or `--write`.
+Every day `.github/workflows/bump.yml` runs `tools/bump.py`, which checks every recipe with a GitHub source that uses `$pkgver`, also through a helper like `_tag=v$pkgver` and in per-arch `source_x86_64=()` arrays. When upstream has newer releases, it opens **one PR** (`bot/bump`) with up to 25 of them (`GURT_BUMP_MAX`): new pkgver, pkgrel reset to 1, every download fetched and its checksum pinned (every `sha256sums_<arch>` too), `.gurtinfo` regenerated, and a table of what changed. A bump it can't do (a file missing from the new release…) is listed in the PR for a human instead of stopping the rest. Merge it and the next run brings the next batch. Recipes are evaluated in a bare environment (no tokens), and if GitHub won't let Actions open the PR, the run fails and says which setting to turn on. Add `nobump=true` to a recipe to opt out. Run it yourself with `python3 tools/bump.py` (dry run) or `--write`; `tools/bump-selftest.sh` tests it against a pretend GitHub.
 
 ## Desktop shortcuts 🖥️
 

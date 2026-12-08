@@ -1,20 +1,27 @@
 name: bump bot
-# every day: check each recipe's GitHub project for a new release and open a PR bumping it
+# every day: recipes whose GitHub project has a newer release → one PR (bot/bump) with up to GURT_BUMP_MAX of them,
+# checksums pinned. merge it and the next run brings the next batch. a human merges.
+# (PRs opened with GITHUB_TOKEN don't start other workflows: set SYS_BOT_TOKEN, a fine-grained token with
+#  contents + pull-requests write on this repo, if you want CI to run on the bot's PRs by itself)
 on:
   schedule: [{ cron: "23 13 * * *" }]
   workflow_dispatch:
 permissions:
   contents: write
   pull-requests: write
+concurrency: { group: bump, cancel-in-progress: false }
 jobs:
   bump:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
+      # no token left in .git/config: the bot evaluates recipes (bash) to see their downloads
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - run: |
           git config user.name "gurt-bump-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - run: python3 tools/bump.py --pr
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYS_BOT_TOKEN || secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

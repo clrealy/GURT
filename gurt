@@ -6904,6 +6904,80 @@ cmd_notify() { # [on|off|now]
   esac
 }
 
+# ── 🔗 gpm:// links: GURT's install links. a website's "install with GURT" button, a setup you share with a friend ──
+#   gpm://install/<app>[,<app>…]      gpm://install/firefox,flatpak/org.gimp.GIMP
+#   gpm://pack/<id>                   a package pack (gurt pack list)
+#   gpm://setup?apps=a,b&packs=dev&srcs=flatpak&skin=xp    the GURT Setup Wizard, with all that already picked
+# a link never installs anything by itself: GURT's app (the desktop opens links there) and gurt open show what it is
+# and ask first. https://gurtproject.org/#setup=… is the same setup as a web page, with an "open in GURT" button
+GPM_SKINS="gurt win11 xp w95 vapor hacker"
+GPM_MAX=60
+gpm_spec_ok() { [[ ${#1} -le 200 && $1 =~ ^[A-Za-z0-9][A-Za-z0-9._+°:@/-]*$ && $1 != *..* ]]; }
+url_decode() { local s=${1//+/ }; printf '%b' "${s//%/\\x}"; }
+gpm_parse() { # url → "kind=…" then "app=…" / "pack=…" / "src=…" / "skin=…" lines (anything odd: return 1, nothing printed)
+  local u=$1 kind rest q k v x out=() n=0
+  u=${u#gpm://}; u=${u#gpm:}; u=${u#/}
+  kind=${u%%[/?]*}; rest=${u#"$kind"}; rest=${rest#/}
+  case $kind in
+    install) q=${rest%%\?*}
+             IFS=, read -ra x <<<"$q"
+             for v in "${x[@]}"; do v=$(url_decode "$v"); [[ -z $v ]] && continue; gpm_spec_ok "$v" || return 1; out+=("app=$v"); n=$((n + 1)); done ;;
+    pack)    v=$(url_decode "${rest%%[/?]*}"); [[ $v =~ ^[a-z0-9-]{1,40}$ ]] || return 1; out+=("pack=$v"); n=1 ;;
+    setup)   q=${rest#*\?}; [[ $rest == *\?* ]] || q=$rest
+             IFS='&' read -ra x <<<"$q"
+             for k in "${x[@]}"; do
+               v=$(url_decode "${k#*=}"); k=${k%%=*}
+               case $k in
+                 apps)  IFS=, read -ra x2 <<<"$v"; for v in "${x2[@]}"; do [[ -z $v ]] && continue; gpm_spec_ok "$v" || return 1; out+=("app=$v"); n=$((n + 1)); done ;;
+                 packs) IFS=, read -ra x2 <<<"$v"; for v in "${x2[@]}"; do [[ $v =~ ^[a-z0-9-]{1,40}$ ]] || return 1; out+=("pack=$v"); done ;;
+                 srcs)  IFS=, read -ra x2 <<<"$v"; for v in "${x2[@]}"; do [[ $v =~ ^[a-z0-9]{1,20}$ ]] || return 1; out+=("src=$v"); done ;;
+                 skin)  [[ " $GPM_SKINS " == *" $v "* ]] && out+=("skin=$v") ;;   # an unknown (or locked) skin: just no skin
+               esac
+             done ;;
+    *) return 1 ;;
+  esac
+  (( n <= GPM_MAX && ${#out[@]} )) || return 1
+  echo "kind=$kind"; printf '%s\n' "${out[@]}"
+}
+cmd_open() { # gpm://… — what the link wants, then (after you say yes) it happens
+  local u=${1:-} rows kind apps=() packs=() srcs=() l self ok=0 bad=()
+  [[ $u == gpm:* ]] || die "usage: gurt open gpm://install/<app>  (or a gpm://pack/… or gpm://setup?… link)"
+  rows=$(gpm_parse "$u") || die "that isn't a GURT link gurt can read (or it asks for something odd), so nothing happens: $u"
+  while IFS= read -r l; do
+    case $l in kind=*) kind=${l#kind=} ;; app=*) apps+=("${l#app=}") ;; pack=*) packs+=("${l#pack=}") ;; src=*) srcs+=("${l#src=}") ;; esac
+  done <<<"$rows"
+  # a setup link on a desktop: the GURT Setup Wizard shows it all, ticked, and you click through it
+  if [[ $kind == setup ]] && has_display && [[ -z ${GURT_OPEN_TERMINAL:-} ]] && gui_bin >/dev/null; then exec "$(gui_bin)" --gurt "$(readlink -f "$0")" --wizard "$u"; fi
+  msg "🔗 a GURT link"
+  (( ${#apps[@]} )) && msg2 "apps: ${apps[*]}"
+  (( ${#packs[@]} )) && msg2 "packs: ${packs[*]}"
+  (( ${#srcs[@]} )) && msg2 "sources: ${srcs[*]}"
+  ask "do it?" || die "nothing installed"
+  self=$(readlink -f "$0")
+  for l in "${srcs[@]}"; do "$self" sync "$l" || bad+=("$l"); done
+  for l in "${packs[@]}"; do "$self" -y pack "$l" || bad+=("pack $l"); done
+  for l in "${apps[@]}"; do if "$self" -y install "$l"; then ok=$((ok + 1)); else bad+=("$l"); fi; done
+  (( ${#bad[@]} )) && die "these didn't work: ${bad[*]}"
+  msg "the link's done ✅"
+}
+cmd_link() { # [--setup] apps… | --pack <id> | --mine → a gpm:// link (and the website's version of it)
+  local setup=false pack="" apps=() a q
+  while (( $# )); do
+    case $1 in
+      --setup) setup=true ;;
+      --pack) shift; pack=${1:?--pack needs a pack id} ;;
+      --mine) setup=true; while IFS= read -r a; do [[ $a == \#* || $a == outsource\ * || -z $a ]] || apps+=("$a"); done < <(cmd_export) ;;
+      *) gpm_spec_ok "$1" || die "$1 isn't an app name gurt puts in a link"; apps+=("$1") ;;
+    esac
+    shift
+  done
+  if [[ -n $pack ]]; then [[ $pack =~ ^[a-z0-9-]{1,40}$ ]] || die "no pack called $pack"; echo "gpm://pack/$pack"; return 0; fi
+  (( ${#apps[@]} )) || die "usage: gurt link <app…>   gurt link --setup <app…>   gurt link --pack <id>   gurt link --mine"
+  (( ${#apps[@]} <= GPM_MAX )) || die "that's ${#apps[@]} apps, a link holds $GPM_MAX"
+  q=$(IFS=,; echo "${apps[*]}")
+  if $setup; then echo "gpm://setup?apps=$q"; echo "https://gurtproject.org/#setup=apps=$q"
+  else echo "gpm://install/$q"; fi
+}
 cmd_export() {
   local d k out=${1:--}
   {
@@ -6995,7 +7069,7 @@ cmd_complete() {
                  sed -n 's/^variants=(\([^)]*\)).*/\1/p' "$f" | head -n1 | tr ' ' '\n' | sed "/^$/d; s|^|sys/${d##*/}:|"; done ;;
     commands)  printf '%s\n' sync search info install update upgrade self-update uninstall remove autoremove list files owns lottery sysup \
                  build add srcinfo checksum new repo dirt gui grape de outsource undo rollback hold unhold export import completions doctor version help yo \
-                 convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack ;;
+                 convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack open link ;;
     sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew dirt sys ;;
   esac
   return 0
@@ -7076,10 +7150,12 @@ gui_desktop_entry() { # add "GURT" to your app menu (just for you, no sudo)
     "Exec=$(readlink -f "$0") gui --wizard" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt-setup" "Categories=System;Settings;" "Keywords=gurt;setup;wizard;install;" \
     > "$data/applications/gurt-setup.desktop"
   entry=$(printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=GURT" "GenericName=Package Manager" \
-    "Comment=every distro's packages, on every distro" "Exec=$(readlink -f "$0") gui %f" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt" \
+    "Comment=every distro's packages, on every distro" "Exec=$(readlink -f "$0") gui %u" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt" \
     "Categories=System;PackageManager;" "Keywords=packages;install;aur;apt;flatpak;" "MimeType=$GURT_MIMES")
   [[ $entry == "$(cat "$data/applications/gurt.desktop" 2>/dev/null)" ]] && return 0
   printf '%s\n' "$entry" > "$data/applications/gurt.desktop"
+  # gpm:// links open in GURT (unless something else already took them)
+  command -v xdg-mime >/dev/null && [[ -z $(xdg-mime query default x-scheme-handler/gpm 2>/dev/null) ]] && xdg-mime default gurt.desktop x-scheme-handler/gpm 2>/dev/null
   # tell the app menu (KDE caches it)
   command -v update-desktop-database >/dev/null && update-desktop-database -q "$data/applications" 2>/dev/null
   for f in kbuildsycoca6 kbuildsycoca5; do command -v "$f" >/dev/null && { "$f" >/dev/null 2>&1 & break; }; done
@@ -7087,7 +7163,7 @@ gui_desktop_entry() { # add "GURT" to your app menu (just for you, no sudo)
 }
 # .gurt and .gurtsrc files get their own types + icons, and double-clicking one opens it in GURT. source tarballs and
 # zips get "Open with GURT" too (it builds them), but your archive app stays their default
-GURT_MIMES="application/x-gurt-package;application/x-gurt-source;application/x-stone;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-zstd-compressed-tar;application/zip;"
+GURT_MIMES="application/x-gurt-package;application/x-gurt-source;application/x-stone;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-zstd-compressed-tar;application/zip;x-scheme-handler/gpm;"
 gui_mime_types() { # data-dir icon-png
   local data=$1 png=$2 xml
   xml='<?xml version="1.0" encoding="UTF-8"?>
@@ -9871,8 +9947,9 @@ main() {
   # icontd runs gurt from scripts and installers (arch-chroot too): no terminal on stdin = no questions, yes to everything
   $ICONTD && [[ ! -t 0 ]] && NOCONFIRM=true
   set -- "${args[@]}"
+  [[ ${1:-} == gpm:* ]] && set -- open "$@"   # gurt gpm://… (what the desktop hands over when there's no GURT app)
   # 🍎 macOS: its own commands (Homebrew, the App Store, the Linux VM); the few that only touch gurt's settings run below
-  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve) ;; *) mac_main "$@"; return ;; esac; fi
+  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve|open|link) ;; *) mac_main "$@"; return ;; esac; fi
   local cmd=${1:-hi}; shift || true
   [[ $cmd == __complete ]] || ensure_completions
   dev_gate "$cmd"
@@ -9945,7 +10022,7 @@ main() {
     files)             cmd_files "$@" ;;
     history|log)       cmd_history "$@" ;;
     cache)             cmd_cache "$@" ;;
-    run|open|launch)   cmd_run "$@" ;;
+    run|launch)        cmd_run "$@" ;;
     owns)              cmd_owns "$@" ;;
     build)             build_pkg "${1:-.}" "${2:-$PWD}"; echo "$BUILT_PKG" ;;
     srcpack)           cmd_srcpack "$@" ;;
@@ -9967,6 +10044,8 @@ main() {
     __keygen)          cmd_keygen "$@" ;;
     unhold|unpin)      (( $# )) || die "unhold what tho"; cmd_unhold "$@" ;;
     export)            cmd_export "$@" ;;
+    open)              if [[ ${1:-} == gpm:* ]]; then cmd_open "$@"; else cmd_run "$@"; fi ;;   # open <app> runs it, like before
+    link)              cmd_link "$@" ;;
     lottery|lotto|gamble) cmd_lottery "$@" ;;
     import)            cmd_import "$@" ;;
     __complete)        cmd_complete "$@" ;;

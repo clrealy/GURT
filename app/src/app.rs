@@ -44,11 +44,12 @@ pub struct Act {
     pub quiet: bool,
     pub bg: bool,
     pub confirm: Option<(String, String)>,
+    pub click_only: bool, // asked for by a link from outside (a website): Enter doesn't say yes, only a click does
     pub after: After,
 }
 impl Act {
     pub fn new(args: &[&str]) -> Act {
-        Act { args: args.iter().map(|s| s.to_string()).collect(), stdin: None, quiet: false, bg: false, confirm: None, after: After::Nothing }
+        Act { args: args.iter().map(|s| s.to_string()).collect(), stdin: None, quiet: false, bg: false, confirm: None, click_only: false, after: After::Nothing }
     }
     pub fn quiet(mut self) -> Act {
         self.quiet = true;
@@ -60,6 +61,10 @@ impl Act {
     }
     pub fn ask(mut self, title: impl Into<String>, body: impl Into<String>) -> Act {
         self.confirm = Some((title.into(), body.into()));
+        self
+    }
+    pub fn click_only(mut self) -> Act {
+        self.click_only = true;
         self
     }
 }
@@ -190,6 +195,7 @@ pub struct App {
     bg_started: Option<Instant>,
     bg_check_stopped: bool,
     pub open_file: Option<PathBuf>,
+    pub open_link: Option<data::Link>,
     pub more_open: Option<&'static str>,
     pub prefs_open: bool,
     pub sound: crate::sound::Sound,
@@ -204,7 +210,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, wizard: bool, from_app: bool, open: Option<PathBuf>) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, wizard: bool, from_app: bool, open: Option<PathBuf>, link: Option<data::Link>) -> App {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let _ = jobs::REPAINT.set(Box::new(move || ctx.request_repaint()));
@@ -259,6 +265,7 @@ impl App {
             bg_started: None,
             bg_check_stopped: false,
             open_file: open,
+            open_link: link,
             more_open: None,
             prefs_open: false,
             sound: crate::sound::Sound::new(skin),
@@ -331,11 +338,18 @@ impl App {
             return;
         }
         if self.setup_app {
-            self.wiz = Some(crate::wizard::Wiz::new(self));
+            let mut wz = crate::wizard::Wiz::new(self);
+            if let Some(l) = self.open_link.take() {
+                wz.take_link(&l, self); // a setup link (or an install link before GURT's set up): it's all picked already
+            }
+            self.wiz = Some(wz);
             return;
         }
         if let Some(f) = self.open_file.take() {
             self.install_file(f);
+        }
+        if let Some(l) = self.open_link.take() {
+            self.open_link(l);
         }
         self.bg_started = Some(Instant::now());
     }
@@ -600,6 +614,43 @@ impl App {
         self.go(Act::new(&["-y", "-a", "search", &t]).quiet().then(After::SearchAll(t.clone())));
     }
 
+    /// 🔗 a gpm:// link (a website's install button, a friend's setup): shows what it wants, a click says yes
+    pub fn open_link(&mut self, l: data::Link) {
+        if l.kind == "pack" {
+            let id = l.packs[0].clone();
+            let Some(p) = self.st.packs.iter().find(|p| p.id == id).cloned() else {
+                self.toast(format!("a link asked for the {id} pack, and GURT doesn't have one called that"));
+                return;
+            };
+            self.go(Act::new(&["-y", "pack", &id]).click_only().ask(format!("A link wants the {} pack", p.name), format!("{}\n\napps: {}\n\nonly say yes to links from sites you trust.", p.desc, p.apps.join(", "))));
+            return;
+        }
+        let mut apps = l.apps.clone();
+        for id in &l.packs {
+            if let Some(p) = self.st.packs.iter().find(|p| &p.id == id) {
+                apps.extend(p.apps.iter().cloned());
+            }
+        }
+        apps.retain(|a| self.st.inst(a).is_none());
+        if apps.is_empty() {
+            self.toast("you already have everything that link installs");
+            return;
+        }
+        let from = |a: &String| match a.split_once('/') {
+            Some((src, _)) => format!("{a}  (from {src})"),
+            None => format!("{a}  (Main GURT, or your distro)"),
+        };
+        let list: Vec<String> = apps.iter().map(from).collect();
+        let mut args = vec!["-y".to_string(), "install".into()];
+        args.extend(apps.iter().cloned());
+        let mut act = Act::new(&[]).click_only().ask(
+            format!("A link wants to install {}", if apps.len() == 1 { apps[0].clone() } else { format!("{} apps", apps.len()) }),
+            format!("{}\n\nonly say yes to links from sites you trust.", list.join("\n")),
+        );
+        act.args = args;
+        self.go(act);
+    }
+
     pub fn install_file(&mut self, f: PathBuf) {
         let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if !f.is_file() || !data::droppable(&name) {
@@ -730,6 +781,19 @@ impl eframe::App for App {
         self.poll_job();
         self.poll_sizes();
         self.poll_dialogs();
+        // 🔗 GURT.app: a gpm:// link macOS sent while GURT is open (or that launched it)
+        #[cfg(target_os = "macos")]
+        if self.loaded {
+            if let Some(l) = crate::maclinks::take().and_then(|u| data::parse_link(&u)) {
+                match self.wiz.take() {
+                    Some(mut wz) => {
+                        wz.take_link(&l, self);
+                        self.wiz = Some(wz);
+                    }
+                    None => self.open_link(l),
+                }
+            }
+        }
         self.width = ctx.content_rect().width();
         // the quiet update check, right after opening
         if let Some(t) = self.bg_started {

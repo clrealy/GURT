@@ -67,6 +67,29 @@ impl Wiz {
             launch: !app.from_app, tasks: vec![], doc: None, doc_rx: Some(rx), imported: String::new(), quit_ask: false,
         }
     }
+    /// 🔗 a link's apps, packs, sources and look: picked, ready for you to click through
+    pub fn take_link(&mut self, l: &data::Link, app: &mut App) {
+        for a in &l.apps {
+            if app.st.inst(a).is_none() {
+                self.apps.insert(a.clone());
+            }
+        }
+        for id in &l.packs {
+            if let Some(p) = app.st.packs.iter().find(|p| &p.id == id) {
+                self.apps.extend(p.apps.iter().filter(|a| app.st.inst(a).is_none()).cloned());
+            }
+        }
+        for s in &l.srcs {
+            if SRCS.iter().any(|x| x.0 == s) && app.st.src_ok(s) {
+                self.srcs.insert(s.clone());
+            }
+        }
+        if !l.skin.is_empty() {
+            app.set_skin(crate::skin::Skin::from_id(&l.skin));
+        }
+        let n = self.apps.len();
+        self.imported = format!("from a GURT link: {n} app{} picked{}", if n == 1 { "" } else { "s" }, if l.skin.is_empty() { String::new() } else { format!(", the {} look", l.skin) });
+    }
     fn tasks(&self, app: &App) -> Vec<Task> {
         let mut t = Vec::new();
         let miss = self.doc.as_ref().map(|d| d.missing.clone()).unwrap_or_default();
