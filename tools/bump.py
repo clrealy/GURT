@@ -3,18 +3,31 @@
 
   python3 tools/bump.py            # dry run: just print what's outdated
   python3 tools/bump.py --write    # edit the recipes in place (pkgver, pkgrel=1, checksums, .gurtinfo)
-  python3 tools/bump.py --pr       # one branch + pull request per bumped package (CI uses this)
+  python3 tools/bump.py --pr       # --write, then ONE pull request on bot/bump with up to GURT_BUMP_MAX of them (CI)
   python3 tools/bump.py --only btop
 
 Only touches recipes that (1) use $pkgver in a source (directly, through a helper like _tag=v$pkgver, or in
 per-arch source_x86_64=(...) arrays) and (2) point at github.com.
 Opt a recipe out with a line:  nobump=true
+
+The PR is one branch the bot rebuilds from main on every run: merge it and the next run brings the next batch.
+A bump that fails (a file gone from the new release…) is listed in the PR for a human and doesn't stop the rest.
+Recipes are bash: they're evaluated in a bare environment (no tokens, an empty HOME), and the push gets its token
+only for that push (the workflow's checkout keeps none).
 """
-import hashlib, json, os, re, subprocess, sys, urllib.request, urllib.error, pathlib
+import base64, hashlib, json, os, re, subprocess, sys, tempfile, urllib.request, urllib.error, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-MAX_PRS = int(os.environ.get("GURT_BUMP_MAX", "15"))   # per run, so a big first sweep doesn't drop 200 PRs at once
+MAX_BUMPS = int(os.environ.get("GURT_BUMP_MAX", "25"))   # per PR: one people can actually review
+BARE = None   # the environment recipes run in (made once): no tokens, nothing of yours
+
+
+def bare_env():
+    global BARE
+    if BARE is None:
+        BARE = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": tempfile.mkdtemp(prefix="gurt-bump-home."), "LANG": "C.UTF-8"}
+    return BARE
 GH_RE = re.compile(r"github\.com[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?(?=[/#?\"')\s]|$)")
 
 
@@ -82,7 +95,7 @@ done
 
 def sources(d, text):
     """evaluate the recipe in bash → {"source": [...], "source_x86_64": [...], ...} (catches _tag=v$pkgver and friends)"""
-    out = subprocess.run(["bash", "-c", SH, "bump", str(d)], input=text, capture_output=True, text=True, timeout=30)
+    out = subprocess.run(["bash", "-c", SH, "bump", str(d)], input=text, capture_output=True, text=True, timeout=30, env=bare_env())
     if out.returncode != 0:
         raise RuntimeError(f"couldn't read the recipe: {out.stderr.strip()[:200]}")
     srcs = {}
@@ -141,7 +154,8 @@ def write(b):
         if not n:
             raise RuntimeError(f"no {key}=() line to update")
     f.write_text(text)
-    info = subprocess.run([str(ROOT / "gurt"), "srcinfo", str(b["dir"])], capture_output=True, text=True, check=True)
+    info = subprocess.run([str(ROOT / "gurt"), "srcinfo", str(b["dir"])], capture_output=True, text=True, check=True,
+                          env=dict(bare_env(), GURT_NO_WIZARD="1", GURT_PLAIN="1"))
     (b["dir"] / ".gurtinfo").write_text(info.stdout)
 
 
@@ -149,27 +163,43 @@ def git(*a, check=True):
     return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, check=check)
 
 
-def open_pr(b):
-    branch = f"bump/{b['name']}-{b['new']}"
-    if git("ls-remote", "--exit-code", "--heads", "origin", branch, check=False).returncode == 0:
-        print(f"  {b['name']}: PR branch {branch} already exists, skipping")
-        return
+def open_pr(done, skipped):
+    branch = "bot/bump"
     base = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    git("checkout", "-q", "-b", branch)
-    try:
-        write(b)
-        rel = b["dir"].relative_to(ROOT)
-        git("add", str(rel))
-        git("commit", "-q", "-m", f"{b['name']}: {b['old']} -> {b['new']}\n\nbumped by the GURT bump bot 🤖")
-        git("push", "-q", "origin", branch)
-        body = (f"🤖 **{b['name']}** has a new release upstream: **{b['old']} → {b['new']}**\n\n"
-                f"https://github.com/{b['repo']}/releases\n\n"
-                f"pkgver bumped, pkgrel reset to 1, checksums + .gurtinfo regenerated. "
-                f"Give it a look (and check the build) before merging 👀")
-        subprocess.run(["gh", "pr", "create", "--base", base, "--head", branch,
-                        "--title", f"{b['name']}: {b['old']} → {b['new']}", "--body", body], cwd=ROOT, check=True)
-    finally:
-        git("checkout", "-q", base)
+    title = (f"Main GURT: {len(done)} app updates" if len(done) > 2 else
+             "Main GURT: " + "; ".join(f"{b['name']} {b['old']} → {b['new']}" for b in done))
+    git("checkout", "-q", "-B", branch)
+    for b in done:
+        git("add", str(b["dir"].relative_to(ROOT)))
+    git("commit", "-q", "-m", f"{title}\n\nnew upstream releases, checksums + .gurtinfo by the GURT bump bot 🤖")
+    tok = os.environ.get("GH_TOKEN", "")
+    auth = ["-c", "http.https://github.com/.extraheader=AUTHORIZATION: basic " +
+            base64.b64encode(f"x-access-token:{tok}".encode()).decode()] if tok else []
+    subprocess.run(["git", *auth, "push", "-q", "--force", "origin", branch], cwd=ROOT, check=True)
+    body = "🤖 New releases upstream. pkgver bumped, pkgrel reset to 1, every download fetched and its checksum pinned, .gurtinfo regenerated:\n\n"
+    body += "| app | from | to |\n|---|---|---|\n"
+    body += "\n".join(f"| `{b['name']}` | {b['old']} | **{b['new']}** ([releases](https://github.com/{b['repo']}/releases)) |" for b in done)
+    if skipped:
+        body += "\n\nLeft for a human (the bot couldn't bump these):\n" + "\n".join(f"- `{n}`: {why}" for n, why in skipped)
+    body += "\n\nGive it a look and let CI build them before merging 👀 Merge it and the next run brings the next batch."
+    have = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number", "-q", ".[].number"],
+                          cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    if have:
+        subprocess.run(["gh", "pr", "edit", have, "--title", title, "--body", body], cwd=ROOT, check=True)
+    else:
+        r = subprocess.run(["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body],
+                           cwd=ROOT, capture_output=True, text=True)
+        if r.returncode:
+            git("checkout", "-q", base)
+            repo = os.environ.get("GITHUB_REPOSITORY", "clrealy/GURT")
+            print(r.stderr.strip())
+            hint = ("turn on Settings → Actions → General → Workflow permissions → \"Allow GitHub Actions to create and approve "
+                    "pull requests\" (or add a SYS_BOT_TOKEN secret)" if "not permitted to create" in r.stderr else "see gh's error above")
+            print(f"::error::the {branch} branch is pushed, but the PR couldn't be opened: {hint}. "
+                  f"open it by hand: https://github.com/{repo}/compare/{base}...{branch}?expand=1")
+            raise SystemExit(1)
+        print(r.stdout.strip())
+    git("checkout", "-q", base)
 
 
 def main():
@@ -189,19 +219,26 @@ def main():
             bumps.append(b)
     if not bumps:
         print("everything's up to date 😎")
-    if mode == "pr" and len(bumps) > MAX_PRS:
-        print(f"opening {MAX_PRS} PRs now, the other {len(bumps) - MAX_PRS} come on the next runs")
-        bumps = bumps[:MAX_PRS]
+        return 1 if failed else 0
+    if mode == "dry":
+        return 0
+    # write them one by one: one that fails goes back to how it was and gets listed, the rest carry on
+    done, skipped = [], []
     for b in bumps:
+        if len(done) >= MAX_BUMPS:
+            print(f"… {len(bumps) - len(done) - len(skipped)} more next time (GURT_BUMP_MAX={MAX_BUMPS} per PR)")
+            break
         try:
-            if mode == "write":
-                write(b)
-            elif mode == "pr":
-                open_pr(b)
+            write(b)
+            done.append(b)
         except Exception as e:
-            print(f"⚠️  {b['name']}: {e}")
-            failed += 1
-    return 1 if failed and not bumps else 0
+            git("checkout", "--", str(b["dir"].relative_to(ROOT)), check=False)
+            why = f"{b['old']} → {b['new']}: {e}"
+            print(f"🙋 {b['name']}: {why}")
+            skipped.append((b["name"], why))
+    if mode == "pr" and done:
+        open_pr(done, skipped)
+    return 0 if done else 1
 
 
 if __name__ == "__main__":

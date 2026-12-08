@@ -244,6 +244,10 @@ footer a{color:inherit}
 #cart{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--panel);border-top:1px solid var(--accent);padding:8px 16px}
 #cart .in{max-width:1080px;margin:0 auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #cart code{flex:1;min-width:0;background:var(--code);padding:8px 10px;border-radius:var(--r);border:1px solid var(--edge);overflow-x:auto;white-space:nowrap;font-size:12.5px}
+a.btn{text-decoration:none;display:inline-block}
+@media (max-width:600px){#cart code{flex-basis:100%}}
+.setupnote{margin:0;padding:8px 10px;border-bottom:1px solid var(--line);font:12.5px var(--mono);color:var(--ink);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.setupnote b{color:var(--accent)}
 #cart label{font:12px var(--mono);color:var(--muted);display:flex;gap:6px;align-items:center}
 body.carted{padding-bottom:74px}
 #cmptray{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--edge);padding:6px 16px}
@@ -407,11 +411,11 @@ footer.site .cicada{color:#e7e7ea}
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
     <h2 class="gethead" id="get-h">Other Operating Systems</h2>
-    <p class="getsub" id="getsub">GURT on Windows (native), on Macs and on Chromebooks.</p>
+    <p class="getsub" id="getsub">GURT on Windows (apps in WSL), on Macs, on Chromebooks and on the BSDs.</p>
     <div class="choose">
       <details class="pick" id="pick-win">
-        <summary class="pickhead"><div><h2 id="pw-h">GURT for Windows</h2><small>Windows 10 / 11, native</small></div><span class="mine" hidden>your system</span></summary>
-        <p>Native: <code>gurt install firefox</code> gets the Windows version from winget, then scoop, then Chocolatey. Apps that only exist for Linux go in WSL, which GURT sets up the first time you ask for one. You get a <code>gurt</code> command and the GURT app in your Start menu, no admin needed.</p>
+        <summary class="pickhead"><div><h2 id="pw-h">GURT for Windows</h2><small>Windows 10 / 11, apps in WSL</small></div><span class="mine" hidden>your system</span></summary>
+        <p>Your apps live in WSL (Linux inside Windows), and their windows open right on your desktop. <code>gurt install firefox</code> in PowerShell runs gurt inside WSL, and the first app sets WSL up if you don't have it yet. You get a <code>gurt</code> command and the GURT app in your Start menu, no admin needed.</p>
         <div class="dlbtns" id="dl-win"></div>
 <div class="smartscreen" id="smartscreen" hidden>
         <b>Windows might say "Windows protected your PC". GURT isn't malware, here's why that shows up:</b>
@@ -442,6 +446,12 @@ footer.site .cicada{color:#e7e7ea}
             <pre class="crosinst mono">curl -fsSL https://gurtproject.org/install.sh | bash</pre></div>
         </div>
       </details>
+      <details class="pick" id="pick-bsd">
+        <summary class="pickhead"><div><h2 id="pb-h">GURT for the BSDs</h2><small>FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD</small></div><span class="mine" hidden>your system</span></summary>
+        <p>GURT uses your BSD's own package manager (<code>pkg</code>, <code>pkg_add</code>, <code>pkgin</code>), and an app your BSD has comes from there first. On FreeBSD, Linux apps (<code>apt/</code>, <code>dnf/</code>, <code>aur/</code>, a .deb) run through FreeBSD's Linux layer: GURT puts them in <code>/compat/linux</code> with their Linux deps and links them into your app menu. OpenBSD and NetBSD build from source instead. As root (or with sudo / doas):</p>
+        <pre class="crosinst mono">fetch -o - https://gurtproject.org/install.sh | sh</pre>
+        <p>On OpenBSD and NetBSD it's <code>ftp -o - …</code>. GURT's app builds itself with Rust the first time you run <code>gurt gui</code>.</p>
+      </details>
     </div>
   </aside>
   </div>
@@ -457,7 +467,7 @@ footer.site .cicada{color:#e7e7ea}
       <a class="frow" href="https://github.com/clrealy/GURT#convert-packages-gurt-convert-"><b>Convert anything</b><span>A .deb into an .rpm, an AppImage into a pacman package, a folder into a signed repo. Every file comes out signed.</span><i>gurt convert →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#trust--safety-"><b>Safe by default</b><span>Signatures get checked, build scripts get a sus check before anything runs, btrfs systems get a snapshot before big upgrades.</span><i>trust + safety →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#oops-buttons-undo-rollback-hold-exportimport-"><b>Oops buttons</b><span>Undo, roll back an update, hold a version, see your history, and take your whole app list to a new PC.</span><i>undo + rollback →</i></a>
-      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows natively (winget, scoop and Chocolatey, plus WSL for Linux-only apps), and macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
+      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows (apps in WSL, GURT's app as a Windows program), macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps), and the BSDs (pkg, pkg_add, pkgin, and Linux apps through FreeBSD's Linux layer). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
     </div>
   </div>
 </section>
@@ -506,6 +516,7 @@ gurt hotwyr on             <span class="c"># your package manager asks gurt when
   <details id="builder" open>
     <summary><h2>Build your setup</h2><span class="hint">tick the apps you want → copy one command → done. same command on every distro.</span><button class="btn ghost small" id="lotto" type="button">app lottery</button></summary>
     <div class="bbody">
+      <p class="setupnote" id="setupnote" hidden></p>
       <div class="bpacks" id="bpacks" hidden></div>
       <div class="bcats" id="bcats"></div>
       <div id="lottowin" hidden></div>
@@ -563,6 +574,8 @@ gurt hotwyr on             <span class="c"># your package manager asks gurt when
 <div id="cart" hidden><div class="in">
   <code id="cartcmd"></code>
   <button class="btn ghost" id="cartsave" title="don't have GURT yet? save this, then import it in the setup wizard">save as a list</button>
+  <button class="btn ghost" id="cartlink" title="a link to this setup: whoever opens it gets these apps picked here, and one click opens them in the GURT Setup Wizard">copy setup link</button>
+  <a class="btn ghost" id="cartopen" title="have GURT? opens the GURT Setup Wizard with these apps picked (it asks before installing anything)">open in GURT</a>
   <button class="btn" id="cartcopy">copy</button><button class="btn ghost" id="cartclear">clear</button>
 </div></div>
 
@@ -600,7 +613,7 @@ gurt hotwyr on             <span class="c"># your package manager asks gurt when
 <dialog id="dlg">
   <div class="dhead"><span id="dicon"></span><div><h2 id="dname"></h2><div class="desc" id="ddesc"></div></div><button class="x" onclick="dlg.close()" aria-label="Close">×</button></div>
   <div class="dbody">
-    <div class="cmd"><code id="dcmd"></code><button class="btn" id="copy">copy</button><button class="btn ghost" id="dcmp" title="see it side by side with up to 3 others">compare</button></div>
+    <div class="cmd"><code id="dcmd"></code><button class="btn" id="copy">copy</button><a class="btn ghost" id="dopen" title="have GURT? this opens it in GURT's app, which asks before it installs anything">open in GURT</a><button class="btn ghost" id="dcmp" title="see it side by side with up to 3 others">compare</button></div>
     <table id="dtable"></table>
     <pre id="dsrc">loading GURTBUILD…</pre>
     <div class="social">
@@ -669,16 +682,17 @@ const $ = s => document.querySelector(s);
   const ua = navigator.userAgent, plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
   const isCros = /CrOS/.test(ua) || /Chrome OS|ChromeOS/i.test(plat), isWin = !isCros && (/Win/i.test(plat) || /Windows/i.test(ua)),
     isMac = !isCros && !isWin && /Mac/i.test(plat + " " + ua) && !/iPhone|iPad/i.test(ua),
-    isLinux = !isWin && !isCros && !isMac && /Linux|X11/i.test(plat + " " + ua) && !/Android/i.test(ua);
+    isBsd = /FreeBSD|OpenBSD|NetBSD|DragonFly/i.test(plat + " " + ua),
+    isLinux = !isWin && !isCros && !isMac && !isBsd && /Linux|X11/i.test(plat + " " + ua) && !/Android/i.test(ua);
   const btn = (f, alt) => `<a class="dlbtn${alt ? " alt" : ""}" href="${REL}${f[1]}" data-k="${f[0]}">${f[1]}<small>${f[2]}</small></a>`;
   $("#dl-linux").innerHTML = FILES.filter(f => f[0] !== "win").map((f, i) => btn(f, i > 2)).join("");
   $("#dl-win").innerHTML = FILES.filter(f => f[0] === "win").map(f => btn(f, false)).join("");
   $("#dl-cros").innerHTML = btn(["deb", "GURTSetupWizard.deb", "for Linux on ChromeOS"], false);
   $("#dl-mac").innerHTML = btn(["pkg", "GURT-macos.pkg", "GURT + Grape"], false);
-  const mine = isWin ? "#pick-win" : isMac ? "#pick-mac" : isCros ? "#pick-cros" : isLinux ? "#pick-linux" : "";   // your system's card gets marked (and goes first on phones)
+  const mine = isWin ? "#pick-win" : isMac ? "#pick-mac" : isCros ? "#pick-cros" : isBsd ? "#pick-bsd" : isLinux ? "#pick-linux" : "";   // your system's card gets marked (and goes first on phones)
   if (mine) { $(mine).classList.add("is-mine"); $(mine + " .mine").hidden = false; }
-  if (isWin || isMac || isCros) $(mine).open = true;   // on Windows, a Mac or a Chromebook, that panel opens in the "other" card
-  if (isWin || isMac || isCros) $("#getsub").textContent = `you're on ${isWin ? "Windows" : isMac ? "a Mac" : "a Chromebook"}, so that one's open.`;
+  if (isWin || isMac || isCros || isBsd) $(mine).open = true;   // on Windows, a Mac, a Chromebook or a BSD, that panel opens in the "other" card
+  if (isWin || isMac || isCros || isBsd) $("#getsub").textContent = `you're on ${isWin ? "Windows" : isMac ? "a Mac" : isCros ? "a Chromebook" : "a BSD"}, so that one's open.`;
   // Windows people get the "it's not malware" note right away; everyone else when they grab the .exe
   const showNote = () => { $("#smartscreen").hidden = false; };
   if (isWin) showNote();
@@ -781,6 +795,7 @@ async function showPkg(name){
   $("#dname").textContent = p.pkgname + (p.via_repo ? "" : " " + p.pkgver + "-" + p.pkgrel);
   $("#ddesc").textContent = noEmoji(p.pkgdesc); $("#dicon").outerHTML = pkgIcon(p).replace('<span class="ico', '<span id="dicon" class="ico');
   $("#dcmd").textContent = "gurt install " + pre + p.pkgname;
+  $("#dopen").href = "gpm://install/" + encodeURIComponent(pre + p.pkgname).replace(/%2F/g, "/");
   $("#dcmp").dataset.n = p.pkgname; cmpLabel();
   const row = (k,v) => v && (Array.isArray(v) ? v.length : true) ? `<tr><td>${k}</td><td>${v}</td></tr>` : "";
   $("#dtable").innerHTML =
@@ -1100,7 +1115,24 @@ function renderCart() {
   $("#cart").hidden = !names.length; document.body.classList.toggle("carted", names.length > 0); layoutTrays();
   const cmd = `gurt install ${names.join(" ")}`;
   $("#cartcmd").textContent = cmd;
+  $("#cartopen").href = "gpm://setup?apps=" + names.map(encodeURIComponent).join(",");
 }
+// 🔗 setup links: gurtproject.org/#setup=apps=a,b → those apps picked in Build your setup, one click from GURT's wizard
+const SPEC_OK = s => s.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._+°:@\/-]*$/.test(s) && !s.includes("..");
+const setupLink = () => `${location.origin}${location.pathname}#setup=apps=${[...PICKED].sort().map(encodeURIComponent).join(",")}`;
+function openSetupLink() {
+  const m = location.hash.match(/^#setup=(.*)$/); if (!m) return false;
+  const q = new URLSearchParams(m[1]), apps = (q.get("apps") || "").split(",").map(a => a.trim()).filter(SPEC_OK).slice(0, 60);
+  if (!apps.length) return false;
+  apps.forEach(a => PICKED.add(a));
+  const known = apps.filter(a => PKGS.some(p => p.pkgname === a)).length;
+  $("#setupnote").innerHTML = `<span>someone shared a setup with you: <b>${apps.length} app${apps.length === 1 ? "" : "s"}</b>${known < apps.length ? ` (${apps.length - known} from other sources)` : ""}, picked below.</span><a class="btn small" href="gpm://setup?apps=${apps.map(encodeURIComponent).join(",")}">open in GURT</a><a class="btn ghost small" href="#get">no GURT yet? get it</a>`;
+  $("#setupnote").hidden = false;
+  $("#builder").open = true; renderBuilder(); renderCart();
+  setTimeout(() => $("#builder").scrollIntoView({ block: "start" }), 50);
+  return true;
+}
+$("#cartlink").addEventListener("click", async () => { try { await navigator.clipboard.writeText(setupLink()); flash($("#cartlink"), "copied ✓"); } catch {} });
 $("#bcats").addEventListener("click", e => { const b = e.target.closest(".bcat"); if (!b) return; BCAT = b.dataset.c; renderBuilder(); });
 $("#bgroups").addEventListener("change", e => {
   const n = e.target.dataset.n; if (!n) return;
@@ -1326,6 +1358,7 @@ if (window.ResizeObserver) new ResizeObserver(layoutTrays).observe($("#cart")); 
 $("#fossonly").addEventListener("change", () => { render(); renderBuilder(); });
 
 function openLinkedApp(){
+  if (openSetupLink()) return;
   const sp = new URLSearchParams(location.search), want = (sp.get("app") || (location.hash === "#packages" ? sp.get("q") : "") || "").trim().toLowerCase();
   const cmp = (sp.get("compare") || "").split(",").map(n => n.trim().toLowerCase()).filter(Boolean);
   if (cmp.length) {

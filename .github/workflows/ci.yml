@@ -12,7 +12,19 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - name: shellcheck gurt
-        run: shellcheck -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh
+        run: shellcheck -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh
+      - name: BSD, pretend FreeBSD + OpenBSD (Linux packages go into /compat/linux, refused where there's no Linux layer)
+        run: tools/bsd-selftest.sh "$PWD/gurt"
+      - name: gpm links, good ones parse and odd ones are refused (nothing gets installed)
+        env: { GURT_NO_WIZARD: "1" }
+        run: |
+          [ "$(./gurt link firefox flatpak/org.gimp.GIMP)" = 'gpm://install/firefox,flatpak/org.gimp.GIMP' ]
+          ./gurt link --setup gimp krita | grep -qx 'gpm://setup?apps=gimp,krita'
+          for u in 'gpm://install/--force' 'gpm://install/../x' 'gpm://nuke/x' 'gpm://install/$(id)' 'gpm://pack/Bad!'; do
+            if ./gurt open "$u" </dev/null; then echo "::error::gurt took the link $u"; exit 1; fi
+          done
+      - name: bump bot (a pretend GitHub API, real downloads)
+        run: tools/bump-selftest.sh
       - name: lint recipes
         run: ./tools/lint.sh
       - name: sys/ recipes (every variant parses, pinned ones pin every download, local files' sums are current)
@@ -44,6 +56,8 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: build for x86_64 + aarch64
         run: tools/build-app.sh dist-app
+      - name: unit tests (gpm:// links)
+        run: cd app && cargo test --release --locked
       - name: .stone (AerynOS) and .pkg (macOS) packages, both ways
         env: { GURT_APP: "${{ github.workspace }}/dist-app/gurt-app-x86_64" }
         run: tools/pkgfmt-selftest.sh "$PWD/gurt"
@@ -151,20 +165,30 @@ jobs:
           $v = (Select-String -Path gurt -Pattern '^GURT_VERSION="(.*)"').Matches[0].Groups[1].Value
           $w = (Select-String -Path gurt.ps1 -Pattern "^\`$GURT_VERSION = '(.*)'").Matches[0].Groups[1].Value
           if ($v -ne $w) { Write-Host "::error file=gurt.ps1::gurt.ps1 says $w, gurt says $v (bump both)"; exit 1 }
-      - name: native gurt on Windows (Windows PowerShell 5.1, like people have)
+      # gurt on Windows = Linux gurt in WSL: a real WSL distro, with gurt from this checkout inside
+      - uses: Vampire/setup-wsl@v3
+        with: { distribution: Ubuntu-22.04, additional-packages: curl git python3 zstd binutils xz-utils ca-certificates }
+      - name: gurt inside WSL (from this checkout)
+        shell: wsl-bash {0}
+        run: |
+          install -Dm755 gurt /usr/local/bin/gurt
+          for f in deps.map vibes.map gh-only.map keys.map packs.map; do install -Dm644 "$f" "/usr/local/share/gurt/$f"; done
+      - name: gurt on Windows runs everything in WSL (Windows PowerShell 5.1, like people have)
         shell: powershell
-        env: { GURT_HOME: "${{ runner.temp }}\\gurt" }
+        env: { GURT_HOME: "${{ runner.temp }}\\gurt", GURT_ALLOW_ROOT: "1", GURT_PLAIN: "1", GURT_NO_WIZARD: "1" }
         run: |
           $g = "$PWD\gurt.ps1"
           function G { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $g @args; if ($LASTEXITCODE -ne 0) { throw "gurt $args failed ($LASTEXITCODE)" } }
           G version
-          G __paths
-          G sync
-          G info jq
-          G -y install choco/jq
-          $l = (G list) -join "`n"; Write-Host $l; if ($l -notmatch 'choco/jq') { throw 'jq missing from gurt list' }
-          G -y remove choco/jq
-          $l = (G list) -join "`n"; Write-Host $l; if ($l -match 'choco/jq') { throw 'jq still in gurt list' }
+          $p = (G __paths) -join "`n"; Write-Host $p
+          if ($p -notmatch '(?m)^windows=yes' -or $p -notmatch '(?m)^db=\\\\wsl\$\\') { throw '__paths should say windows=yes and point at WSL through \\wsl$' }
+          G -y install jq
+          wsl.exe -e jq --version
+          $l = (G list) -join "`n"; Write-Host $l; if ($l -notmatch 'jq') { throw 'jq missing from gurt list' }
+          $db = (($p -split "`n") | Where-Object { $_ -like 'db=*' } | Select-Object -First 1).Substring(3)
+          Get-ChildItem $db | ForEach-Object { Write-Host "db (from Windows): $($_.Name)" }
+          G -y remove jq
+          $l = (G list) -join "`n"; if ($l -match '(?m)^jq') { throw 'jq still in gurt list' }
           G pack list
       - uses: actions/download-artifact@v4
         with: { name: gurt-app, path: dist-app }
@@ -470,6 +494,30 @@ jobs:
           ./gurt -y install apt/cowsay
           /usr/games/cowsay hi
           ./gurt -y remove apt/cowsay
+
+  # the BSDs for real: FreeBSD (pkg + its Linux layer), OpenBSD (pkg_add), NetBSD (pkgin), each in a VM
+  bsd:
+    if: github.event_name == 'pull_request'
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { os: [freebsd, openbsd, netbsd] }
+    steps:
+      - uses: actions/checkout@v4
+      - name: gurt on FreeBSD
+        if: matrix.os == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with: { usesh: true, run: sh tools/bsd-ci.sh }
+      - name: gurt on OpenBSD
+        if: matrix.os == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with: { usesh: true, run: sh tools/bsd-ci.sh }
+      - name: gurt on NetBSD
+        if: matrix.os == 'netbsd'
+        uses: vmactions/netbsd-vm@v1
+        with: { usesh: true, run: sh tools/bsd-ci.sh }
 
   # nix/ for real (nixpkgs on a normal distro)
   nix:

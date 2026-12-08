@@ -24,6 +24,43 @@ if [[ $(uname -s) == Darwin ]]; then
   if [[ -n $BREW_PREFIX ]]; then PATH="$BREW_PREFIX/bin:$PATH"; fi
   export PATH
 fi
+# 😈 the BSDs: bash + GNU's tools come from their packages with a g in front (gsed, gtar, gstat…). a folder of links
+# gives gurt the plain names, and `uname -m` says x86_64 / aarch64 like Linux does (amd64 / arm64 there)
+BSD=""; BSD_ID=""; BSD_NAME=""
+case ${GURT_OS:-$(uname -s)} in
+  FreeBSD|MidnightBSD) BSD=freebsd; BSD_ID=freebsd ;; DragonFly) BSD=freebsd; BSD_ID=dragonfly ;;
+  OpenBSD) BSD=openbsd; BSD_ID=openbsd ;; NetBSD) BSD=netbsd; BSD_ID=netbsd ;;
+esac
+if [[ -n $BSD ]]; then
+  [[ -f /usr/local/etc/ghostbsd-release || -d /usr/local/share/ghostbsd ]] && BSD_ID=ghostbsd
+  case $BSD_ID in freebsd) BSD_NAME=FreeBSD ;; ghostbsd) BSD_NAME=GhostBSD ;; dragonfly) BSD_NAME="DragonFly BSD" ;; openbsd) BSD_NAME=OpenBSD ;; *) BSD_NAME=NetBSD ;; esac
+  _gb="${XDG_CACHE_HOME:-$HOME/.cache}/gurt/gnubin"; mkdir -p "$_gb"
+  for _n in sed tar grep find xargs awk make patch diff cmp base64 basename cat chmod chown cp cut date dd df dirname du \
+    echo env expr head id install join ln ls md5sum mkdir mktemp mv nl nproc numfmt od paste printf readlink realpath rm \
+    rmdir seq sha1sum sha256sum sha512sum b2sum shuf sleep sort split stat stdbuf tac tail tee timeout touch tr truncate \
+    uniq wc whoami comm fold; do
+    for _d in /usr/local/bin /usr/pkg/bin /usr/pkg/gnu/bin; do
+      [[ -x $_d/g$_n ]] && { [[ $(readlink "$_gb/$_n" 2>/dev/null) == "$_d/g$_n" ]] || ln -sf "$_d/g$_n" "$_gb/$_n"; break; }
+    done
+  done
+  if [[ ! -x $_gb/uname ]]; then
+    printf '%s\n' '#!/bin/sh' '# gurt: the BSDs say amd64 / arm64, Linux packages (and gurt) say x86_64 / aarch64' \
+      'case "$1" in -m|-p) case $(/usr/bin/uname -m) in amd64) echo x86_64 ;; arm64|aarch64) echo aarch64 ;; i386) echo i686 ;; *) /usr/bin/uname "$@" ;; esac ;;' \
+      '  *) exec /usr/bin/uname "$@" ;; esac' > "$_gb/uname"
+    chmod 755 "$_gb/uname"
+  fi
+  PATH="$_gb:/usr/pkg/gnu/bin:/usr/local/bin:/usr/local/sbin:/usr/pkg/bin:/usr/pkg/sbin:$PATH"; export PATH
+  _miss=""; for _n in sed tar grep find stat awk; do [[ -e $_gb/$_n ]] || _miss="$_miss $_n"; done
+  if [[ -n $_miss && -z ${GURT_BSD_NOGNU:-} ]]; then
+    case $BSD in
+      freebsd) _how="pkg install bash coreutils gsed gtar gnugrep findutils gawk gmake git curl python3 sudo" ;;
+      openbsd) _how="pkg_add bash coreutils gsed gtar ggrep findutils gawk gmake git curl python3" ;;
+      netbsd)  _how="pkgin install bash coreutils gsed gtar grep findutils gawk gmake git curl python311 sudo" ;;
+    esac
+    echo "==> nah: gurt on $BSD_NAME needs GNU's tools (missing:$_miss). as root: $_how  (or run gurt's install.sh)" >&2
+    exit 1
+  fi
+fi
 shopt -s nullglob
 
 GURT_VERSION="1.5.0"
@@ -116,6 +153,24 @@ cros_milestone() { cat /dev/.cros_milestone 2>/dev/null || true; }
 cros_downloads() { local d=/mnt/chromeos/MyFiles/Downloads; [[ -d $d ]] && echo "$d"; }
 # running inside WSL (gurt on Windows)?
 is_wsl() { [[ -n ${WSL_DISTRO_NAME:-} || -n ${WSL_INTEROP:-} ]] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; }
+# GURT's Windows app runs gurt in WSL with no terminal (gurt.ps1 sets GURT_WIN_ASKPASS): sudo asks for your Linux
+# password in a Windows dialog, through PowerShell (WSL runs Windows programs). the password goes to sudo, nowhere else
+win_askpass() {
+  [[ ${GURT_WIN_ASKPASS:-} == 1 && -z ${SUDO_ASKPASS:-} ]] && is_wsl || return 0
+  local ps=powershell.exe a want enc; command -v "$ps" >/dev/null || ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+  [[ -x $ps || $ps == powershell.exe ]] && command -v iconv >/dev/null || return 0
+  # -EncodedCommand (UTF-16, base64): nothing in it can get mangled on its way from WSL to Windows
+  enc=$(printf '$c = $Host.UI.PromptForCredential("GURT", "GURT needs your Linux password (sudo, in WSL)", "%s", ""); if (-not $c) { exit 1 }; $c.GetNetworkCredential().Password' "${USER:-}" |
+    iconv -f UTF-8 -t UTF-16LE | base64 -w0) || return 0
+  a="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/gurt-win-askpass"
+  want="#!/bin/sh
+# gurt (GURT's Windows app): sudo's password question, as a Windows dialog
+p=\$('$ps' -NoProfile -EncodedCommand $enc 2>/dev/null) || exit 1
+printf '%s\\n' \"\$p\" | tr -d '\\r'"
+  [[ $(cat "$a" 2>/dev/null) == "$want" ]] || { mkdir -p "${a%/*}" && ( umask 077; printf '%s\n' "$want" > "$a" ) && chmod 700 "$a"; } || return 0
+  export SUDO_ASKPASS=$a GURT_GUI=${GURT_GUI:-1}
+}
+win_askpass
 
 depmap_file() {
   local f
@@ -134,6 +189,7 @@ root_tool() { # → sudo | doas | (nothing)
 }
 asroot() {
   $PACMAN_FN && [[ ${1:-} == pacman ]] && set -- "$PACMAN_BIN" "${@:2}"
+  bsd_fullpath "$@"; set -- "${BSD_CMD[@]}"
   if (( EUID == 0 )) || { [[ -n $R ]] && [[ -w $R ]]; } || { $CROS_NATIVE && [[ -z $R && -w /usr/local ]]; }; then "$@"; return; fi
   case $(root_tool) in
     sudo) if [[ -n ${SUDO_ASKPASS:-} && -n ${GURT_GUI:-} ]]; then sudo -A "$@"; else sudo "$@"; fi ;;
@@ -142,6 +198,9 @@ asroot() {
     *)    die "need root for that (install sudo or doas, or run gurt as root)" ;;
   esac
 }
+# the BSDs: sudo / doas reset PATH, so a command runs by its full path (gurt's GNU links: gtar, not BSD's tar)
+BSD_CMD=()
+bsd_fullpath() { BSD_CMD=("$@"); [[ -n $BSD && -n ${1:-} && $1 != */* ]] || return 0; local c; c=$(type -P -- "$1") && BSD_CMD[0]=$c; return 0; }
 # GURT's app has no terminal, and doas only reads your password from one (it has no askpass like sudo -A).
 # so: doas gets a little terminal of its own just for the password; the command's input and output stay where they were.
 # the password comes from $SUDO_ASKPASS (the app's password box); doas saying "Authentication failed" asks you again
@@ -233,6 +292,11 @@ is_gobo() { [[ -f ${GOBO_VERSION_FILE:-/System/Settings/GoboLinuxVersion} ]]; }
 detect_pm() {
   local id="" like=""
   if $MACOS; then echo brew; return; fi                                                                     # 🍎 Homebrew
+  case $BSD in                                                                                              # 😈 the BSDs
+    freebsd) if command -v pkg >/dev/null; then echo pkg; else echo none; fi; return ;;
+    openbsd) if command -v pkg_add >/dev/null; then echo pkg_add; else echo none; fi; return ;;
+    netbsd)  if command -v pkgin >/dev/null; then echo pkgin; else echo none; fi; return ;;
+  esac
   if $CROS_NATIVE; then if command -v crew >/dev/null; then echo crew; else echo none; fi; return; fi   # Chromebrew
   if is_gobo && command -v InstallPackage >/dev/null; then echo gobo; return; fi                          # GoboLinux
   if $AERYN; then echo moss; return; fi                                                                     # AerynOS
@@ -265,11 +329,43 @@ detect_pm() {
   echo none
 }
 PM=${GURT_PM:-$(detect_pm)}   # GURT_PM overrides detection (testing)
+re_esc() { sed 's/[][\.*^$+?(){}|/]/\\&/g' <<<"$1"; }   # text → a regex that matches just that text
+
+# ── 😈 BSD helpers: pkg (FreeBSD, GhostBSD, DragonFly), pkg_add (OpenBSD), pkgin (NetBSD) ──
+# the base system owns everything outside the package prefixes; inside them, whatever the package manager says
+bsd_owned() { # paths… → the ones that aren't gurt's to touch
+  local p r
+  for p; do
+    r=$(readlink -f -- "$p" 2>/dev/null || echo "$p")
+    case $r in /usr/local/*|/compat/*|/usr/pkg/*|/opt/*|/var/lib/gurt/*) ;; *) echo "$p"; continue ;; esac
+    case $PM in
+      pkg)     pkg which -q "$r" 2>/dev/null | grep -v 'not found' | grep -q . && echo "$p" ;;
+      pkg_add) pkg_info -E "$r" 2>/dev/null | grep -q . && echo "$p" ;;
+      pkgin)   [[ $r == /usr/pkg/* ]] && echo "$p" ;;   # pkgsrc's prefix: all of it is pkgsrc's
+    esac
+  done
+  return 0
+}
+bsd_install_hint() { case $PM in pkg) echo "sudo pkg install $*" ;; pkg_add) echo "doas pkg_add $*" ;; pkgin) echo "sudo pkgin install $*" ;; *) echo "install $*" ;; esac; }
+bsd_native_for() { # recipe-name info → the BSD's own package of that app
+  local p; native_first || return 1
+  p=$(info_get "$2" "native_$PM"); [[ -n $p ]] || p=$(info_get "$2" native)
+  case $p in no) return 1 ;; ?*) pm_available "$p" && { echo "$p"; return 0; }; return 1 ;; esac
+  for p in "$1" "${1,,}"; do pm_available "$p" && { echo "$p"; return 0; }; done
+  return 1
+}
+bsd_avail_ver() { # name → the version OpenBSD's / NetBSD's repo has (nothing: it doesn't)
+  case $PM in pkg_add) pkg_info -Q "$1" ;; pkgin) pkgin search "^$(re_esc "$1")\$" ;; esac 2>/dev/null |
+    awk -v n="$1" '{ s = $1; if (index(s, n "-") == 1) { v = substr(s, length(n) + 2); if (v ~ /^[0-9]/) { print v; exit } } }'
+}
 
 pm_has() {
   case $PM in
     apt)            dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'ok installed' ;;
     dnf|yum|zypper) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
+    pkg)            pkg info -e "$1" >/dev/null 2>&1 ;;
+    pkg_add)        pkg_info -e "$1-*" >/dev/null 2>&1 ;;
+    pkgin)          pkg_info -e "$1" >/dev/null 2>&1 ;;
     pacman)         pacman -T "$1" >/dev/null 2>&1 || pacman -Qg "$1" >/dev/null 2>&1 ;;
     apk)            apk info -e "$1" >/dev/null 2>&1 ;;
     xbps)           xbps-query "$1" >/dev/null 2>&1 ;;
@@ -608,6 +704,9 @@ pm_install() {
             done ;;
     moss)   moss_do add "$@" ;;
     eopkg)  asroot eopkg install -y "$@" ;;
+    pkg)    if $NOCONFIRM; then asroot pkg install -y "$@"; else asroot pkg install "$@"; fi ;;
+    pkg_add) if $NOCONFIRM; then asroot pkg_add -I "$@"; else asroot pkg_add "$@"; fi ;;
+    pkgin)  if $NOCONFIRM; then asroot pkgin -y install "$@"; else asroot pkgin install "$@"; fi ;;
     lfs)    lfs_install "$@" ;;
     crew)   crew install "$@" < <(yes) ;;   # Chromebrew runs as you, no sudo
     *)      die "couldn't find a package manager I know. install these yourself then rerun with --nodeps: $*" ;;
@@ -658,6 +757,7 @@ sys_owned() {
               awk 'NR == FNR { want[$0] = 1; next } ($1 == "obj" || $1 == "sym") && ($2 in want) { print $2 }' <(printf '%s\n' "${paths[@]}") - ;;
     gobo)   for p in "${paths[@]}"; do [[ $p == "$GOBO_PROGRAMS"/* || $(readlink -f -- "$p" 2>/dev/null) == "$GOBO_PROGRAMS"/* ]] && echo "$p"; done ;;
     moss)   for p in "${paths[@]}"; do [[ $p == /usr/* || $(readlink -f -- "$p" 2>/dev/null) == /usr/* ]] && echo "$p"; done ;;   # all of /usr is moss's
+    pkg|pkg_add|pkgin) bsd_owned "${paths[@]}" ;;
     *)      return 0 ;;
   esac | while IFS= read -r line; do if [[ -n ${back[$line]:-} ]]; then printf '%s' "${back[$line]}"; fi; done | sed '/^$/d' | sort -u; } || true
   return 0
@@ -714,8 +814,7 @@ load_recipe() {
   RECIPE=$f
   pkgname="" pkgbase="" pkgver="" pkgrel=1 epoch="" pkgdesc="" url="" license="" maintainer="" install=""
   via_repo="" via_type="" via_url="" via_suite="" via_components="" via_key="" via_fingerprint="" via_pkg=""
-  native="" native_apt="" native_dnf="" native_zypper="" native_pacman="" native_apk="" native_xbps="" native_eopkg=""
-  win="" win_winget="" win_scoop="" win_choco=""   # gurt on Windows (gurt.ps1): win=no → Linux-only, else these pins
+  native="" native_apt="" native_dnf="" native_zypper="" native_pacman="" native_apk="" native_xbps="" native_eopkg="" native_pkg="" native_pkg_add="" native_pkgin=""
   aliases=() hidden="" desktop_icon="" secret="" category="" icon=""
   provides=() core="" sys_kind="" kernel_release="" variants=() validpgpkeys=()   # sys/ recipes (and provides for any)
   arch=() depends=() makedepends=() checkdepends=() source=() noextract=() sums=() SUMALGO=sha256
@@ -802,7 +901,7 @@ print_srcinfo() {
   case ${hidden,,} in 1|true|yes) printf 'hidden = true\n' ;; esac
   case ${desktop_icon,,} in 1|true|yes) printf 'desktop_icon = true\n' ;; esac
   case ${secret,,} in 1|true|yes) printf 'secret = true\n' ;; esac
-  for x in via_repo via_type via_url via_suite via_components via_key via_fingerprint via_pkg native native_apt native_dnf native_zypper native_pacman native_apk native_xbps native_eopkg win win_winget win_scoop win_choco; do
+  for x in via_repo via_type via_url via_suite via_components via_key via_fingerprint via_pkg native native_apt native_dnf native_zypper native_pacman native_apk native_xbps native_eopkg native_pkg native_pkg_add native_pkgin; do
     [[ -n ${!x} ]] && printf '%s = %s\n' "$x" "${!x}"
   done
   return 0
@@ -1054,12 +1153,145 @@ case \":\${XDG_DATA_DIRS:-}:\" in *\":$o/share:\"*) ;; *) export XDG_DATA_DIRS=\
   [[ ":$PATH:" == *":$o/bin:"* ]] || export PATH="$PATH:$o/bin"
   return 0
 }
+# ── 😈🐧 Linux programs on the BSDs. FreeBSD (and GhostBSD) run them through its Linux layer (the "Linuxulator"):
+#    a Linux userland lives in /compat/linux (Rocky Linux 9's, from the linux_base-rl9 package), and the kernel looks
+#    there first for anything a Linux program opens. so a Linux package goes into /compat/linux, its commands get a
+#    link in /usr/local/bin, its app menu entries + icons go to /usr/local/share, and its deps come from the same
+#    Linux repo (never from pkg: FreeBSD's libraries don't fit a Linux program). OpenBSD and NetBSD have no Linux
+#    layer (anymore), so there gurt builds from source instead ──
+LX_ROOT=""   # /compat/linux while gurt installs Linux packages on FreeBSD
+LX_DONE=false
+bsd_lx_ok() { [[ $BSD_ID == freebsd || $BSD_ID == ghostbsd ]]; }
+bsd_lx_on() { # what → Linux packages from here on go to /compat/linux (or stop: this BSD can't run them)
+  [[ -n $BSD ]] || return 0
+  bsd_lx_ok || die "$1 is Linux programs, and $BSD_NAME can't run those 😈 build it from source instead: Main GURT recipes do (gurt install <name>), and so does $([[ $BSD == netbsd ]] && echo pkgsrc || echo "$BSD_NAME's ports tree")"
+  LX_ROOT=${GURT_LX_ROOT:-/compat/linux}; NOBOX=true
+  bsd_lx_ensure
+}
+bsd_lx_ensure() { # FreeBSD's Linux layer: on, with a Linux userland in /compat/linux
+  $LX_DONE && return 0
+  [[ -n ${GURT_LX_ROOT:-} ]] && { LX_DONE=true; return 0; }   # tests: a fake /compat/linux
+  local need=()
+  sysctl -n compat.linux.osrelease >/dev/null 2>&1 || need+=("load the Linux layer (linux_enable=YES)")
+  [[ -e $LX_ROOT/usr/lib64/libc.so.6 || -e $LX_ROOT/lib64/libc.so.6 ]] || need+=("a Linux userland in $LX_ROOT (linux_base-rl9)")
+  if (( ${#need[@]} )); then
+    msg "😈🐧 Linux apps run through FreeBSD's Linux layer, and it needs: $(printf '%s · ' "${need[@]}" | sed 's/ · $//')"
+    ask "set it up?" || die "no Linux layer, no Linux apps (FreeBSD's handbook: Linux Binary Compatibility)"
+    asroot sysrc linux_enable=YES >/dev/null
+    asroot service linux start || die "couldn't start FreeBSD's Linux layer (scroll up)"
+    [[ -e $LX_ROOT/usr/lib64/libc.so.6 || -e $LX_ROOT/lib64/libc.so.6 ]] || pm_install linux_base-rl9 || die "couldn't install linux_base-rl9"
+  fi
+  # Debian / Ubuntu / Arch put libraries where Rocky's loader doesn't look: tell it
+  local a=$CARCH conf="$LX_ROOT/etc/ld.so.conf.d/gurt.conf" want
+  want=$(printf '%s\n' "/usr/lib/$a-linux-gnu" "/lib/$a-linux-gnu" /usr/lib /usr/local/lib)
+  [[ $(cat "$conf" 2>/dev/null) == "$want" ]] || { asroot mkdir -p "${conf%/*}" && printf '%s\n' "$want" | asroot tee "$conf" >/dev/null; }
+  LX_DONE=true
+}
+bsd_linux_src() { # src → is it a source of Linux programs (a distro's repo, the AUR)?
+  [[ -n $(src_pm "$1") ]]
+}
+bsd_is_linux_pkg() { # file.gurt → yes if its programs are Linux ones (by their ELF headers)
+  python3 - "$1" "$BSD" <<'PY'
+import sys, tarfile
+HOST = sys.argv[2]
+LINUX_INTERP = (b"ld-linux", b"ld-musl", b"/lib64/ld-", b"/lib/ld-")
+NOTE = {"openbsd": b"OpenBSD\x00", "netbsd": b"NetBSD\x00"}
+def linux(b):
+    if b[:4] != b"\x7fELF" or len(b) < 64: return False
+    osabi, etype, mach = b[7], int.from_bytes(b[16:18], "little"), int.from_bytes(b[18:20], "little")
+    if osabi == 3: return True                 # GNU/Linux
+    if osabi in (9, 12, 2): return False       # FreeBSD, OpenBSD, NetBSD
+    if any(i in b[:8192] for i in LINUX_INTERP): return True
+    # FreeBSD brands every program it builds (9), so an unbranded program for this CPU is a Linux one (static Go, musl…)
+    if HOST == "freebsd" and etype in (2, 3) and mach in (62, 183): return True
+    # OpenBSD / NetBSD programs carry their system's note: a program without it is from somewhere else
+    if HOST in NOTE and etype == 2 and NOTE[HOST] not in b[:65536]: return True
+    return b"GLIBC_2." in b
+with tarfile.open(sys.argv[1]) as t:
+    for m in t:
+        if m.isfile() and m.size >= 64:
+            f = t.extractfile(m); head = f.read(4)
+            if head == b"\x7fELF" and linux(head + f.read()): sys.exit(0)
+sys.exit(1)
+PY
+}
+bsd_lx_relocate() { # file.gurt reason → a copy laid out for FreeBSD's Linux layer (prints its path)
+  local f=$1 reason=$2 out to=${LX_ROOT#/}
+  need_tool python3 "putting a Linux package under $LX_ROOT"
+  out="$GURT_CACHE/reloc/lx/${f##*/}"; mkdir -p "${out%/*}"
+  python3 - "$f" "$out" "$to" "$reason" "${R:-/}" <<'PY' || die "couldn't lay ${f##*/} out for $LX_ROOT"
+import io, os, sys, tarfile
+src, dst, TO, REASON, ROOT = sys.argv[1:6]
+DESK = ("usr/share/applications/", "usr/share/icons/", "usr/share/pixmaps/", "usr/share/metainfo/")
+BINS = ("usr/bin/", "bin/", "usr/games/", "usr/sbin/")
+links, skipped, files, pdirs = [], [], [], set()
+def lx(p):   # where a path of the package goes
+    p = p[2:] if p.startswith("./") else p
+    if REASON == "explicit" and p.startswith(DESK): return "usr/local/" + p[4:]   # the BSD's app menu reads /usr/local/share
+    return TO + "/" + p
+with tarfile.open(src) as t, tarfile.open(dst, "w:gz") as o:
+    members = t.getmembers()
+    for m in members:
+        name = m.name[2:] if m.name.startswith("./") else m.name
+        if name in (".FILES", ".DIRS", ".PKGINFO", "", "."): continue
+        if m.issym() and m.linkname.startswith("/"): m.linkname = "/" + TO + m.linkname   # absolute links stay inside the Linux world
+        elif m.islnk(): m.linkname = lx(m.linkname)
+        newname = lx(name); m.name = newname
+        data = None
+        if m.isfile():
+            data = t.extractfile(m).read()
+            if data[:4] == b"\x7fELF" and len(data) > 8 and data[7] == 0:   # unbranded (static Go and friends): say it's Linux
+                data = data[:7] + b"\x03" + data[8:]
+            if name.endswith(".desktop") and newname.startswith("usr/local/"):
+                txt = data.decode("utf-8", "replace")
+                for a in ("/usr/bin/", "/bin/", "/usr/games/"): txt = txt.replace("=" + a, "=/usr/local/bin/")
+                data = txt.encode()
+            m.size = len(data)
+        o.addfile(m, io.BytesIO(data) if data is not None else None)
+        if m.isdir(): pdirs.add(newname)
+        else: files.append(newname)
+        if REASON == "explicit" and name.startswith(BINS) and (m.isfile() and m.mode & 0o111 or m.issym()):
+            base = name.rsplit("/", 1)[1]
+            if base and "/" not in name[len([b for b in BINS if name.startswith(b)][0]):]:
+                link = "usr/local/bin/" + base
+                if os.path.lexists(os.path.join(ROOT, link)) or link in links: skipped.append(base)
+                else: links.append((link, "/" + newname))
+    for link, target in links:
+        m = tarfile.TarInfo(link); m.type = tarfile.SYMTYPE; m.linkname = target; m.mode = 0o777
+        o.addfile(m); files.append(link)
+    dirs = set(pdirs)
+    for p in files + list(pdirs):
+        while "/" in p:
+            p = p.rsplit("/", 1)[0]; dirs.add(p)
+    for n, lines in ((".FILES", sorted(set(files))), (".DIRS", sorted(dirs))):
+        b = "".join(l + "\n" for l in lines).encode(); m = tarfile.TarInfo(n); m.size = len(b); o.addfile(m, io.BytesIO(b))
+    info = t.extractfile(".PKGINFO") if ".PKGINFO" in t.getnames() else t.extractfile("./.PKGINFO")
+    b = info.read() + ("lx_root = /%s\n" % TO).encode(); m = tarfile.TarInfo(".PKGINFO"); m.size = len(b); o.addfile(m, io.BytesIO(b))
+if skipped: sys.stderr.write("  ↳ these commands stay in /%s/usr/bin (your system already has ones called that): %s\n" % (TO, " ".join(skipped)))
+PY
+  msg2 "FreeBSD: it's a Linux app, so it went into $LX_ROOT (FreeBSD's Linux layer runs it)" >&2
+  echo "$out"
+}
+sys_ldconfig() { # after libraries came or went: the dynamic linker's cache (the BSDs: never a bare ldconfig, that empties it)
+  case $BSD in
+    "") asroot ldconfig 2>/dev/null || true ;;
+    freebsd|openbsd) asroot ldconfig -m "$GURT_PREFIX/lib" 2>/dev/null || true
+                     if bsd_lx_ok && [[ -x ${LX_ROOT:-/compat/linux}/sbin/ldconfig && -z ${GURT_LX_ROOT:-} ]]; then asroot "${LX_ROOT:-/compat/linux}/sbin/ldconfig" 2>/dev/null || true; fi ;;
+  esac
+  LDCACHE=""
+}
+ld_synth() { # dirs… → lines like `ldconfig -p` prints, for the libraries in them
+  local d; for d; do [[ -d $d ]] && find "$d" -maxdepth 1 \( -name 'lib*.so' -o -name 'lib*.so.*' \) -printf '\t%f (found) => %p\n' 2>/dev/null; done; return 0
+}
 install_file() { # file.gurt [reason]
   local f reason=${2:-explicit} tmp name src key dbd
   f=$(readlink -f "$1")
   [[ -f $f.asc || -f $f.sig ]] && sig_gate "$f"
   if $CROS_NATIVE && [[ -z $R ]]; then f=$(cros_relocate "$f")
-  elif $AERYN && [[ -z $R ]]; then f=$(aeryn_relocate "$f"); aeryn_env; fi
+  elif $AERYN && [[ -z $R ]]; then f=$(aeryn_relocate "$f"); aeryn_env
+  elif [[ -n $BSD ]] && ! tar -xzOf "$f" .PKGINFO 2>/dev/null | grep -q '^lx_root = ' &&
+       { [[ -n $LX_ROOT ]] && bsd_linux_src "$(tar -xzOf "$f" .PKGINFO 2>/dev/null | sed -n 's/^gurtsource = //p')" || bsd_is_linux_pkg "$f"; }; then
+    bsd_lx_on "${f##*/}"; f=$(bsd_lx_relocate "$f" "$reason"); fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/gurt-inst.XXXXXX")
   tar -xzf "$f" -C "$tmp" .PKGINFO .FILES .DIRS 2>/dev/null || { rm -rf "$tmp"; die "not a gurt package: $1"; }
   name=$(info_get "$tmp/.PKGINFO" pkgname)
@@ -1211,7 +1443,7 @@ post_install() {
       asroot rm -f /etc/ld.so.conf.d/gurt.conf
       asroot ldconfig 2>/dev/null || true
     fi
-    grep -qE '(^|/)lib[^/]*\.so(\.[0-9.]+)?$' "$files" && { asroot ldconfig 2>/dev/null || true; }
+    grep -qE '(^|/)lib[^/]*\.so(\.[0-9.]+)?$' "$files" && sys_ldconfig
     LDCACHE=""
     fix_rpaths "$key"
     [[ $(info_get "$DB/$key/info" desktop_icon) == true ]] && add_desktop_icons "$key"
@@ -1455,6 +1687,8 @@ pm_homepage() { # name → the homepage your distro's package says it's from
     apk)     apk info -w "$1" 2>/dev/null | awk 'NF && !/webpage/ { print $1; exit }' ;;
     xbps)    xbps-query -R -p homepage "$1" 2>/dev/null ;;
     eopkg)   eopkg info "$1" 2>/dev/null | awk -F': *' '/^Homepage/ { print $2; exit }' ;;
+    pkg)     pkg rquery '%w' "$1" 2>/dev/null | head -n1 ;;
+    pkgin)   pkgin pkg-descr "$1" 2>/dev/null | grep -oE 'https?://[^ ]+' | tail -n1 ;;   # pkgsrc's DESCR ends with the homepage
     emerge)  local at r f; at=$(gentoo_atom "$1") || return 0
              for r in $(gentoo_repos); do
                for f in "$r/metadata/md5-cache/$at"-[0-9]*; do [[ -f $f ]] && { sed -n 's/^HOMEPAGE=\([^ ]*\).*/\1/p' "$f"; return 0; }; done
@@ -1474,7 +1708,7 @@ appstream_pkg() { # flatpak app id → the package your distro ships that app in
 native_for() { # recipe-name info → your distro's package of the same app (nothing: your distro doesn't have it)
   local name=$1 info=$2 p rh h
   native_first && [[ -z $R ]] || return 1
-  case $PM in apt|dnf|yum|pacman|zypper|apk|xbps|eopkg|emerge|gobo|moss) ;; *) return 1 ;; esac
+  case $PM in apt|dnf|yum|pacman|zypper|apk|xbps|eopkg|emerge|gobo|moss|pkg|pkg_add|pkgin) ;; *) return 1 ;; esac
   # 1. the recipe says (native_apt=steam-installer, native=no when your distro's build is broken)
   p=$(info_get "$info" "native_${PM/yum/dnf}"); [[ -n $p ]] || p=$(info_get "$info" native)
   case $p in no) return 1 ;; ?*) pm_available "$p" && { echo "$p"; return 0; }; return 1 ;; esac
@@ -1492,12 +1726,13 @@ native_for() { # recipe-name info → your distro's package of the same app (not
   return 1
 }
 native_install() { # recipe-name native-pkg reason → 0 when your distro installed it
-  local name=$1 p=$2 reason=$3 v key="distro:$2"
-  if pm_has "$p"; then msg "you already have $name from your distro ($PM/$p) 👍"
+  local name=$1 p=$2 reason=$3 v key="distro:$2" what e=🐧
+  what=$(info_get "$(repo_info "$name")" via_type); [[ -n $what ]] || what="Main GURT"; [[ -n $BSD ]] && e=😈
+  if pm_has "$p"; then msg "you already have $name from your system ($PM/$p) 👍"
   else
-    msg "🐧 your distro has $name ($PM/$p), so that's the one gurt installs (gurt native off: the $(info_get "$(repo_info "$name")" via_type) build instead)"
+    msg "$e your system has $name ($PM/$p), so that's the one gurt installs (gurt native off: the $what build instead)"
     ( pm_install "$p" ) || true   # it can complain about something else (a half-set-up package) and still install it
-    pm_has "$p" || { warn "$PM couldn't install $p, using the $(info_get "$(repo_info "$name")" via_type) build"; return 1; }
+    pm_has "$p" || { warn "$PM couldn't install $p, using the $what build"; return 1; }
   fi
   is_installed "$key" || { v=$(pm_version "$p" || true); record_meta "$key" "$p" "${v:-$PM}" "$(info_get "$(repo_info "$name")" pkgdesc)" "$reason" distro; log_hist install "$key" "${v:-$PM}"; }
   mark_origin "$key" "$name"
@@ -1518,6 +1753,9 @@ pm_remove() { # name → your package manager removes it
              asroot emerge --deselect "$at" >/dev/null && asroot emerge --depclean --ask=n "$at" ;;   # depclean: only if nothing else needs it
     gobo)    local d; d=$(gobo_installed "$1") || return 0; asroot RemoveProgram --batch "${d##*/}" ;;
     moss)    NOCONFIRM=true moss_do remove "$1" ;;
+    pkg)     asroot pkg delete -y "$1" && { asroot pkg autoremove -y >/dev/null || true; } ;;
+    pkg_add) asroot pkg_delete "$1" && { asroot pkg_delete -a >/dev/null 2>&1 || true; } ;;   # -a: what only it needed
+    pkgin)   asroot pkgin -y remove "$1" && { asroot pkgin -y autoremove >/dev/null || true; } ;;
     *)       return 1 ;;
   esac
 }
@@ -1575,6 +1813,9 @@ resolve_and_install() { # name reason
 
   # official-repo recipe → add the vendor's repo (key fingerprint pinned by the recipe), install from it
   local via nat; via=$(info_get "$info" via_repo)
+  # 😈 the BSDs: Main GURT's recipes are made for Linux (Linux programs, Flathub, distro repos), so the BSD's own
+  # package of the same app comes first (native_pkg= / native_pkg_add= / native_pkgin= in a recipe pick another name)
+  if [[ -n $BSD ]] && nat=$(bsd_native_for "$name" "$info") && native_install "$name" "$nat" "$reason"; then return; fi
   case $(info_get "$info" via_type) in
     flatpak|snap) if nat=$(native_for "$name" "$info") && native_install "$name" "$nat" "$reason"; then return; fi ;;
   esac
@@ -2410,9 +2651,15 @@ sync_pacman() { # tmp server-template('$repo' '$arch') repos [key]
 
 # ── dependency smarts: prefer what the host already has / can get natively ──
 CORE_RE='^(ncurses|ncurses-libs|ncurses-base|libncurses.*|libtinfo.*|readline|libreadline.*|bzip2-libs|libbz2.*|zlib|zlib1g|zlib-ng.*|openssl-libs|libssl.*|libcrypto.*|xz-libs|liblzma.*|libzstd.*|zstd-libs|libgcc_s1|glibc|glibc-common|glibc-minimal-langpack|libc6|libc-bin|libc|musl|filesystem|base-files|base|setup|systemd|systemd-libs|libsystemd0|libsystemd-shared|udev|libudev1|bash|sh|dash|coreutils|util-linux|shadow|dpkg|rpm|rpm-libs|pacman|zypper|libzypp|dnf|apt|debconf|debconf-2\.0|cdebconf|init-system-helpers|lsb-base|sysvinit-utils|gcc-libs|libgcc|libgcc-s1|libgcc_s1|libgcc1|libstdc\+\+|libstdc\+\+6|tzdata|ca-certificates|perl-base|linux-api-headers|fedora-release.*|openSUSE-release.*|glibc-langpack-.*)$'
-LDCACHE=""
+LDCACHE="" LDCACHE_FOR=""
 ld_has() {
-  [[ -n $LDCACHE ]] || LDCACHE=$( { ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null || true)
+  if [[ -z $LDCACHE || $LDCACHE_FOR != "${LX_ROOT:-host}" ]]; then
+    LDCACHE_FOR=${LX_ROOT:-host}
+    if [[ -n $LX_ROOT ]]; then   # FreeBSD's Linux layer: what's in /compat/linux, not the BSD's own libraries
+      LDCACHE=$(ld_synth "$LX_ROOT"/{lib64,lib,usr/lib64,usr/lib} "$LX_ROOT"/{,usr/}lib/"$CARCH"-linux-gnu)
+    elif [[ -n $BSD ]]; then LDCACHE=$(ld_synth /lib /usr/lib /usr/local/lib /usr/pkg/lib /usr/X11R7/lib /usr/X11R6/lib)
+    else LDCACHE=$( { ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null || true); fi
+  fi
   local n=$1 alt re
   # debian names say - where the library says _: libgdk-pixbuf-2.0-0 → libgdk_pixbuf-2.0.so.0
   if [[ $n =~ ^(.+)-([0-9][0-9.]*\.so.*)$ ]]; then alt="${BASH_REMATCH[1]//-/_}-${BASH_REMATCH[2]}"; else alt=${n//-/_}; fi
@@ -2434,15 +2681,17 @@ host_lib_pkg() { # debian/fedora-style library package → your distro's package
   done
   return 1
 }
+# libraries every distro has, but FreeBSD's Linux layer (Rocky's minimal userland) might not: there, they're looked for
+CORE_LIB_RE='^(ncurses|ncurses-libs|libncurses.*|libtinfo.*|readline|libreadline.*|bzip2-libs|libbz2.*|zlib|zlib1g|zlib-ng.*|openssl-libs|libssl.*|libcrypto.*|xz-libs|liblzma.*|libzstd.*|zstd-libs|systemd-libs|libsystemd0|libudev1)$'
 host_has() {
   local d=$1
-  [[ -z $d || $d =~ $CORE_RE ]] && return 0
+  [[ -z $d ]] && return 0
+  [[ $d =~ $CORE_RE ]] && ! { [[ -n $LX_ROOT ]] && [[ $d =~ $CORE_LIB_RE ]]; } && return 0
   case $d in
-    /*)           [[ -e $d ]]; return ;;
+    /*)           [[ -e ${LX_ROOT:-}$d ]]; return ;;
     *.so|*.so.*)  ld_has "$d"; return ;;
   esac
-  pm_has "$d" && return 0
-  command -v "$d" >/dev/null 2>&1 && return 0
+  if [[ -z $LX_ROOT ]]; then pm_has "$d" && return 0; command -v "$d" >/dev/null 2>&1 && return 0; fi   # FreeBSD's Linux layer: the BSD's own don't count
   # debian lib names encode the soname: libfoo6 → libfoo.so.6, libfoo-1.0-0 → libfoo-1.0.so.0, libfoo6t64 → libfoo.so.6
   local b=${d%t64}
   if [[ $b =~ ^(lib.*[a-z+_])([0-9]+)$ ]] || [[ $b =~ ^(lib.*[0-9])-([0-9]+)$ ]]; then
@@ -2471,6 +2720,8 @@ pm_available() {
     emerge) gentoo_atom "$1" >/dev/null ;;
     gobo)   gobo_installed "$1" >/dev/null || gobo_find official_package,recipe "$1" >/dev/null ;;
     moss)   [[ $1 == *\(*\) ]] || moss_has "$1" || [[ -n $(moss_ver "$1") ]] ;;   # providers: moss resolves them
+    pkg)    [[ -n $(pkg rquery '%n' "$1" 2>/dev/null) ]] ;;
+    pkg_add|pkgin) [[ -n $(bsd_avail_ver "$1") ]] ;;
     *)      return 1 ;;
   esac
 }
@@ -2613,6 +2864,7 @@ system_route() { # src name reason why
 WARNED_FOREIGN=false
 foreign_banner() {
   $WARNED_FOREIGN && return 0; WARNED_FOREIGN=true
+  if [[ -n $LX_ROOT ]]; then msg2 "Linux packages go into $LX_ROOT, where $BSD_NAME's Linux layer runs them. $BSD_NAME's own files stay untouched 🛡️"; return 0; fi
   msg2 "foreign packages install into /usr like their distro expects. gurt never overwrites files your distro owns, and never touches glibc/systemd/etc 🛡️"
 }
 
@@ -2721,6 +2973,7 @@ foreign_install() { # src name reason
   key=$(pkey "$src" "$name")
   [[ -n ${VISITED[$key]:-} ]] && return 0
   VISITED[$key]=1
+  [[ -n $BSD ]] && bsd_lx_on "$src/$name"   # a distro's packages are Linux programs
   ensure_idx "$src"
   row=$(idx_lookup "$src" "$name")
   [[ -n $row ]] || die "no package '$name' in $src (try: gurt search $src/$name)"
@@ -2732,7 +2985,7 @@ foreign_install() { # src name reason
   if [[ $name =~ $OSPART_RE ]]; then
     die "$src/$name is part of an operating system (kernel/boot/init) — that has to come from YOUR distro, not another one or a box 💀"
   fi
-  if [[ $name =~ $CORE_RE ]] && ! $FORCE; then
+  if [[ $name =~ $CORE_RE ]] && ! $FORCE && ! { [[ -n $LX_ROOT ]] && [[ $name =~ $CORE_LIB_RE ]]; }; then
     die "$src/$name is a core system package — another distro's copy of it would wreck your install 💀"
   fi
   local why=""
@@ -2901,6 +3154,7 @@ pkgfile_install() { # file-or-url reason
   f=$(fetch_arg "$f")
   fam=$(pkgfile_fam "$f")
   if [[ $fam == apk ]] && is_android_apk "$f"; then android_install_file "$f" "$reason"; return; fi   # an Android app, not Alpine
+  [[ -n $BSD ]] && bsd_lx_on "${f##*/}"   # .deb .rpm .apk… hold Linux programs
   command -v python3 >/dev/null && sig_gate "$f"   # signed (inside or next to it)? check it. not signed? nothing to say
   row=$(pkgfile_meta "$f")
   local F; tsv "$row"; name=${F[0]:-}; ver=${F[1]:-}; deps=${F[2]:-}; desc=${F[3]:-}; prov=${F[4]:-}; arch=${F[5]:-}
@@ -4171,6 +4425,7 @@ waydroid_ready() { command -v waydroid >/dev/null && [[ -f /var/lib/waydroid/way
 waydroid_running() { waydroid status 2>/dev/null | grep -qE '^Session:[[:space:]]+RUNNING'; }
 waydroid_get() { # install Waydroid itself, from your distro (or Waydroid's own apt repo, or the AUR)
   command -v waydroid >/dev/null && return 0
+  cros_native_no "Waydroid (Android apps)"
   $NODEPS && die "Waydroid isn't installed (and --nodeps is on)"
   msg "Android apps run in Waydroid 🤖 (a full Android in a container), and it isn't installed yet"
   ask "install Waydroid?" || die "no Waydroid, no Android apps"
@@ -4749,7 +5004,7 @@ PY
 #    - a command you don't have → gurt offers the package that has it
 #    GURT_HOTWYR=0 turns it off for a moment, `command apt …` skips it once ──
 HOOK_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/gurt"
-HOOK_PMS="apt apt-get dnf yum zypper pacman apk xbps-install xbps-query eopkg emerge"
+HOOK_PMS="apt apt-get dnf yum zypper pacman apk xbps-install xbps-query eopkg emerge pkg pkg_add pkgin"
 HOOK_MARK="# gurt Hotwyr (gurt hotwyr off removes this)"
 HOOK_NOTFOUND=200   # __cnf: nothing found, let the shell's own handler talk
 hook_pms() { local p; for p in $HOOK_PMS; do command -v "$p" >/dev/null && printf '%s ' "$p"; done; return 0; }
@@ -4890,6 +5145,10 @@ hook_pm_kind() { # pm args… → install | search | upgrade | (nothing)
                    elif [[ $1 == -S*u* ]]; then echo upgrade; fi ;; esac ;;
     xbps-install) if [[ -n $v ]]; then echo install; else for a; do [[ $a == -*u* ]] && { echo upgrade; break; }; done; fi ;;
     xbps-query)  for a; do [[ $a == -*s* ]] && { echo search; break; }; done ;;
+    pkg)         case $v in install|ins) echo install ;; search) echo search ;; upgrade) echo upgrade ;; esac ;;
+    pkgin)       case $v in install|in) echo install ;; search|se) echo search ;; upgrade|ug|full-upgrade|fug) echo upgrade ;; esac ;;
+    pkg_add)     for a; do [[ $a == -*u* ]] && { echo upgrade; return 0; }; done   # no verb: pkg_add foo installs, -u upgrades
+                 [[ -n $v ]] && echo install ;;
     emerge)      local up=0   # no verb: emerge foo installs, -s / --search searches, -u @world upgrades
                  for a; do case $a in --search|--searchdesc) echo search; return 0 ;; --update) up=1 ;; --*) ;;
                                       -*[sS]*) echo search; return 0 ;; -*u*) up=1 ;; esac; done
@@ -4910,7 +5169,7 @@ cmd_pmhook() { # [--sudo | --doas] pm args… — the real package manager first
       # the names it was asked for (not options, not the verb)
       for a; do
         [[ $a == -* ]] && continue
-        if (( skip )) && [[ $pm != pacman && $pm != xbps-install && $pm != emerge ]]; then skip=0; continue; fi
+        if (( skip )) && [[ $pm != pacman && $pm != xbps-install && $pm != emerge && $pm != pkg_add ]]; then skip=0; continue; fi
         [[ $pm == emerge ]] && { a=${a#[<>=~]}; a=${a#=}; a=${a##*/}; }   # emerge: =cat/name-1.0 → name-1.0
         names+=("${a%%[<>=:]*}")
       done
@@ -4991,7 +5250,8 @@ record_meta() { # key name version desc reason source
   rm -rf "$tmp"
 }
 
-cros_native_no() { # what → stop: it needs things ChromeOS itself doesn't have
+cros_native_no() { # what → stop: it needs things ChromeOS itself (or a BSD) doesn't have
+  [[ -n $BSD ]] && die "$1 is Linux-only, it doesn't run on $BSD_NAME 😈 look for the app in $PM (gurt search <name> shows it), or build it: Main GURT recipes build from source"
   $CROS_NATIVE || return 0
   die "$1 doesn't run on ChromeOS itself 💻 turn on Linux (Settings → About ChromeOS → Developers → Linux development environment) and use gurt in there for it, or look for it on Chromebrew: gurt search crew/<name>"
 }
@@ -5166,6 +5426,7 @@ box_cmd() { # src action [pkg]
 }
 ensure_box_tools() {
   local need=()
+  cros_native_no "boxes (distrobox + podman)"
   command -v podman >/dev/null || command -v docker >/dev/null || need+=(podman)
   command -v distrobox >/dev/null || need+=(distrobox)
   if (( ${#need[@]} )); then
@@ -5273,6 +5534,8 @@ pm_version() { # what version would your distro install?
             else for v in $(gentoo_repos); do printf '%s\n' "$v/$at"/*.ebuild; done | sed 's|.*/||; s|\.ebuild$||' | while read -r v; do gentoo_split "$v" | cut -f2; done | grep -v '^9999' | sort -V | tail -n1; fi ;;   # 9999 = live git ebuilds
     gobo)   local u; u=$(gobo_find official_package,recipe "$1") && gobo_url_ver "$u" ;;
     moss)   moss_ver "$1" ;;
+    pkg)    pkg rquery '%v' "$1" 2>/dev/null | head -n1 ;;
+    pkg_add|pkgin) bsd_avail_ver "$1" ;;
     *)      true ;;
   esac
 }
@@ -5484,6 +5747,7 @@ aur_install() { # name reason
   local name=$1 reason=${2:-dep} key="aur:$1" dir ver d
   [[ -n ${VISITED[$key]:-} ]] && return 0
   VISITED[$key]=1
+  [[ -n $BSD ]] && bsd_lx_on "aur/$name"   # Arch's packages: Linux programs (and Arch's deps)
   need_tool git aur
   msg "fetching aur/$name"
   dir=$(aur_clone "$name") || die "no AUR package called '$name' (try: gurt search aur/$name)"
@@ -5886,6 +6150,8 @@ native_names() { # what your distro's package manager installed, one name per li
     emerge)         local d; for d in "$GENTOO_DB"/*/*/; do d=${d%/}; gentoo_split "$d" | cut -f1; done ;;
     gobo)           local d; for d in "$GOBO_PROGRAMS"/*/; do d=${d%/}; [[ -e $d/Current ]] && echo "${d##*/}"; done ;;
     moss)           moss_list installed | cut -f1 ;;
+    pkg)            pkg query '%n' 2>/dev/null ;;
+    pkg_add|pkgin)  pkg_info 2>/dev/null | awk '{ print $1 }' | sed -E 's/-[0-9][^-]*(-[^-]+)?$//' ;;
   esac
   return 0
 }
@@ -6152,6 +6418,9 @@ cmd_why() {
         emerge) msg2 "what needs it: equery depends $name  (gentoolkit) · in your world file? grep $name /var/lib/portage/world" ;;
         gobo)   msg2 "what needs it: CheckDependants $name" ;;
         moss)   msg2 "what it is: moss info $name · explicitly installed ones: moss pkg list --explicit" ;;
+        pkg)    msg2 "what needs it: pkg info -r $name · installed on purpose? pkg query '%a' $name (0 = yes)" ;;
+        pkg_add) msg2 "what needs it: pkg_info -R $name" ;;
+        pkgin)  msg2 "what needs it: pkgin show-rev-deps $name" ;;
       esac
       return 0
     fi
@@ -6202,6 +6471,7 @@ native_sizes() { # → "bytes<TAB>pm/name" for what your distro's package manage
     emerge) local d b; for d in "$GENTOO_DB"/*/*/; do d=${d%/}; [[ -s $d/SIZE ]] || continue; read -r b <"$d/SIZE"
               [[ $b =~ ^[0-9]+$ ]] && printf '%d\temerge/%s\n' "$b" "$(gentoo_split "$d" | cut -f1)"; done ;;
     gobo)   du -sb "$GOBO_PROGRAMS"/*/ 2>/dev/null | awk -F'\t' '{ n = $2; sub(/\/$/, "", n); sub(/.*\//, "", n); printf "%d\tgobo/%s\n", $1, n }' ;;
+    pkg)    pkg query '%sb\t%n' 2>/dev/null | awk -F'\t' '$1 ~ /^[0-9]+$/ { printf "%d\tpkg/%s\n", $1, $2 }' ;;
   esac
   return 0
 }
@@ -6242,7 +6512,7 @@ cmd_hogs() { # [--all|all] [--tsv] [n] | junk [--tsv] | clean [what…]
 
 # ── gurt hogs junk: caches, trash + leftovers that are safe to toss · gurt hogs clean [what…] tosses them ──
 dir_bytes() { du -sb -- "$@" 2>/dev/null | awk '{ s += $1 } END { printf "%d\n", s }'; }
-pm_cache_dirs() { case $PM in zypper) echo /var/cache/zypp/packages ;; apt) echo /var/cache/apt/archives ;; pacman) echo /var/cache/pacman/pkg ;; dnf) echo /var/cache/dnf /var/cache/libdnf5 ;; emerge) gentoo_distdir ;; gobo) echo /Data/Compile/Archives ;; moss) echo /.moss/cache ;; esac; }
+pm_cache_dirs() { case $PM in zypper) echo /var/cache/zypp/packages ;; apt) echo /var/cache/apt/archives ;; pacman) echo /var/cache/pacman/pkg ;; dnf) echo /var/cache/dnf /var/cache/libdnf5 ;; emerge) gentoo_distdir ;; gobo) echo /Data/Compile/Archives ;; moss) echo /.moss/cache ;; pkg) echo /var/cache/pkg ;; pkgin) echo /var/db/pkgin/cache ;; esac; }
 gentoo_distdir() { local d; d=$(portageq distdir 2>/dev/null) || d=""; [[ -d $d ]] || d=/var/cache/distfiles; [[ -d $d ]] || d=/usr/portage/distfiles; echo "$d"; }
 junk_items() { # → what<TAB>bytes<TAB>description<TAB>needs root (1|0)
   local b d trash="${XDG_DATA_HOME:-$HOME/.local/share}/Trash" dirs=()
@@ -6297,6 +6567,8 @@ junk_clean() { # [what…]
                                else asroot find "$(gentoo_distdir)" -maxdepth 1 -type f -delete; fi ;;   # re-downloaded when needed
                        gobo)   asroot find /Data/Compile/Archives -maxdepth 1 -type f -delete ;;   # Compile downloads them again when needed
                        moss)   asroot moss cache prune ;;   # what no saved state needs anymore
+                       pkg)    asroot pkg clean -ay ;;
+                       pkgin)  asroot pkgin clean ;;
                      esac >/dev/null || { warn "$PM couldn't clean its cache"; continue; } ;;
       journal)       asroot journalctl --vacuum-size=200M >/dev/null 2>&1 || { warn "couldn't shrink the logs"; continue; } ;;
       coredumps)     asroot find /var/lib/systemd/coredump -type f -delete || { warn "couldn't delete the crash dumps"; continue; } ;;
@@ -6632,6 +6904,80 @@ cmd_notify() { # [on|off|now]
   esac
 }
 
+# ── 🔗 gpm:// links: GURT's install links. a website's "install with GURT" button, a setup you share with a friend ──
+#   gpm://install/<app>[,<app>…]      gpm://install/firefox,flatpak/org.gimp.GIMP
+#   gpm://pack/<id>                   a package pack (gurt pack list)
+#   gpm://setup?apps=a,b&packs=dev&srcs=flatpak&skin=xp    the GURT Setup Wizard, with all that already picked
+# a link never installs anything by itself: GURT's app (the desktop opens links there) and gurt open show what it is
+# and ask first. https://gurtproject.org/#setup=… is the same setup as a web page, with an "open in GURT" button
+GPM_SKINS="gurt win11 xp w95 vapor hacker"
+GPM_MAX=60
+gpm_spec_ok() { [[ ${#1} -le 200 && $1 =~ ^[A-Za-z0-9][A-Za-z0-9._+°:@/-]*$ && $1 != *..* ]]; }
+url_decode() { local s=${1//+/ }; printf '%b' "${s//%/\\x}"; }
+gpm_parse() { # url → "kind=…" then "app=…" / "pack=…" / "src=…" / "skin=…" lines (anything odd: return 1, nothing printed)
+  local u=$1 kind rest q k v x out=() n=0
+  u=${u#gpm://}; u=${u#gpm:}; u=${u#/}
+  kind=${u%%[/?]*}; rest=${u#"$kind"}; rest=${rest#/}
+  case $kind in
+    install) q=${rest%%\?*}
+             IFS=, read -ra x <<<"$q"
+             for v in "${x[@]}"; do v=$(url_decode "$v"); [[ -z $v ]] && continue; gpm_spec_ok "$v" || return 1; out+=("app=$v"); n=$((n + 1)); done ;;
+    pack)    v=$(url_decode "${rest%%[/?]*}"); [[ $v =~ ^[a-z0-9-]{1,40}$ ]] || return 1; out+=("pack=$v"); n=1 ;;
+    setup)   q=${rest#*\?}; [[ $rest == *\?* ]] || q=$rest
+             IFS='&' read -ra x <<<"$q"
+             for k in "${x[@]}"; do
+               v=$(url_decode "${k#*=}"); k=${k%%=*}
+               case $k in
+                 apps)  IFS=, read -ra x2 <<<"$v"; for v in "${x2[@]}"; do [[ -z $v ]] && continue; gpm_spec_ok "$v" || return 1; out+=("app=$v"); n=$((n + 1)); done ;;
+                 packs) IFS=, read -ra x2 <<<"$v"; for v in "${x2[@]}"; do [[ $v =~ ^[a-z0-9-]{1,40}$ ]] || return 1; out+=("pack=$v"); done ;;
+                 srcs)  IFS=, read -ra x2 <<<"$v"; for v in "${x2[@]}"; do [[ $v =~ ^[a-z0-9]{1,20}$ ]] || return 1; out+=("src=$v"); done ;;
+                 skin)  [[ " $GPM_SKINS " == *" $v "* ]] && out+=("skin=$v") ;;   # an unknown (or locked) skin: just no skin
+               esac
+             done ;;
+    *) return 1 ;;
+  esac
+  (( n <= GPM_MAX && ${#out[@]} )) || return 1
+  echo "kind=$kind"; printf '%s\n' "${out[@]}"
+}
+cmd_open() { # gpm://… — what the link wants, then (after you say yes) it happens
+  local u=${1:-} rows kind apps=() packs=() srcs=() l self ok=0 bad=()
+  [[ $u == gpm:* ]] || die "usage: gurt open gpm://install/<app>  (or a gpm://pack/… or gpm://setup?… link)"
+  rows=$(gpm_parse "$u") || die "that isn't a GURT link gurt can read (or it asks for something odd), so nothing happens: $u"
+  while IFS= read -r l; do
+    case $l in kind=*) kind=${l#kind=} ;; app=*) apps+=("${l#app=}") ;; pack=*) packs+=("${l#pack=}") ;; src=*) srcs+=("${l#src=}") ;; esac
+  done <<<"$rows"
+  # a setup link on a desktop: the GURT Setup Wizard shows it all, ticked, and you click through it
+  if [[ $kind == setup ]] && has_display && [[ -z ${GURT_OPEN_TERMINAL:-} ]] && gui_bin >/dev/null; then exec "$(gui_bin)" --gurt "$(readlink -f "$0")" --wizard "$u"; fi
+  msg "🔗 a GURT link"
+  (( ${#apps[@]} )) && msg2 "apps: ${apps[*]}"
+  (( ${#packs[@]} )) && msg2 "packs: ${packs[*]}"
+  (( ${#srcs[@]} )) && msg2 "sources: ${srcs[*]}"
+  ask "do it?" || die "nothing installed"
+  self=$(readlink -f "$0")
+  for l in "${srcs[@]}"; do "$self" sync "$l" || bad+=("$l"); done
+  for l in "${packs[@]}"; do "$self" -y pack "$l" || bad+=("pack $l"); done
+  for l in "${apps[@]}"; do if "$self" -y install "$l"; then ok=$((ok + 1)); else bad+=("$l"); fi; done
+  (( ${#bad[@]} )) && die "these didn't work: ${bad[*]}"
+  msg "the link's done ✅"
+}
+cmd_link() { # [--setup] apps… | --pack <id> | --mine → a gpm:// link (and the website's version of it)
+  local setup=false pack="" apps=() a q
+  while (( $# )); do
+    case $1 in
+      --setup) setup=true ;;
+      --pack) shift; pack=${1:?--pack needs a pack id} ;;
+      --mine) setup=true; while IFS= read -r a; do [[ $a == \#* || $a == outsource\ * || -z $a ]] || apps+=("$a"); done < <(cmd_export) ;;
+      *) gpm_spec_ok "$1" || die "$1 isn't an app name gurt puts in a link"; apps+=("$1") ;;
+    esac
+    shift
+  done
+  if [[ -n $pack ]]; then [[ $pack =~ ^[a-z0-9-]{1,40}$ ]] || die "no pack called $pack"; echo "gpm://pack/$pack"; return 0; fi
+  (( ${#apps[@]} )) || die "usage: gurt link <app…>   gurt link --setup <app…>   gurt link --pack <id>   gurt link --mine"
+  (( ${#apps[@]} <= GPM_MAX )) || die "that's ${#apps[@]} apps, a link holds $GPM_MAX"
+  q=$(IFS=,; echo "${apps[*]}")
+  if $setup; then echo "gpm://setup?apps=$q"; echo "https://gurtproject.org/#setup=apps=$q"
+  else echo "gpm://install/$q"; fi
+}
 cmd_export() {
   local d k out=${1:--}
   {
@@ -6723,7 +7069,7 @@ cmd_complete() {
                  sed -n 's/^variants=(\([^)]*\)).*/\1/p' "$f" | head -n1 | tr ' ' '\n' | sed "/^$/d; s|^|sys/${d##*/}:|"; done ;;
     commands)  printf '%s\n' sync search info install update upgrade self-update uninstall remove autoremove list files owns lottery sysup \
                  build add srcinfo checksum new repo dirt gui grape de outsource undo rollback hold unhold export import completions doctor version help yo \
-                 convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack ;;
+                 convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack open link ;;
     sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew dirt sys ;;
   esac
   return 0
@@ -6748,7 +7094,9 @@ gui_fetch() { # download (or build) gurt-app into gurt's cache → its path
   a=$(app_arch) || die "GURT's app is built for x86_64 and aarch64, not $(uname -m) (gurt itself works fine in a terminal: gurt help)"
   out="$GURT_CACHE/app/gurt-app-$GURT_VERSION-$a"; mkdir -p "${out%/*}"
   tmp=$(mktemp -d)
-  for tag in "download/v$GURT_VERSION" "latest/download"; do
+  # the BSDs: the release's app is a Linux program, so it gets built right here (Rust: pkg install rust / pkg_add rust / pkgin install rust)
+  if [[ -n $BSD ]] && ! command -v cargo >/dev/null; then rm -rf "$tmp"; die "GURT's app gets built from source on $BSD_NAME, and that needs Rust: $(bsd_install_hint rust)"; fi
+  [[ -n $BSD ]] || for tag in "download/v$GURT_VERSION" "latest/download"; do
     curl -fsSL -o "$tmp/app" "$GURT_APP_URL/$tag/gurt-app-$a" 2>/dev/null && curl -fsSL -o "$tmp/sums" "$GURT_APP_URL/$tag/SHA256SUMS" 2>/dev/null || continue
     want=$(awk -v f="gurt-app-$a" '$2 == f || $2 == "*" f { print $1 }' "$tmp/sums")
     got=$(sha256sum "$tmp/app" | cut -d' ' -f1)
@@ -6802,10 +7150,12 @@ gui_desktop_entry() { # add "GURT" to your app menu (just for you, no sudo)
     "Exec=$(readlink -f "$0") gui --wizard" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt-setup" "Categories=System;Settings;" "Keywords=gurt;setup;wizard;install;" \
     > "$data/applications/gurt-setup.desktop"
   entry=$(printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=GURT" "GenericName=Package Manager" \
-    "Comment=every distro's packages, on every distro" "Exec=$(readlink -f "$0") gui %f" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt" \
+    "Comment=every distro's packages, on every distro" "Exec=$(readlink -f "$0") gui %u" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt" \
     "Categories=System;PackageManager;" "Keywords=packages;install;aur;apt;flatpak;" "MimeType=$GURT_MIMES")
   [[ $entry == "$(cat "$data/applications/gurt.desktop" 2>/dev/null)" ]] && return 0
   printf '%s\n' "$entry" > "$data/applications/gurt.desktop"
+  # gpm:// links open in GURT (unless something else already took them)
+  command -v xdg-mime >/dev/null && [[ -z $(xdg-mime query default x-scheme-handler/gpm 2>/dev/null) ]] && xdg-mime default gurt.desktop x-scheme-handler/gpm 2>/dev/null
   # tell the app menu (KDE caches it)
   command -v update-desktop-database >/dev/null && update-desktop-database -q "$data/applications" 2>/dev/null
   for f in kbuildsycoca6 kbuildsycoca5; do command -v "$f" >/dev/null && { "$f" >/dev/null 2>&1 & break; }; done
@@ -6813,7 +7163,7 @@ gui_desktop_entry() { # add "GURT" to your app menu (just for you, no sudo)
 }
 # .gurt and .gurtsrc files get their own types + icons, and double-clicking one opens it in GURT. source tarballs and
 # zips get "Open with GURT" too (it builds them), but your archive app stays their default
-GURT_MIMES="application/x-gurt-package;application/x-gurt-source;application/x-stone;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-zstd-compressed-tar;application/zip;"
+GURT_MIMES="application/x-gurt-package;application/x-gurt-source;application/x-stone;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-zstd-compressed-tar;application/zip;x-scheme-handler/gpm;"
 gui_mime_types() { # data-dir icon-png
   local data=$1 png=$2 xml
   xml='<?xml version="1.0" encoding="UTF-8"?>
@@ -6968,6 +7318,9 @@ os_dep() {
     gobo)       for c in "$d" "lib$d" "${d#lib}"; do pm_available "$c" && { NATIVE_Q+=("$c"); return 0; }; done ;;
     moss)       for c in "$d-devel" "lib$d-devel" "$d"; do pm_available "$c" && { NATIVE_Q+=("$c"); return 0; }; done
                 NATIVE_Q+=("pkgconfig($d)"); return 0 ;;   # moss finds whatever provides it
+    pkg|pkg_add|pkgin)   # the BSDs ship headers with the library: one package, no -dev
+                for c in "$d" "lib$d" "${d#lib}" "${d,,}"; do pm_available "$c" && { NATIVE_Q+=("$c"); return 0; }; done
+                warn "$PM doesn't have $d (or under another name: map it in deps.map) — the build might stop without it"; return 0 ;;
   esac
   foreign_dep aur "$d"
 }
@@ -7427,6 +7780,21 @@ system_upgrade() {
     crew)
       msg "💻 updating Chromebrew (crew update + upgrade). ChromeOS updates itself: Settings → About ChromeOS"
       crew update && crew upgrade < <(yes) ;;
+    pkg)
+      $NOCONFIRM && y=(-y)
+      if [[ $BSD_ID == freebsd ]] && command -v freebsd-update >/dev/null && [[ $(freebsd-version 2>/dev/null) != *-CURRENT* && $(freebsd-version 2>/dev/null) != *-STABLE* ]]; then
+        msg "😈 updating FreeBSD (freebsd-update for the base system, then pkg upgrade)"
+        asroot env PAGER=cat freebsd-update --not-running-from-cron fetch && { asroot freebsd-update install || true; }   # install: "no updates" is exit 2
+      else msg "😈 updating your packages (pkg upgrade)"; fi
+      asroot pkg upgrade "${y[@]}" ;;
+    pkg_add)
+      msg "🐡 updating OpenBSD (syspatch for the base system, then pkg_add -u)"
+      command -v syspatch >/dev/null && { asroot syspatch || warn "syspatch had problems (snapshots don't get syspatches: sysupgrade -s)"; }
+      command -v fw_update >/dev/null && { asroot fw_update >/dev/null 2>&1 || true; }
+      $NOCONFIRM && y=(-I); asroot pkg_add -u "${y[@]}" ;;
+    pkgin)
+      msg "🚩 updating your packages (pkgin full-upgrade). NetBSD's base system updates with sysupgrade (pkgin install sysupgrade)"
+      $NOCONFIRM && y=(-y); asroot pkgin "${y[@]}" update && asroot pkgin "${y[@]}" full-upgrade ;;
     lfs) msg "🐧 Linux From Scratch updates by rebuilding: check the LFS + BLFS errata and security advisories"
          msg2 "https://www.linuxfromscratch.org/lfs/advisories/ · https://www.linuxfromscratch.org/blfs/advisories/"
          msg2 "(gurt still updates everything it installed)"; return 0 ;;
@@ -7445,6 +7813,8 @@ system_updates_count() {
     emerge) timeout 180 emerge --pretend --update --deep --newuse --quiet @world 2>/dev/null | grep -c '^\[ebuild' ;;
     gobo)   command -v SuggestUpdates >/dev/null && timeout 120 SuggestUpdates 2>/dev/null | grep -c "^'" ;;
     moss)   moss_list sync | grep -c . ;;
+    pkg)    pkg version -qRl '<' 2>/dev/null | grep -c . ;;
+    pkgin)  pkgin -n full-upgrade 2>/dev/null | grep -oE '^[0-9]+ packages? to (upgrade|refresh)' | awk '{ n += $1 } END { print n + 0 }' ;;
   esac
   return 0
 }
@@ -7646,7 +8016,7 @@ cmd_uninstall() {
   exit 0
 }
 # run a command as root and never come back (gurt's own file is about to vanish)
-exec_root() { $PACMAN_FN && [[ ${1:-} == pacman ]] && set -- "$PACMAN_BIN" "${@:2}"; if (( EUID == 0 )); then exec "$@"; elif [[ $(root_tool) == doas ]]; then exec doas "$@"; elif [[ $(root_tool) == pkexec ]]; then exec pkexec "$(type -P -- "$1" || echo "$1")" "${@:2}"; else exec sudo "$@"; fi; }
+exec_root() { $PACMAN_FN && [[ ${1:-} == pacman ]] && set -- "$PACMAN_BIN" "${@:2}"; bsd_fullpath "$@"; set -- "${BSD_CMD[@]}"; if (( EUID == 0 )); then exec "$@"; elif [[ $(root_tool) == doas ]]; then exec doas "$@"; elif [[ $(root_tool) == pkexec ]]; then exec pkexec "$(type -P -- "$1" || echo "$1")" "${@:2}"; else exec sudo "$@"; fi; }
 cmd_self_update() {
   local self new tmp dir
   self=$(readlink -f "$0")
@@ -9577,8 +9947,9 @@ main() {
   # icontd runs gurt from scripts and installers (arch-chroot too): no terminal on stdin = no questions, yes to everything
   $ICONTD && [[ ! -t 0 ]] && NOCONFIRM=true
   set -- "${args[@]}"
+  [[ ${1:-} == gpm:* ]] && set -- open "$@"   # gurt gpm://… (what the desktop hands over when there's no GURT app)
   # 🍎 macOS: its own commands (Homebrew, the App Store, the Linux VM); the few that only touch gurt's settings run below
-  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve) ;; *) mac_main "$@"; return ;; esac; fi
+  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve|open|link) ;; *) mac_main "$@"; return ;; esac; fi
   local cmd=${1:-hi}; shift || true
   [[ $cmd == __complete ]] || ensure_completions
   dev_gate "$cmd"
@@ -9651,7 +10022,7 @@ main() {
     files)             cmd_files "$@" ;;
     history|log)       cmd_history "$@" ;;
     cache)             cmd_cache "$@" ;;
-    run|open|launch)   cmd_run "$@" ;;
+    run|launch)        cmd_run "$@" ;;
     owns)              cmd_owns "$@" ;;
     build)             build_pkg "${1:-.}" "${2:-$PWD}"; echo "$BUILT_PKG" ;;
     srcpack)           cmd_srcpack "$@" ;;
@@ -9673,13 +10044,15 @@ main() {
     __keygen)          cmd_keygen "$@" ;;
     unhold|unpin)      (( $# )) || die "unhold what tho"; cmd_unhold "$@" ;;
     export)            cmd_export "$@" ;;
+    open)              if [[ ${1:-} == gpm:* ]]; then cmd_open "$@"; else cmd_run "$@"; fi ;;   # open <app> runs it, like before
+    link)              cmd_link "$@" ;;
     lottery|lotto|gamble) cmd_lottery "$@" ;;
     import)            cmd_import "$@" ;;
     __complete)        cmd_complete "$@" ;;
     __achieve)         [[ ${1:-} =~ ^[a-z0-9]+$ ]] && achieve "$1" ;;
     __devunlock)       [[ $(dev_state) == locked ]] || exit 0; IFS= read -r p || p=""; dev_check "$p" ;;   # the app sends it on stdin
     __aeryn-env)       $AERYN || die "this isn't AerynOS"; aeryn_env ;;
-    __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)" ;;
+    __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)"; echo "bsd=${BSD_ID:-no}" ;;
     gui)               cmd_gui "$@" ;;
     grape)             die "Grape is for Macs (Linux apps on macOS). you're on Linux: Linux apps just run here 🍇 gurt install <app>" ;;
     completions)       completion_script "${1:?usage: gurt completions bash|zsh|fish}" ;;

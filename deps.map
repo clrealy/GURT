@@ -1,38 +1,38 @@
 # deps.map — translates GENERIC dependency names into each distro's real package names
 #
 # format:  <generic>  <pm>=<pkg>[,<pkg>...]  ...
-#   pm keys: apt dnf pacman zypper apk xbps emerge eopkg gobo moss   (yum uses the dnf column; gobo = GoboLinux, names are its /Programs names; moss = AerynOS, providers like binary(gcc) work)
+#   pm keys: apt dnf pacman zypper apk xbps emerge eopkg gobo moss pkg pkg_add pkgin   (yum uses the dnf column; gobo = GoboLinux, names are its /Programs names; moss = AerynOS, providers like binary(gcc) work; pkg = FreeBSD/GhostBSD/DragonFly, pkg_add = OpenBSD, pkgin = NetBSD)
 #   <pm>=-   means "nothing to install on this distro"
 #   missing pm key → gurt just tries the generic name as-is
 #
 # recipes ONLY use the generic names on the left. PRs adding more mappings are goated 🙏
 
 # ── toolchains & build systems ──
-cc          apt=build-essential  dnf=gcc,gcc-c++,make  pacman=base-devel  zypper=gcc,gcc-c++,make  apk=build-base  xbps=base-devel  emerge=-  eopkg=gcc,make  gobo=GCC,Make  moss=binary(gcc),binary(g++),binary(make)
-make        emerge=dev-build/make
-cmake       emerge=dev-build/cmake
-meson       emerge=dev-build/meson
-ninja       apt=ninja-build  dnf=ninja-build  apk=samurai  emerge=dev-build/ninja
-pkg-config  apt=pkg-config  dnf=pkgconf-pkg-config  pacman=pkgconf  zypper=pkgconf-pkg-config  apk=pkgconf  xbps=pkg-config  emerge=dev-util/pkgconf
-autotools   apt=autoconf,automake,libtool  dnf=autoconf,automake,libtool  pacman=autoconf,automake,libtool  zypper=autoconf,automake,libtool  apk=autoconf,automake,libtool  xbps=autoconf,automake,libtool  emerge=-
+cc          apt=build-essential  dnf=gcc,gcc-c++,make  pacman=base-devel  zypper=gcc,gcc-c++,make  apk=build-base  xbps=base-devel  emerge=-  eopkg=gcc,make  gobo=GCC,Make  moss=binary(gcc),binary(g++),binary(make)  pkg=-  pkg_add=-  pkgin=-
+make        emerge=dev-build/make  pkg=gmake  pkg_add=gmake  pkgin=gmake
+cmake       emerge=dev-build/cmake  pkg=cmake  pkg_add=cmake  pkgin=cmake
+meson       emerge=dev-build/meson  pkg=meson  pkg_add=meson  pkgin=meson
+ninja       apt=ninja-build  dnf=ninja-build  apk=samurai  emerge=dev-build/ninja  pkg=ninja  pkg_add=ninja  pkgin=ninja
+pkg-config  apt=pkg-config  dnf=pkgconf-pkg-config  pacman=pkgconf  zypper=pkgconf-pkg-config  apk=pkgconf  xbps=pkg-config  emerge=dev-util/pkgconf  pkg=pkgconf  pkg_add=pkgconf  pkgin=pkgconf
+autotools   apt=autoconf,automake,libtool  dnf=autoconf,automake,libtool  pacman=autoconf,automake,libtool  zypper=autoconf,automake,libtool  apk=autoconf,automake,libtool  xbps=autoconf,automake,libtool  emerge=-  pkg=autoconf,automake,libtool  pkg_add=autoconf%2.72,automake%1.16,libtool  pkgin=autoconf,automake,libtool
 git         emerge=dev-vcs/git
 curl        emerge=net-misc/curl
 unzip       emerge=app-arch/unzip
 xdg-utils   emerge=x11-misc/xdg-utils
-flatpak     emerge=sys-apps/flatpak
+flatpak     emerge=sys-apps/flatpak  pkg=-  pkg_add=-  pkgin=-
 podman      emerge=app-containers/podman
 distrobox   emerge=app-containers/distrobox
-patchelf    emerge=dev-util/patchelf
-linux-headers  apt=linux-libc-dev  dnf=kernel-headers  pacman=linux-api-headers  zypper=linux-glibc-devel  apk=linux-headers  xbps=kernel-libc-headers  emerge=sys-kernel/linux-headers  eopkg=linux-headers
+patchelf    emerge=dev-util/patchelf  pkg=patchelf  pkg_add=patchelf  pkgin=patchelf
+linux-headers  apt=linux-libc-dev  dnf=kernel-headers  pacman=linux-api-headers  zypper=linux-glibc-devel  apk=linux-headers  xbps=kernel-libc-headers  emerge=sys-kernel/linux-headers  eopkg=linux-headers  pkg=-  pkg_add=-  pkgin=-
 zstd        emerge=app-arch/zstd
-binutils    emerge=sys-devel/binutils
-gnupg       apt=gpgv,gnupg  dnf=gnupg2  pacman=gnupg  zypper=gpg2  apk=gnupg,gpgv  xbps=gnupg  emerge=app-crypt/gnupg
+binutils    emerge=sys-devel/binutils  pkg=binutils  pkg_add=-  pkgin=-
+gnupg       apt=gpgv,gnupg  dnf=gnupg2  pacman=gnupg  zypper=gpg2  apk=gnupg,gpgv  xbps=gnupg  emerge=app-crypt/gnupg  pkg=gnupg  pkg_add=gnupg  pkgin=gnupg
 nvim        apt=neovim  dnf=neovim  pacman=neovim  zypper=neovim  apk=neovim  xbps=neovim  eopkg=neovim  emerge=app-editors/neovim
 # gio: apps use it to move files to the trash
 glib-bin    apt=libglib2.0-bin  dnf=glib2  pacman=glib2  zypper=glib2-tools  apk=glib  xbps=glib  eopkg=glib2  emerge=dev-libs/glib
-bsdtar      apt=libarchive-tools  dnf=bsdtar  pacman=libarchive  zypper=bsdtar  apk=libarchive-tools  xbps=bsdtar  emerge=app-arch/libarchive
-rpm2cpio    apt=rpm2cpio,cpio  dnf=rpm,cpio  pacman=rpm-tools,cpio  zypper=rpm,cpio  apk=rpm2cpio,cpio  xbps=rpm2cpio,cpio  emerge=app-arch/rpm,app-arch/cpio
-7zip        apt=7zip  dnf=7zip  pacman=7zip  zypper=7zip  apk=7zip  xbps=7zip  eopkg=p7zip  emerge=app-arch/7zip
+bsdtar      apt=libarchive-tools  dnf=bsdtar  pacman=libarchive  zypper=bsdtar  apk=libarchive-tools  xbps=bsdtar  emerge=app-arch/libarchive  pkg=-  pkg_add=libarchive  pkgin=libarchive
+rpm2cpio    apt=rpm2cpio,cpio  dnf=rpm,cpio  pacman=rpm-tools,cpio  zypper=rpm,cpio  apk=rpm2cpio,cpio  xbps=rpm2cpio,cpio  emerge=app-arch/rpm,app-arch/cpio  pkg=rpm2cpio  pkg_add=rpm2cpio  pkgin=rpm2cpio
+7zip        apt=7zip  dnf=7zip  pacman=7zip  zypper=7zip  apk=7zip  xbps=7zip  eopkg=p7zip  emerge=app-arch/7zip  pkg=7-zip  pkg_add=p7zip  pkgin=7-zip
 wine        apt=wine  dnf=wine  pacman=wine  zypper=wine  apk=wine  xbps=wine  eopkg=wine  emerge=app-emulation/wine-vanilla
 
 bc          emerge=sys-devel/bc
@@ -47,7 +47,7 @@ cpio        emerge=app-alternatives/cpio
 xz          apt=xz-utils  emerge=app-arch/xz-utils
 
 # ── languages ──
-python3     pacman=python  emerge=dev-lang/python
+python3     pacman=python  emerge=dev-lang/python  pkg=python3  pkg_add=python%3  pkgin=python311
 # python's venv module (Debian splits it out; everyone else ships it with python)
 python3-venv  apt=python3-venv  dnf=-  pacman=-  zypper=-  apk=-  xbps=-  eopkg=-  emerge=-
 # tkinter, Python's built-in GUI toolkit (Gentoo: comes with dev-lang/python[tk])

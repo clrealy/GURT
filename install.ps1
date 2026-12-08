@@ -1,5 +1,5 @@
-# gurt on Windows: native. Windows apps come from winget / scoop / Chocolatey; Linux-only apps go to WSL, which gurt
-# offers to set up the first time you ask for one (nothing about WSL happens here).
+# gurt on Windows: your apps live in WSL (Linux inside Windows). `gurt` here runs Linux gurt in WSL, and offers to set
+# WSL up the first time you install an app (nothing about WSL happens here).
 # usage (PowerShell):  irm https://raw.githubusercontent.com/clrealy/GURT/main/install.ps1 | iex
 #   (GURTSetupWizard.exe runs this too, next to its own copies of gurt.ps1 and the app)
 #
@@ -57,6 +57,16 @@ function Install-Gurt {
       $sc.Save()
       Info 'added GURT to your Start menu'
     } catch { Info "couldn't make the Start menu shortcut ($($_.Exception.Message)), run: gurt gui" }
+    # gpm:// links (a website's "install with GURT" button) open GURT's app, which asks before it does anything
+    try {
+      $k = 'HKCU:\Software\Classes\gpm'
+      New-Item -Force -Path "$k\shell\open\command" | Out-Null
+      Set-ItemProperty -Path $k -Name '(default)' -Value 'URL:GURT link'
+      Set-ItemProperty -Path $k -Name 'URL Protocol' -Value ''
+      if (Test-Path $ico) { New-Item -Force -Path "$k\DefaultIcon" | Out-Null; Set-ItemProperty -Path "$k\DefaultIcon" -Name '(default)' -Value $ico }
+      Set-ItemProperty -Path "$k\shell\open\command" -Name '(default)' -Value "`"$app`" --gurt `"$(Join-Path $bin 'gurt.ps1')`" `"%1`""
+      Info 'gpm:// links open in GURT'
+    } catch { Info "couldn't register gpm:// links ($($_.Exception.Message))" }
   }
 
   Say "getting Main GURT's app list"
@@ -68,6 +78,9 @@ function Install-Gurt {
     Start-Process -FilePath $app -ArgumentList '--gurt', "`"$(Join-Path $bin 'gurt.ps1')`"", '--wizard'
   }
   Info 'open a new terminal, then:  gurt install firefox   (or: gurt gui)'
-  Info 'apps that only exist for Linux go in WSL: gurt sets it up the first time you ask for one'
+  $lx = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+  if (-not ((Test-Path $lx) -and @(Get-ChildItem $lx -ErrorAction SilentlyContinue).Count)) {
+    Info 'your apps live in WSL (Linux inside Windows): the first gurt install sets it up (Windows asks for admin once)'
+  }
 }
 Install-Gurt
