@@ -74,7 +74,7 @@ impl Wiz {
         if !miss.is_empty() && (self.utils || (self.srcs.contains("flatpak") && miss.iter().any(|m| m == "flatpak"))) {
             t.push(Task { label: format!("install the utilities apps need ({})", miss.join(", ")), args: s(&["-y", "utils"]), st: "", log: String::new() });
         }
-        for src in self.srcs.iter().filter(|_| !app.st.windows && !app.st.mac) {
+        for src in self.srcs.iter().filter(|s| !app.st.windows && !app.st.mac && app.st.src_ok(s)) {
             if src == "flatpak" {
                 continue;
             }
@@ -351,7 +351,7 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
             }
             let pm = app.wiz.as_ref().unwrap().doc.as_ref().map(|d| format!(" ({})", d.pm)).unwrap_or_default();
             para(ui, &format!("where should GURT get apps? your own distro's repos{pm} and Main GURT always work. these are extra, and you can use any of them later too."));
-            for (id, name, sub) in SRCS {
+            for (id, name, sub) in SRCS.into_iter().filter(|s| app.st.src_ok(s.0)) {
                 let mut on = app.wiz.as_ref().unwrap().srcs.contains(id);
                 if opt(ui, app, &mut on, name, sub, true) {
                     let wz = app.wiz.as_mut().unwrap();

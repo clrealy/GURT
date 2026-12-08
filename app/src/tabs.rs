@@ -436,7 +436,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
     // source buttons
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for &(src, sub) in WIN_SOURCES.iter().filter(|_| st.windows).chain(MAC_SOURCES.iter().filter(|_| st.mac)).chain(SOURCES.iter().filter(|s| !(st.mac && s.0 == "brew"))) {
+        for &(src, sub) in WIN_SOURCES.iter().filter(|_| st.windows).chain(MAC_SOURCES.iter().filter(|_| st.mac)).chain(SOURCES.iter().filter(|s| !(st.mac && s.0 == "brew") && st.src_ok(s.0))) {
             if src == "nix" && !st.nix {
                 continue;
             }

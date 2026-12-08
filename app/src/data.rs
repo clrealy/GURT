@@ -227,6 +227,7 @@ pub struct State {
     pub cros: bool,
     pub windows: bool, // native gurt on Windows (gurt.ps1)
     pub mac: bool,     // gurt on macOS (Homebrew, the App Store, a Linux VM)
+    pub bsd: String,   // freebsd | ghostbsd | dragonfly | openbsd | netbsd, empty elsewhere
     pub nix: bool,
     pub hook: bool,
     pub dev: String,
@@ -244,6 +245,21 @@ pub struct State {
     pub repo: String,
     pub unlocks: HashSet<String>, // what GURT keys unlocked: app:… skin:… track:… ach:…
     pub all_unlocked: bool,       // 🧪 dev builds
+}
+
+impl State {
+    /// a source that works here: the BSDs have no Flatpak, Snap, Homebrew, nix or AppImages, and only
+    /// FreeBSD (its Linux layer) runs the Linux distros' programs
+    pub fn src_ok(&self, src: &str) -> bool {
+        if self.bsd.is_empty() {
+            return true;
+        }
+        if matches!(src, "flatpak" | "snap" | "brew" | "nix" | "appimage") {
+            return false;
+        }
+        let linux = matches!(src, "aur" | "apt" | "dnf" | "zypper" | "pacman" | "xbps" | "eopkg" | "apk" | "gentoo");
+        !linux || self.bsd == "freebsd" || self.bsd == "ghostbsd"
+    }
 }
 
 pub const FLATHUB_ICON: &str = "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/";
@@ -664,6 +680,7 @@ pub fn load_state() -> State {
         .collect();
     State {
         version: g("version"), pm: g("pm"), dirt: g("dirt") == "on", wsl: g("wsl") == "yes", cros: g("cros") == "yes", windows: g("windows") == "yes", mac: g("mac") == "yes",
+        bsd: Some(g("bsd")).filter(|b| !b.is_empty() && b != "no").unwrap_or_default(),
         nix: g("nix") == "yes", hook: g("hook") == "on", dev, unlocks, all_unlocked: all,
         fossonly: strict, notify: notify_on(), vibes: vibes(&repo), packs: packs(&repo), ghonly: ghonly(&repo),
         main, dirtpkgs, installed, outside, cache: g("cache"), repo,

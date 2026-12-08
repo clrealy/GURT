@@ -407,7 +407,7 @@ footer.site .cicada{color:#e7e7ea}
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
     <h2 class="gethead" id="get-h">Other Operating Systems</h2>
-    <p class="getsub" id="getsub">GURT on Windows (native), on Macs and on Chromebooks.</p>
+    <p class="getsub" id="getsub">GURT on Windows (native), on Macs, on Chromebooks and on the BSDs.</p>
     <div class="choose">
       <details class="pick" id="pick-win">
         <summary class="pickhead"><div><h2 id="pw-h">GURT for Windows</h2><small>Windows 10 / 11, native</small></div><span class="mine" hidden>your system</span></summary>
@@ -442,6 +442,12 @@ footer.site .cicada{color:#e7e7ea}
             <pre class="crosinst mono">curl -fsSL https://gurtproject.org/install.sh | bash</pre></div>
         </div>
       </details>
+      <details class="pick" id="pick-bsd">
+        <summary class="pickhead"><div><h2 id="pb-h">GURT for the BSDs</h2><small>FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD</small></div><span class="mine" hidden>your system</span></summary>
+        <p>GURT uses your BSD's own package manager (<code>pkg</code>, <code>pkg_add</code>, <code>pkgin</code>), and an app your BSD has comes from there first. On FreeBSD, Linux apps (<code>apt/</code>, <code>dnf/</code>, <code>aur/</code>, a .deb) run through FreeBSD's Linux layer: GURT puts them in <code>/compat/linux</code> with their Linux deps and links them into your app menu. OpenBSD and NetBSD build from source instead. As root (or with sudo / doas):</p>
+        <pre class="crosinst mono">fetch -o - https://gurtproject.org/install.sh | sh</pre>
+        <p>On OpenBSD and NetBSD it's <code>ftp -o - …</code>. GURT's app builds itself with Rust the first time you run <code>gurt gui</code>.</p>
+      </details>
     </div>
   </aside>
   </div>
@@ -457,7 +463,7 @@ footer.site .cicada{color:#e7e7ea}
       <a class="frow" href="https://github.com/clrealy/GURT#convert-packages-gurt-convert-"><b>Convert anything</b><span>A .deb into an .rpm, an AppImage into a pacman package, a folder into a signed repo. Every file comes out signed.</span><i>gurt convert →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#trust--safety-"><b>Safe by default</b><span>Signatures get checked, build scripts get a sus check before anything runs, btrfs systems get a snapshot before big upgrades.</span><i>trust + safety →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#oops-buttons-undo-rollback-hold-exportimport-"><b>Oops buttons</b><span>Undo, roll back an update, hold a version, see your history, and take your whole app list to a new PC.</span><i>undo + rollback →</i></a>
-      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows natively (winget, scoop and Chocolatey, plus WSL for Linux-only apps), and macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
+      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows natively (winget, scoop and Chocolatey, plus WSL for Linux-only apps), macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps), and the BSDs (pkg, pkg_add, pkgin, and Linux apps through FreeBSD's Linux layer). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
     </div>
   </div>
 </section>
@@ -669,16 +675,17 @@ const $ = s => document.querySelector(s);
   const ua = navigator.userAgent, plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
   const isCros = /CrOS/.test(ua) || /Chrome OS|ChromeOS/i.test(plat), isWin = !isCros && (/Win/i.test(plat) || /Windows/i.test(ua)),
     isMac = !isCros && !isWin && /Mac/i.test(plat + " " + ua) && !/iPhone|iPad/i.test(ua),
-    isLinux = !isWin && !isCros && !isMac && /Linux|X11/i.test(plat + " " + ua) && !/Android/i.test(ua);
+    isBsd = /FreeBSD|OpenBSD|NetBSD|DragonFly/i.test(plat + " " + ua),
+    isLinux = !isWin && !isCros && !isMac && !isBsd && /Linux|X11/i.test(plat + " " + ua) && !/Android/i.test(ua);
   const btn = (f, alt) => `<a class="dlbtn${alt ? " alt" : ""}" href="${REL}${f[1]}" data-k="${f[0]}">${f[1]}<small>${f[2]}</small></a>`;
   $("#dl-linux").innerHTML = FILES.filter(f => f[0] !== "win").map((f, i) => btn(f, i > 2)).join("");
   $("#dl-win").innerHTML = FILES.filter(f => f[0] === "win").map(f => btn(f, false)).join("");
   $("#dl-cros").innerHTML = btn(["deb", "GURTSetupWizard.deb", "for Linux on ChromeOS"], false);
   $("#dl-mac").innerHTML = btn(["pkg", "GURT-macos.pkg", "GURT + Grape"], false);
-  const mine = isWin ? "#pick-win" : isMac ? "#pick-mac" : isCros ? "#pick-cros" : isLinux ? "#pick-linux" : "";   // your system's card gets marked (and goes first on phones)
+  const mine = isWin ? "#pick-win" : isMac ? "#pick-mac" : isCros ? "#pick-cros" : isBsd ? "#pick-bsd" : isLinux ? "#pick-linux" : "";   // your system's card gets marked (and goes first on phones)
   if (mine) { $(mine).classList.add("is-mine"); $(mine + " .mine").hidden = false; }
-  if (isWin || isMac || isCros) $(mine).open = true;   // on Windows, a Mac or a Chromebook, that panel opens in the "other" card
-  if (isWin || isMac || isCros) $("#getsub").textContent = `you're on ${isWin ? "Windows" : isMac ? "a Mac" : "a Chromebook"}, so that one's open.`;
+  if (isWin || isMac || isCros || isBsd) $(mine).open = true;   // on Windows, a Mac, a Chromebook or a BSD, that panel opens in the "other" card
+  if (isWin || isMac || isCros || isBsd) $("#getsub").textContent = `you're on ${isWin ? "Windows" : isMac ? "a Mac" : isCros ? "a Chromebook" : "a BSD"}, so that one's open.`;
   // Windows people get the "it's not malware" note right away; everyone else when they grab the .exe
   const showNote = () => { $("#smartscreen").hidden = false; };
   if (isWin) showNote();

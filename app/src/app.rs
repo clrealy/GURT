@@ -822,7 +822,7 @@ impl App {
                 (Tab::Files, "Install a file"),
             ]
             .into_iter()
-            .filter(|(t, _)| *t != Tab::Desktops || !(self.st.wsl || self.st.cros || self.st.windows || self.st.mac))
+            .filter(|(t, _)| *t != Tab::Desktops || !(self.st.wsl || self.st.cros || self.st.windows || self.st.mac || !self.st.bsd.is_empty()))
             .filter(|(t, _)| *t != Tab::Files || self.width > 900.0)
             .collect();
             let logo_row = |this: &mut App, ui: &mut Ui| {

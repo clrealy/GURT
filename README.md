@@ -27,7 +27,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, Solus, Devuan and anything else built on those, plus ChromeOS, and natively on Windows and macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), and natively on Windows and macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
 
 ## Sources
 
@@ -286,6 +286,19 @@ gurt grape                                    # Grape's window: your Linux apps,
 - `gurt upgrade` (or `gurt grape upgrade`) rebuilds a native app when its Flathub recipe changes.
 - The first build of a GNOME app takes a while: Homebrew installs GTK 4 and libadwaita once, then the app's own libraries build. Building can still fail on a Mac where the recipe assumes Linux. When it does, Grape says which module failed and why, and the build log is in `~/.local/share/gurt/grape/logs/`.
 
+### FreeBSD, OpenBSD, NetBSD 😈
+
+gurt runs on the BSDs too, with each one's own package manager: **pkg** on FreeBSD, GhostBSD and DragonFly, **pkg_add** on OpenBSD (doas works), **pkgin** on NetBSD. Install it with `fetch -o - https://gurtproject.org/install.sh | sh` (FreeBSD; `ftp -o -` on OpenBSD and NetBSD), as root or with sudo / doas. install.sh gets bash, GNU's tools, git, curl and python3 from your BSD's packages first (on NetBSD it sets up pkgin if you don't have it).
+
+- **`gurt install <app>`** gets your BSD's own package of it first, even for a Main GURT recipe (most of those are made for Linux). `native_pkg=` / `native_pkg_add=` / `native_pkgin=` in a recipe name it when it's called something else; `gurt native off` turns that off.
+- **Linux apps on FreeBSD** run through FreeBSD's Linux layer (the "Linuxulator"). `gurt install apt/<app>` (or `dnf/`, `pacman/`, `aur/`, a `.deb` or `.rpm` file, a Main GURT recipe that ships a Linux program) puts it in `/compat/linux`, links its commands into `/usr/local/bin` and its app menu entry into `/usr/local/share/applications`, and gets its deps from the same Linux repo, never from pkg (FreeBSD's libraries don't fit a Linux program). The first one turns the Linux layer on (`linux_enable=YES`, Rocky Linux 9's userland from `linux_base-rl9`), after asking.
+- **OpenBSD and NetBSD** have no Linux layer (anymore), so Linux packages are refused there, with a pointer to building it from source: Main GURT recipes, pip / npm / cargo apps and `gurt outsource <git url>` build on your BSD.
+- **Flatpak, Snap, Homebrew, nix, AppImages, Waydroid and boxes** are Linux-only. gurt says so, and GURT's app and the setup wizard don't offer them there.
+- **`gurt upgrade`** runs `freebsd-update fetch install` + `pkg upgrade` (FreeBSD), `syspatch` + `pkg_add -u` (OpenBSD) or `pkgin full-upgrade` (NetBSD), then updates what gurt installed. **Hotwyr** wraps `pkg`, `pkg_add` and `pkgin` like apt or pacman.
+- gurt never touches your base system: everything outside `/usr/local` (and `/usr/pkg`, pkgsrc's) is your BSD's, and files a package owns there are its.
+- **GURT's app** gets built on your BSD the first time you run `gurt gui` (it needs Rust: `pkg install rust`, `pkg_add rust`, `pkgin install rust`).
+- Under the hood: gurt runs on pkg's bash with GNU's tools from your BSD's packages (they're called `gsed`, `gtar`… there, so gurt links the plain names in `~/.cache/gurt/gnubin`), and `uname -m` says `x86_64` / `aarch64` like Linux, so Linux repos hand gurt the right packages.
+
 ### Linux From Scratch 🐧
 
 LFS has no package manager on purpose, so gurt fills in: it spots LFS (`/etc/lfs-release`) and handles deps itself.
@@ -405,6 +418,9 @@ gurt isn't just an installer: `gurt upgrade` updates **everything**. First your 
 | Gentoo | `emerge --sync` + `emerge -uDN @world` |
 | GoboLinux | `UpdateRecipes`, then `InstallPackage` / `Compile` for what `SuggestUpdates` lists |
 | AerynOS | `moss sync --update` (a new state you can boot back to) |
+| FreeBSD, GhostBSD, DragonFly | `freebsd-update fetch install` (FreeBSD releases) + `pkg upgrade` |
+| OpenBSD | `syspatch` + `fw_update` + `pkg_add -u` |
+| NetBSD | `pkgin update` + `pkgin full-upgrade` |
 
 ```sh
 gurt update               # what's waiting (system + gurt + gurt itself), installs nothing

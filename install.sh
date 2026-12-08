@@ -50,6 +50,44 @@ fi
 # ChromeOS itself (developer mode / Brunch, with Chromebrew): /usr/local is yours and the rest is read-only, so no sudo
 CROS=""; grep -qs '^CHROMEOS_RELEASE_NAME=' /etc/lsb-release && [ ! -e /dev/.cros_milestone ] && CROS=1
 if [ "$(id -u)" -eq 0 ] || { [ -n "$CROS" ] && [ -w /usr/local ]; }; then SUDO=""; elif command -v sudo >/dev/null; then SUDO=sudo; elif command -v doas >/dev/null; then SUDO=doas; else die "need sudo or doas"; fi
+# 😈 the BSDs: bash, GNU's tools (gurt finds them by their g-names: gsed, gtar…), git and curl from the BSD's own
+# packages, then gurt goes to /usr/local/bin (BSD's install has no -D, so the folders get made first)
+case $(uname -s) in FreeBSD|DragonFly|MidnightBSD|OpenBSD|NetBSD)
+  OS=$(uname -s)
+  case $OS in
+    OpenBSD) say "getting what gurt needs from OpenBSD's packages (bash, GNU's tools, git, curl, python3)"
+             $SUDO pkg_add -I bash coreutils gsed gtar-- ggrep findutils gawk gmake git curl python%3 || die "pkg_add couldn't install gurt's tools" ;;
+    NetBSD)  if ! command -v pkgin >/dev/null; then
+               say "setting up pkgin (NetBSD's binary packages)"
+               v=$(uname -r | cut -d. -f1); a=$(uname -m)
+               PKG_PATH="https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$a/$v/All"; export PKG_PATH
+               $SUDO env PKG_PATH="$PKG_PATH" pkg_add pkgin || die "couldn't install pkgin"
+               echo "$PKG_PATH" | $SUDO tee /usr/pkg/etc/pkgin/repositories.conf >/dev/null
+               $SUDO pkgin -y update || true
+             fi
+             say "getting what gurt needs from pkgsrc (bash, GNU's tools, git, curl, python3)"
+             $SUDO pkgin -y install bash coreutils gsed gtar grep findutils gawk gmake git curl python311 || die "pkgin couldn't install gurt's tools" ;;
+    *)       say "getting what gurt needs from pkg (bash, GNU's tools, git, curl, python3)"
+             $SUDO env ASSUME_ALWAYS_YES=yes pkg bootstrap -y >/dev/null 2>&1 || true
+             $SUDO env ASSUME_ALWAYS_YES=yes pkg install -y bash coreutils gsed gtar gnugrep findutils gawk gmake git curl python3 || die "pkg couldn't install gurt's tools" ;;
+  esac
+  PATH="$PATH:/usr/local/bin:/usr/pkg/bin"; export PATH
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  say "grabbing gurt"
+  git clone -q --depth 1 "$REPO" "$tmp/gurt" || die "couldn't download gurt"
+  $SUDO mkdir -p "$BIN" "$SHARE"
+  $SUDO install -m755 "$tmp/gurt/gurt" "$BIN/gurt"
+  for f in deps.map vibes.map gh-only.map keys.map packs.map; do $SUDO install -m644 "$tmp/gurt/$f" "$SHARE/$f"; done
+  $SUDO install -m644 "$tmp/gurt/assets/wilhelm.mp3" "$SHARE/wilhelm.mp3"
+  $SUDO install -m644 "$tmp/gurt/site/assets/apple-touch-icon.png" "$SHARE/gurt.png"
+  [ -f /etc/gurt.conf ] || $SUDO install -m644 "$tmp/gurt/gurt.conf" /etc/gurt.conf
+  say "gurt installed to $BIN/gurt 🦆"
+  case $OS in FreeBSD) say "Linux apps run through FreeBSD's Linux layer (the first one sets it up). GURT's app: install rust, then gurt gui builds it" ;;
+              *) say "$OS runs its own programs: gurt builds apps from source here. GURT's app: install rust, then gurt gui builds it" ;; esac
+  "$BIN/gurt" yo
+  echo "next: gurt install <app> · gurt search <name> · gurt setup"
+  exit 0 ;;
+esac
 command -v bash >/dev/null || die "install bash first, then rerun"
 command -v git >/dev/null || command -v curl >/dev/null || die "install git (or curl) first, then rerun"
 tar --version 2>/dev/null | grep -q GNU || die "gurt needs GNU tar (Alpine: apk add tar)"
