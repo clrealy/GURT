@@ -8436,6 +8436,9 @@ cmd_sysup() { system_upgrade; }
 # git + a compiler + make + pkg-config for source builds · curl/unzip for downloads · gnupg for signatures ·
 # patchelf for foreign binaries · xdg-utils so apps can open links
 GURT_UTILS=(curl git unzip zstd bsdtar binutils 7zip rpm2cpio gnupg patchelf xdg-utils flatpak cc make pkg-config)
+util_cmd() { # utility → the command that shows it's there
+  case $1 in 7zip) command -v 7z >/dev/null 2>&1 && echo 7z || echo 7zz ;; binutils) echo ar ;; gnupg) echo gpg ;; xdg-utils) echo xdg-open ;; *) echo "$1" ;; esac
+}
 # Donk OS 🫏 (basically worse Ubuntu): gurt is its package manager, so gurt sets these up by itself there
 is_donk() {
   [[ -n ${GURT_DONK:-} ]] && { [[ $GURT_DONK == 1 ]]; return; }   # GURT_DONK=1/0 overrides detection (testing)
@@ -8445,6 +8448,10 @@ cmd_utils() { # [list]
   local g p have miss=() nat=()
   for g in "${GURT_UTILS[@]}"; do
     have=1
+    # ❄️ NixOS: a tool on your PATH counts (the flake brings most of them along, under other names than nixpkgs' attrs)
+    if $NIXOS && command -v "$(util_cmd "$g")" >/dev/null 2>&1; then
+      [[ ${1:-} == list ]] && printf '  %s✓%s %s\n' "$GRN" "$R0" "$g"; continue
+    fi
     for p in $(map_dep "$g"); do pm_has "$p" || { have=0; nat+=("$p"); }; done
     if [[ ${1:-} == list ]]; then
       if (( have )); then printf '  %s✓%s %s\n' "$GRN" "$R0" "$g"; else printf '  %s✗%s %s\n' "$YLW" "$R0" "$g"; fi

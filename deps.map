@@ -1,15 +1,15 @@
 # deps.map — translates GENERIC dependency names into each distro's real package names
 #
 # format:  <generic>  <pm>=<pkg>[,<pkg>...]  ...
-#   pm keys: apt dnf pacman zypper apk xbps emerge eopkg gobo moss pkg pkg_add pkgin   (yum uses the dnf column; gobo = GoboLinux, names are its /Programs names; moss = AerynOS, providers like binary(gcc) work; pkg = FreeBSD/GhostBSD/DragonFly, pkg_add = OpenBSD, pkgin = NetBSD)
+#   pm keys: apt dnf pacman zypper apk xbps emerge eopkg gobo moss pkg pkg_add pkgin nixos   (yum uses the dnf column; nixos = nixpkgs attribute names; gobo = GoboLinux, names are its /Programs names; moss = AerynOS, providers like binary(gcc) work; pkg = FreeBSD/GhostBSD/DragonFly, pkg_add = OpenBSD, pkgin = NetBSD)
 #   <pm>=-   means "nothing to install on this distro"
 #   missing pm key → gurt just tries the generic name as-is
 #
 # recipes ONLY use the generic names on the left. PRs adding more mappings are goated 🙏
 
 # ── toolchains & build systems ──
-cc          apt=build-essential  dnf=gcc,gcc-c++,make  pacman=base-devel  zypper=gcc,gcc-c++,make  apk=build-base  xbps=base-devel  emerge=-  eopkg=gcc,make  gobo=GCC,Make  moss=binary(gcc),binary(g++),binary(make)  pkg=-  pkg_add=-  pkgin=-
-make        emerge=dev-build/make  pkg=gmake  pkg_add=gmake  pkgin=gmake
+cc          apt=build-essential  dnf=gcc,gcc-c++,make  pacman=base-devel  zypper=gcc,gcc-c++,make  apk=build-base  xbps=base-devel  emerge=-  eopkg=gcc,make  gobo=GCC,Make  moss=binary(gcc),binary(g++),binary(make)  pkg=-  pkg_add=-  pkgin=-  nixos=gcc
+make        emerge=dev-build/make  pkg=gmake  pkg_add=gmake  pkgin=gmake  nixos=gnumake
 cmake       emerge=dev-build/cmake  pkg=cmake  pkg_add=cmake  pkgin=cmake
 meson       emerge=dev-build/meson  pkg=meson  pkg_add=meson  pkgin=meson
 ninja       apt=ninja-build  dnf=ninja-build  apk=samurai  emerge=dev-build/ninja  pkg=ninja  pkg_add=ninja  pkgin=ninja
@@ -19,7 +19,7 @@ git         emerge=dev-vcs/git
 curl        emerge=net-misc/curl
 unzip       emerge=app-arch/unzip
 xdg-utils   emerge=x11-misc/xdg-utils
-flatpak     emerge=sys-apps/flatpak  pkg=-  pkg_add=-  pkgin=-
+flatpak     emerge=sys-apps/flatpak  pkg=-  pkg_add=-  pkgin=-  nixos=-
 podman      emerge=app-containers/podman
 distrobox   emerge=app-containers/distrobox
 patchelf    emerge=dev-util/patchelf  pkg=patchelf  pkg_add=patchelf  pkgin=patchelf
@@ -30,9 +30,9 @@ gnupg       apt=gpgv,gnupg  dnf=gnupg2  pacman=gnupg  zypper=gpg2  apk=gnupg,gpg
 nvim        apt=neovim  dnf=neovim  pacman=neovim  zypper=neovim  apk=neovim  xbps=neovim  eopkg=neovim  emerge=app-editors/neovim
 # gio: apps use it to move files to the trash
 glib-bin    apt=libglib2.0-bin  dnf=glib2  pacman=glib2  zypper=glib2-tools  apk=glib  xbps=glib  eopkg=glib2  emerge=dev-libs/glib
-bsdtar      apt=libarchive-tools  dnf=bsdtar  pacman=libarchive  zypper=bsdtar  apk=libarchive-tools  xbps=bsdtar  emerge=app-arch/libarchive  pkg=-  pkg_add=libarchive  pkgin=libarchive
-rpm2cpio    apt=rpm2cpio,cpio  dnf=rpm,cpio  pacman=rpm-tools,cpio  zypper=rpm,cpio  apk=rpm2cpio,cpio  xbps=rpm2cpio,cpio  emerge=app-arch/rpm,app-arch/cpio  pkg=rpm2cpio  pkg_add=rpm2cpio  pkgin=rpm2cpio
-7zip        apt=7zip  dnf=7zip  pacman=7zip  zypper=7zip  apk=7zip  xbps=7zip  eopkg=p7zip  emerge=app-arch/7zip  pkg=7-zip  pkg_add=p7zip  pkgin=7-zip
+bsdtar      apt=libarchive-tools  dnf=bsdtar  pacman=libarchive  zypper=bsdtar  apk=libarchive-tools  xbps=bsdtar  emerge=app-arch/libarchive  pkg=-  pkg_add=libarchive  pkgin=libarchive  nixos=libarchive
+rpm2cpio    apt=rpm2cpio,cpio  dnf=rpm,cpio  pacman=rpm-tools,cpio  zypper=rpm,cpio  apk=rpm2cpio,cpio  xbps=rpm2cpio,cpio  emerge=app-arch/rpm,app-arch/cpio  pkg=rpm2cpio  pkg_add=rpm2cpio  pkgin=rpm2cpio  nixos=rpm,cpio
+7zip        apt=7zip  dnf=7zip  pacman=7zip  zypper=7zip  apk=7zip  xbps=7zip  eopkg=p7zip  emerge=app-arch/7zip  pkg=7-zip  pkg_add=p7zip  pkgin=7-zip  nixos=_7zz
 wine        apt=wine  dnf=wine  pacman=wine  zypper=wine  apk=wine  xbps=wine  eopkg=wine  emerge=app-emulation/wine-vanilla
 
 bc          emerge=sys-devel/bc

@@ -4,13 +4,14 @@
 { lib, stdenvNoCC, version, gurt-app ? null
 , bash, coreutils, findutils, gnused, gawk, gnugrep, gnutar, gzip, xz, zstd, bzip2, unzip, cpio
 , curl, git, file, python3, binutils, libarchive, which, diffutils, jq, fontconfig
-, util-linux, bubblewrap, patchelf }:
+, util-linux, bubblewrap, patchelf, pipewire, alsa-utils }:
 
 let
   isLinux = stdenvNoCC.hostPlatform.isLinux;
   tools = [ bash coreutils findutils gnused gawk gnugrep gnutar gzip xz zstd bzip2 unzip cpio curl git file python3
             binutils libarchive which diffutils jq fontconfig.bin ]
-    ++ lib.optionals isLinux [ util-linux bubblewrap patchelf ];   # Ponds (bubblewrap), NixOS (patchelf)
+    ++ lib.optionals isLinux [ util-linux bubblewrap patchelf   # Ponds (bubblewrap), NixOS (patchelf)
+                               pipewire alsa-utils ];          # GURT's app plays its sounds + music through pw-cat / aplay
 in
 stdenvNoCC.mkDerivation {
   pname = "gurt";

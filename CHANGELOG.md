@@ -5,6 +5,10 @@
 ### New
 - **Recipes for an app's own `.flatpak` file** (`via_type=flatpak_bundle`): a download link per CPU (`via_url`, `via_url_aarch64`) with its pinned sha256, for apps that aren't on Flathub. gurt checks the file, installs it with Flatpak, and `gurt upgrade` reinstalls it when the recipe's version goes up.
 
+### Fixed
+- **`gurt utils` on NixOS asked nixpkgs for packages that don't exist** ("flake does not provide attribute 7zip"): deps.map has nixpkgs' names now (`_7zz`, `libarchive`, `gnumake` …), and a tool already on your PATH counts as there.
+- **No sound in GURT's app from the flake on NixOS**: the flake's gurt brings its own sound players (pw-cat, aplay), so the app's sounds and music play.
+
 ## 1.6.0: Pond 🦆
 
 Other distros' apps get their own little Linux: a Pond. NixOS joins in (nixpkgs first, a flake with a declarative app list), and so do the BSDs, macOS with Grape, AerynOS and GoboLinux. Plus gpm:// links, the base system as `sys/`, apps that build themselves, and John, GURT's duck.
