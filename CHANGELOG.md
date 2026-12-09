@@ -1,6 +1,8 @@
 # GURT changelog 🦆
 
-## Not released yet
+## 1.6.0: Pond 🦆
+
+Other distros' apps get their own little Linux: a Pond. NixOS joins in (nixpkgs first, a flake with a declarative app list), and so do the BSDs, macOS with Grape, AerynOS and GoboLinux. Plus gpm:// links, the base system as `sys/`, apps that build themselves, and John, GURT's duck.
 
 ### New
 - **Pond 🦆: other distros' apps, each with its own little Linux.** A Pond is a distro's userland in `/var/lib/pond` (Fedora, Debian/Ubuntu, Arch, openSUSE, Void, Alpine, Solus): an app in one gets every library from that distro (glibc too) and everything else from you (your files, screen, sound, GPU, network, fonts, language), and shows up in your app menu like any other. On NixOS other distros' apps go in one by themselves, so `gurt install dnf/<app>` just works there; anywhere else it's `gurt install --pond dnf/<app>`. AUR apps build inside the Arch Pond with Arch's own gcc, `.deb` / `.rpm` / `.pkg.tar.zst` files go in their distro's Pond, and `gurt remove` takes an app's leftover deps out of the Pond with it. `gurt pond` lists them, `gurt pond shell fedora` opens a shell in one, `gurt upgrade` keeps them up to date.

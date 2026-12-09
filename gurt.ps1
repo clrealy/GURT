@@ -5,7 +5,7 @@
 # GURT's app (a native Windows program) runs this too, and reads WSL's files through \\wsl$\<distro>.
 # Plain ASCII on purpose: Windows PowerShell 5.1 reads a file without a BOM as ANSI.
 $ErrorActionPreference = 'Stop'
-$GURT_VERSION = '1.5.0'
+$GURT_VERSION = '1.6.0'
 
 $GHome  = if ($env:GURT_HOME) { $env:GURT_HOME } else { Join-Path $env:LOCALAPPDATA 'gurt' }
 $Bin    = Join-Path $GHome 'bin'
