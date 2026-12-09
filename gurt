@@ -63,7 +63,7 @@ if [[ -n $BSD ]]; then
 fi
 shopt -s nullglob
 
-GURT_VERSION="1.5.0"
+GURT_VERSION="1.6.0"
 
 # ───────────────────────── config ─────────────────────────
 # load order: /etc/gurt.conf  →  ~/.config/gurt/gurt.conf  →  env vars win
