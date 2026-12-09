@@ -84,7 +84,7 @@ impl Job {
             unsafe {
                 libc::killpg(pid, libc::SIGTERM)
             };
-            // Windows: gurt.ps1 and whatever it started (winget, choco…), the whole tree
+            // Windows: gurt.ps1 and whatever it started (wsl.exe and gurt in it), the whole tree
             #[cfg(windows)]
             let _ = crate::data::hidden(Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()])).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
@@ -324,7 +324,7 @@ pub fn askpass_main(prompt: String) -> i32 {
     }
 }
 
-// Windows: no sudo. winget and Chocolatey ask Windows for admin themselves (the UAC prompt)
+// Windows: gurt runs in WSL, and its sudo asks for your Linux password in a Windows dialog (gurt.ps1 → GURT_WIN_ASKPASS)
 #[cfg(windows)]
 pub fn setup_askpass() {}
 #[cfg(windows)]

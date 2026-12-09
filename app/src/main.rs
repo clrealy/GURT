@@ -8,6 +8,8 @@ mod dialogs;
 mod grape;
 mod icons;
 mod jobs;
+#[cfg(target_os = "macos")]
+mod maclinks;
 mod skin;
 #[cfg(unix)]
 mod stone;
@@ -20,13 +22,14 @@ const ICON: &[u8] = include_bytes!("../../site/assets/apple-touch-icon.png");
 const GRAPE_ICON: &[u8] = include_bytes!("../macos/grape.png");
 
 fn usage() -> ! {
-    println!("gurt-app {}: GURT's app window\n\n  gurt-app                  open GURT\n  gurt-app --wizard         the GURT Setup Wizard\n  gurt-app --daemon         run GURTd (gurt gurtd on does this for you)\n  gurt-app --grape          Grape: Linux apps on a Mac (Grape.app opens this)\n  gurt-app --stone-pack <tree> <out> <name> <ver> <release> <arch> <summary> [deps]   AerynOS .stone packages\n  gurt-app --stone-unpack <file> <dir> | --stone-info <file>\n  gurt-app <file>           open GURT and install that package\n  --gurt <path>             which gurt to drive (default: gurt on your PATH)", env!("CARGO_PKG_VERSION"));
+    println!("gurt-app {}: GURT's app window\n\n  gurt-app                  open GURT\n  gurt-app --wizard         the GURT Setup Wizard\n  gurt-app --daemon         run GURTd (gurt gurtd on does this for you)\n  gurt-app --grape          Grape: Linux apps on a Mac (Grape.app opens this)\n  gurt-app --stone-pack <tree> <out> <name> <ver> <release> <arch> <summary> [deps]   AerynOS .stone packages\n  gurt-app --stone-unpack <file> <dir> | --stone-info <file>\n  gurt-app <file>           open GURT and install that package\n  gurt-app gpm://…          a GURT link: gpm://install/<app>[,<app>…], gpm://pack/<id>, gpm://setup?apps=…&skin=…\n  --gurt <path>             which gurt to drive (default: gurt on your PATH)", env!("CARGO_PKG_VERSION"));
     std::process::exit(0)
 }
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut wizard, mut from_app, mut daemon_mode, mut file, mut gurt, mut size) = (false, false, false, None, None, None);
+    let mut link: Option<data::Link> = None;
     // Grape.app is this same program: inside it (or with --grape) it opens Grape
     let mut grape_mode = std::env::current_exe().map(|p| p.to_string_lossy().contains("/Grape.app/")).unwrap_or(false);
     while let Some(a) = args.next() {
@@ -66,6 +69,13 @@ fn main() {
                 return;
             }
             "--browser" | "--no-window" | "--attach" => {} // the old app's flags: nothing to do anymore
+            // 🔗 gpm:// links (the desktop and browsers hand them over); one that isn't right is just ignored
+            u if u.starts_with("gpm:") => {
+                link = data::parse_link(u);
+                if link.is_none() {
+                    eprintln!("==> nah: that isn't a GURT link GURT can read: {u}");
+                }
+            }
             f if !f.starts_with("--") => {
                 let f = f.strip_prefix("file://").unwrap_or(f).to_string();
                 let p = std::path::PathBuf::from(&f);
@@ -100,11 +110,17 @@ fn main() {
         }
         return;
     }
+    // a setup link opens the GURT Setup Wizard, with everything it lists already picked
+    if link.as_ref().is_some_and(|l| l.kind == "setup") {
+        wizard = true;
+    }
     // until the setup wizard is finished, opening GURT opens the wizard
     if !wizard && data::conf_str("wizard").as_deref() != Some("done") {
         wizard = true;
     }
     jobs::setup_askpass();
+    #[cfg(target_os = "macos")]
+    maclinks::install();
     let (title, w, h, id) = if wizard { ("GURT Setup Wizard", 900.0, 640.0, "gurt-setup") } else { ("GURT", 1100.0, 760.0, "gurt") };
     let (w, h) = size.and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((w, h));
     let mut vp = egui::ViewportBuilder::default().with_title(title).with_app_id(id).with_inner_size([w, h]).with_min_inner_size([360.0, 420.0]);
@@ -114,7 +130,7 @@ fn main() {
         vp = vp.with_icon(egui::IconData { rgba: rgba.into_raw(), width: iw, height: ih });
     }
     let opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
-    let r = eframe::run_native(title, opts, Box::new(move |cc| Ok(Box::new(app::App::new(cc, wizard, from_app, file)))));
+    let r = eframe::run_native(title, opts, Box::new(move |cc| Ok(Box::new(app::App::new(cc, wizard, from_app, file, link)))));
     jobs::cleanup_askpass();
     if let Err(e) = r {
         eprintln!("GURT couldn't open its window: {e}");

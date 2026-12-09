@@ -72,7 +72,7 @@ impl App {
                 ui.add(egui::Label::new(egui::RichText::new(&b).color(p.muted)).wrap());
                 ui.add_space(8.0);
                 crate::app::right(ui, |ui| {
-                    if w::btn(ui, &p, "Yeah", Kind::Primary, false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if w::btn(ui, &p, "Yeah", Kind::Primary, false).clicked() || (!act.click_only && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                         yes = Some(true);
                     }
                     if w::btn(ui, &p, "Nah", Kind::Ghost, false).clicked() {

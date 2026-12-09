@@ -40,6 +40,13 @@ cat > "$app/Contents/Info.plist" <<EOF
       <key>CFBundleTypeExtensions</key><array><string>gurt</string><string>gurtsrc</string></array>
     </dict>
   </array>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>GURT link</string>
+      <key>CFBundleURLSchemes</key><array><string>gpm</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 EOF

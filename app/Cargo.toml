@@ -1,6 +1,6 @@
 [package]
 name = "gurt-app"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2021"
 description = "GURT, the app: a native window for the gurt CLI"
 license = "MIT"
@@ -18,6 +18,11 @@ libc = "0.2"
 
 [target.'cfg(unix)'.dependencies]
 stone = { path = "vendor/stone" }   # AerynOS's .stone format (moss's own crate, vendored): gurt convert … stone
+
+# GURT.app: macOS hands gpm:// links over as an Apple event (maclinks.rs). the same versions winit already uses
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 
 [profile.release]
 opt-level = "s"

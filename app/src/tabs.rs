@@ -7,7 +7,6 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, U
 use std::time::{Duration, Instant};
 
 /// on Windows (gurt.ps1) these come first: Windows apps. the Linux ones after them go to WSL
-pub const WIN_SOURCES: [(&str, &str); 3] = [("winget", "Windows"), ("scoop", "Windows, no admin"), ("choco", "Chocolatey")];
 pub const MAC_SOURCES: [(&str, &str); 3] = [("cask", "Mac apps"), ("brew", "Homebrew"), ("mas", "App Store")];
 pub const SOURCES: [(&str, &str); 20] = [
     ("gurt", "Main GURT"), ("aur", "Arch User Repo"), ("apt", "Debian · Ubuntu"), ("dnf", "Fedora"), ("zypper", "openSUSE"), ("pacman", "Arch"),
@@ -35,9 +34,6 @@ fn blurb(src: &str) -> &'static str {
         "snap" => "Snap Store apps. gurt sets up snapd for you.",
         "nix" => "nixpkgs, into your own nix profile. no sudo.",
         "dirt" => "DIRT is GURT's mature section (18+). Packages here install with gurt install dirt/<name>.",
-        "winget" => "Windows apps from winget, Microsoft's package manager (built into Windows 10 and 11).",
-        "scoop" => "Windows apps from scoop: no admin, they install into your user folder.",
-        "choco" => "Windows apps from Chocolatey. Windows asks for admin when one installs.",
         "cask" => "Mac apps from Homebrew casks: the real app, into your Applications folder.",
         "mas" => "Mac App Store apps (you need to be signed in to the App Store). Recipes name them by their App Store id.",
         _ => "",
@@ -56,9 +52,6 @@ pub fn trust(k: &str) -> Option<(ChipKind, &'static str, &'static str)> {
         "prebuilt" => (ChipKind::Mid, "official download", "the app maker's own release download, checked against a checksum pinned in Main GURT"),
         "source" => (ChipKind::Mid, "built from source", "built on your computer from the project's own code, at a pinned version"),
         "gurt" => (ChipKind::Mid, "Main GURT", "a Main GURT recipe (every change is reviewed and CI-tested)"),
-        "winget" => (ChipKind::Hi, "winget", "from winget, Microsoft's package manager: every app's manifest is reviewed, and the download's checksum is checked"),
-        "scoop" => (ChipKind::Mid, "scoop", "from scoop's buckets: community manifests with pinned checksums"),
-        "choco" => (ChipKind::Mid, "Chocolatey", "from the Chocolatey community repo: packages are moderated and virus-scanned"),
         "cask" => (ChipKind::Hi, "Homebrew", "a Homebrew cask: the app's official download, its checksum checked, the cask reviewed by Homebrew"),
         "mas" => (ChipKind::Hi, "App Store", "from Apple's Mac App Store: reviewed and signed by Apple"),
         "aur" => (ChipKind::Lo, "user upload", "the AUR: anyone can upload, nobody reviews it. gurt shows you the build script and checks it for red flags first"),
@@ -436,7 +429,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
     // source buttons
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for &(src, sub) in WIN_SOURCES.iter().filter(|_| st.windows).chain(MAC_SOURCES.iter().filter(|_| st.mac)).chain(SOURCES.iter().filter(|s| !(st.mac && s.0 == "brew"))) {
+        for &(src, sub) in MAC_SOURCES.iter().filter(|_| st.mac).chain(SOURCES.iter().filter(|s| !(st.mac && s.0 == "brew") && st.src_ok(s.0))) {
             if src == "nix" && !st.nix {
                 continue;
             }
@@ -498,7 +491,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
     }
     // a full spec typed in: install it straight away
     let q = app.q.trim().to_string();
-    let direct = q.contains('/') && !q.starts_with("http") && data::spec_ok(&q) && q.split('/').next().is_some_and(|s| SOURCES.iter().chain(WIN_SOURCES.iter()).chain(MAC_SOURCES.iter()).any(|x| x.0 == s) || s == "gh");
+    let direct = q.contains('/') && !q.starts_with("http") && data::spec_ok(&q) && q.split('/').next().is_some_and(|s| SOURCES.iter().chain(MAC_SOURCES.iter()).any(|x| x.0 == s) || s == "gh");
     if direct && w::btn_ex(ui, &p, &format!("install {q}"), Kind::Primary, false, false, !app.busy()).clicked() {
         app.go(verb(&["-y", "install", &q], "Install", &q));
     }

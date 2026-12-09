@@ -1,4 +1,4 @@
-// turns the svgs from tools/make-logo.py into the PNGs (needs playwright + chromium)
+// turns the svgs from tools/make-logo.py (and make-badge.py, make-john.py) into the PNGs (needs playwright + chromium)
 //   node tools/render-logo.js
 const { chromium } = require("playwright"); const fs = require("fs"); const path = require("path");
 const root = path.dirname(__dirname);
@@ -24,6 +24,8 @@ const root = path.dirname(__dirname);
   sizes.forEach((s, i) => { const e = 6 + 16 * i; head.writeUInt8(s % 256, e); head.writeUInt8(s % 256, e + 1); head.writeUInt16LE(1, e + 4); head.writeUInt16LE(32, e + 6);
     head.writeUInt32LE(pngs[i].length, e + 8); head.writeUInt32LE(off, e + 12); off += pngs[i].length; });
   fs.writeFileSync(path.join(root, "site/favicon.ico"), Buffer.concat([head, ...pngs]));
+  // John 🦆, GURT's duck (tools/make-john.py)
+  for (const out of ["assets/john.png", "site/assets/john.png"]) await shot("assets/john.svg", out, 520, 580);
   // the "Get now on gurt" badge (tools/make-badge.py)
   await shot("site/assets/get-on-gurt.svg", "site/assets/get-on-gurt.png", 1000, 360);
   await shot("site/assets/get-on-gurt-dark.svg", "site/assets/get-on-gurt-dark.png", 1000, 360);

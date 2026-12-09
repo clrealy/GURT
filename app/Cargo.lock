@@ -1012,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "gurt-app"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "eframe",
  "egui",
@@ -1020,6 +1020,8 @@ dependencies = [
  "ehttp",
  "image",
  "libc",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
  "stone",

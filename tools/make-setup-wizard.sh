@@ -49,13 +49,13 @@ Type=Application
 Name=GURT
 GenericName=Package Manager
 Comment=every distro's packages, on every distro
-Exec=gurt gui %f
+Exec=gurt gui %u
 Icon=gurt
 Terminal=false
 StartupWMClass=gurt
 Categories=System;Settings;PackageManager;
 Keywords=packages;install;aur;apt;flatpak;setup;wizard;
-MimeType=application/x-gurt-package;application/x-gurt-source;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-zstd-compressed-tar;application/zip;
+MimeType=application/x-gurt-package;application/x-gurt-source;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip2-compressed-tar;application/x-zstd-compressed-tar;application/zip;x-scheme-handler/gpm;
 DESK
 # 🧙 the GURT Setup Wizard: its own app in the menu (its own window, not inside GURT)
 install -Dm644 /dev/stdin "$t/usr/share/applications/gurt-setup.desktop" <<'DESK'

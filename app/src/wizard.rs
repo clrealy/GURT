@@ -67,6 +67,29 @@ impl Wiz {
             launch: !app.from_app, tasks: vec![], doc: None, doc_rx: Some(rx), imported: String::new(), quit_ask: false,
         }
     }
+    /// 🔗 a link's apps, packs, sources and look: picked, ready for you to click through
+    pub fn take_link(&mut self, l: &data::Link, app: &mut App) {
+        for a in &l.apps {
+            if app.st.inst(a).is_none() {
+                self.apps.insert(a.clone());
+            }
+        }
+        for id in &l.packs {
+            if let Some(p) = app.st.packs.iter().find(|p| &p.id == id) {
+                self.apps.extend(p.apps.iter().filter(|a| app.st.inst(a).is_none()).cloned());
+            }
+        }
+        for s in &l.srcs {
+            if SRCS.iter().any(|x| x.0 == s) && app.st.src_ok(s) {
+                self.srcs.insert(s.clone());
+            }
+        }
+        if !l.skin.is_empty() {
+            app.set_skin(crate::skin::Skin::from_id(&l.skin));
+        }
+        let n = self.apps.len();
+        self.imported = format!("from a GURT link: {n} app{} picked{}", if n == 1 { "" } else { "s" }, if l.skin.is_empty() { String::new() } else { format!(", the {} look", l.skin) });
+    }
     fn tasks(&self, app: &App) -> Vec<Task> {
         let mut t = Vec::new();
         let miss = self.doc.as_ref().map(|d| d.missing.clone()).unwrap_or_default();
@@ -74,7 +97,7 @@ impl Wiz {
         if !miss.is_empty() && (self.utils || (self.srcs.contains("flatpak") && miss.iter().any(|m| m == "flatpak"))) {
             t.push(Task { label: format!("install the utilities apps need ({})", miss.join(", ")), args: s(&["-y", "utils"]), st: "", log: String::new() });
         }
-        for src in self.srcs.iter().filter(|_| !app.st.windows && !app.st.mac) {
+        for src in self.srcs.iter().filter(|s| !app.st.mac && app.st.src_ok(s)) {
             if src == "flatpak" {
                 continue;
             }
@@ -342,8 +365,7 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
         2 => {
             h(ui, "App sources");
             if app.st.windows {
-                para(ui, "Windows apps come from winget first, then scoop, then Chocolatey. Apps that only exist for Linux go in WSL (Linux inside Windows): GURT sets it up the first time you ask for one.");
-                return;
+                para(ui, "on Windows your apps live in WSL (Linux inside Windows), and their windows open right on your desktop. no WSL yet? GURT sets it up with the first app (Windows asks for admin once, and might want a reboot).");
             }
             if app.st.mac {
                 para(ui, "Mac apps come from Homebrew (apps first, then command-line tools), and from the Mac App Store when a recipe names one. Apps that only exist for Linux go in a Linux VM: gurt sets it up the first time you ask for one, in Terminal.");
@@ -351,7 +373,7 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
             }
             let pm = app.wiz.as_ref().unwrap().doc.as_ref().map(|d| format!(" ({})", d.pm)).unwrap_or_default();
             para(ui, &format!("where should GURT get apps? your own distro's repos{pm} and Main GURT always work. these are extra, and you can use any of them later too."));
-            for (id, name, sub) in SRCS {
+            for (id, name, sub) in SRCS.into_iter().filter(|s| app.st.src_ok(s.0)) {
                 let mut on = app.wiz.as_ref().unwrap().srcs.contains(id);
                 if opt(ui, app, &mut on, name, sub, true) {
                     let wz = app.wiz.as_mut().unwrap();
@@ -468,7 +490,7 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
         5 => {
             h(ui, "Extras");
             if app.st.windows {
-                para(ui, "nothing extra on Windows: winget, scoop and Chocolatey are ready as they are.");
+                para(ui, "nothing extra on Windows: GURT keeps the apps in WSL up to date with the rest.");
                 return;
             }
             if app.st.mac {

@@ -2,7 +2,11 @@
 
 # gurt 🦆
 
-**GURT 1.5.0 is out 🎉** ([what's new](CHANGELOG.md))
+<img src="assets/john.png" alt="John, GURT's duck" width="96" align="right">
+
+Say hi to **John** 🦆, GURT's duck.
+
+**GURT 1.6.0 is out 🎉** ([what's new](CHANGELOG.md))
 
 **G**URT **U**niversal **R**epository **T**hingy. With it, you can install **any distro's packages on any distro**, and use **Main GURT**, a community repo of its own.
 
@@ -27,7 +31,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, Solus, Devuan and anything else built on those, plus ChromeOS, and natively on Windows and macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), Windows (in WSL), and natively on macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
 
 ## Sources
 
@@ -243,14 +247,13 @@ You need `bash`, `git`, GNU `tar`, and `curl` or `wget`. The foreign sources als
 
 ### On Windows 🪟
 
-gurt runs natively on Windows 10 / 11. Run `GURTSetupWizard.exe` from the [latest release](https://github.com/clrealy/GURT/releases/latest) (no admin needed), or in PowerShell: `irm https://raw.githubusercontent.com/clrealy/GURT/main/install.ps1 | iex`.
+On Windows 10 / 11 your apps live in **WSL** (Linux inside Windows), and their windows open right on your desktop (WSLg). Run `GURTSetupWizard.exe` from the [latest release](https://github.com/clrealy/GURT/releases/latest) (no admin needed), or in PowerShell: `irm https://raw.githubusercontent.com/clrealy/GURT/main/install.ps1 | iex`.
 
-- **`gurt install firefox`** gets the Windows version: **winget** first, then **scoop**, then **Chocolatey**, whichever has it. Main GURT names work (`gurt install gimp`), and so does picking one: `gurt install winget/Mozilla.Firefox`, `scoop/neovim`, `choco/7zip`.
-- **Apps that only exist for Linux go in WSL** (Linux inside Windows). No WSL yet? gurt offers to set it up the first time you ask for one, then installs gurt in there too. Linux sources work the same way: `gurt install apt/cowsay`, `aur/yay`, `flatpak/…`. Their apps show up in your Start menu (WSLg).
-- **`gurt list`, `gurt remove`, `gurt update` / `upgrade`, `gurt search`, `gurt info`, `gurt pack`** all work, for what gurt installed with winget, scoop and Chocolatey and for what it put in WSL. The rest of gurt (`convert`, `hogs`, the lottery…) runs in WSL: `gurt wsl <anything>`.
-- **GURT's app is a real Windows app** now (no WSL needed), with every skin. The Windows 11, XP and 95 skins finally get their real fonts 🪟
-- winget installs most apps for your user; Chocolatey needs admin, so Windows asks when one installs. Want a different WSL distro than your default? Set `GURT_WSL_DISTRO=Debian`.
-- Recipes can say what an app is called on Windows: `win_winget=`, `win_scoop=`, `win_choco=`, or `win=no` for Linux-only apps.
+- **`gurt` in PowerShell or cmd runs Linux gurt inside WSL**, every command of it: `gurt install firefox`, `apt/cowsay`, `aur/yay`, `flatpak/…`, `gurt list`, `upgrade`, `convert`, the lottery. Their apps show up in your Start menu.
+- **No WSL yet?** The first `gurt install` offers to set up WSL + Ubuntu (Windows asks for admin once and might want a reboot), then installs gurt in there. From GURT's app too.
+- **GURT's app is a Windows program**, with every skin (the Windows 11, XP and 95 skins in their real fonts 🪟). It reads gurt's files in WSL through `\\wsl$`, and when sudo in WSL wants your Linux password, a Windows password box asks.
+- Want a different WSL distro than your default? Set `GURT_WSL_DISTRO=Debian`.
+- Apps gurt installed with winget, scoop or Chocolatey before (gurt 1.5.0) stay where they are: update or remove them with those, or in Settings → Apps.
 
 ### On macOS 🍎
 
@@ -285,6 +288,62 @@ gurt grape                                    # Grape's window: your Linux apps,
 - `gurt install <app>` on a Mac tries Homebrew and the App Store first. A Linux-only app goes to Grape, and `flatpak/<id>` always does.
 - `gurt upgrade` (or `gurt grape upgrade`) rebuilds a native app when its Flathub recipe changes.
 - The first build of a GNOME app takes a while: Homebrew installs GTK 4 and libadwaita once, then the app's own libraries build. Building can still fail on a Mac where the recipe assumes Linux. When it does, Grape says which module failed and why, and the build log is in `~/.local/share/gurt/grape/logs/`.
+
+### FreeBSD, OpenBSD, NetBSD 😈
+
+gurt runs on the BSDs too, with each one's own package manager: **pkg** on FreeBSD, GhostBSD and DragonFly, **pkg_add** on OpenBSD (doas works), **pkgin** on NetBSD. Install it with `fetch -o - https://gurtproject.org/install.sh | sh` (FreeBSD; `ftp -o -` on OpenBSD and NetBSD), as root or with sudo / doas. install.sh gets bash, GNU's tools, git, curl and python3 from your BSD's packages first (on NetBSD it sets up pkgin if you don't have it).
+
+- **`gurt install <app>`** gets your BSD's own package of it first, even for a Main GURT recipe (most of those are made for Linux). `native_pkg=` / `native_pkg_add=` / `native_pkgin=` in a recipe name it when it's called something else; `gurt native off` turns that off.
+- **Linux apps on FreeBSD** run through FreeBSD's Linux layer (the "Linuxulator"). `gurt install apt/<app>` (or `dnf/`, `pacman/`, `aur/`, a `.deb` or `.rpm` file, a Main GURT recipe that ships a Linux program) puts it in `/compat/linux`, links its commands into `/usr/local/bin` and its app menu entry into `/usr/local/share/applications`, and gets its deps from the same Linux repo, never from pkg (FreeBSD's libraries don't fit a Linux program). The first one turns the Linux layer on (`linux_enable=YES`, Rocky Linux 9's userland from `linux_base-rl9`), after asking.
+- **OpenBSD and NetBSD** have no Linux layer (anymore), so Linux packages are refused there, with a pointer to building it from source: Main GURT recipes, pip / npm / cargo apps and `gurt outsource <git url>` build on your BSD.
+- **Flatpak, Snap, Homebrew, nix, AppImages, Waydroid and boxes** are Linux-only. gurt says so, and GURT's app and the setup wizard don't offer them there.
+- **`gurt upgrade`** runs `freebsd-update fetch install` + `pkg upgrade` (FreeBSD), `syspatch` + `pkg_add -u` (OpenBSD) or `pkgin full-upgrade` (NetBSD), then updates what gurt installed. **Hotwyr** wraps `pkg`, `pkg_add` and `pkgin` like apt or pacman.
+- gurt never touches your base system: everything outside `/usr/local` (and `/usr/pkg`, pkgsrc's) is your BSD's, and files a package owns there are its.
+- **GURT's app** gets built on your BSD the first time you run `gurt gui` (it needs Rust: `pkg install rust`, `pkg_add rust`, `pkgin install rust`).
+- Under the hood: gurt runs on pkg's bash with GNU's tools from your BSD's packages (they're called `gsed`, `gtar`… there, so gurt links the plain names in `~/.cache/gurt/gnubin`), and `uname -m` says `x86_64` / `aarch64` like Linux, so Linux repos hand gurt the right packages.
+
+### NixOS ❄️
+
+NixOS has no `/usr/lib` and no `/lib64/ld-linux…`, so other distros' programs don't run on it as they are. gurt works with that:
+
+**Install it with the flake** (gurt, GURT's app built by Nix, and everything gurt calls):
+
+```nix
+# flake.nix of your NixOS config
+inputs.gurt.url = "github:clrealy/GURT";
+inputs.gurt.inputs.nixpkgs.follows = "nixpkgs";
+
+# in nixosSystem { modules = [ … ]; }
+gurt.nixosModules.default
+{
+  programs.gurt.enable = true;      # programs.gurt.flatpak = false; skips turning Flatpak on
+  programs.gurt.apps = [ "sober" "discord" "apt/htop" "aur/yay" ];
+}
+```
+
+`programs.gurt.apps` is your app list, kept by gurt: `nixos-rebuild switch` installs what's new on it and **removes what you took off it** (anything `gurt install` takes: Main GURT names, `apt/`, `dnf/`, `aur/`, `flatpak/`, `gh/` …). They're system-wide (Flatpak's system installation, gurt's own nix profile in `/nix/var/nix/profiles/gurt`, `/opt/gurt`, the Ponds), installed right after the switch by the `gurt-apps` service (`journalctl -u gurt-apps`). Apps you installed yourself stay yours until you list them; a listed app can only leave through the list (`gurt remove` tells you so). `gurt upgrade` updates them with everything else.
+
+Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts `/opt/gurt` on your PATH and app menu and turns on Flatpak (for Flathub apps). Updates come with `nix flake update` + `nixos-rebuild switch` (`gurt self-update` says so). Without a NixOS config: `nix profile install github:clrealy/GURT`, or try it with `nix run github:clrealy/GURT -- search firefox`. It's a flake for any distro with Nix, and macOS too (gurt itself; GURT's app is Linux-only there). On a distro other than NixOS, `gurt gui` uses the release's app (Nix's own looks for graphics drivers where NixOS keeps them).
+
+- **nixpkgs first.** `gurt install firefox` (any Main GURT app) gets nixpkgs' package into your nix profile, as you, no sudo, and `gurt list` / `remove` / `upgrade` handle it like everything else. A recipe can name its nixpkgs package with `native_nixos=` (or `native=no`). `nix/<attr>` picks any nixpkgs package.
+- **AppImages run through `appimage-run`** (nixpkgs' runner, which gives an AppImage the normal distro layout it expects). gurt gets appimage-run into your profile the first time, so `gurt install ./Some.AppImage`, `appimage/…` and `gh/…` apps (which prefer the AppImage on NixOS) just run. No config change, no rebuild.
+- **Flatpak, boxes and Waydroid** need a system service, so gurt tells you the line to add to `/etc/nixos/configuration.nix` (`services.flatpak.enable = true;` and so on) and to run `sudo nixos-rebuild switch`.
+- **Other distros' apps go in a [Pond](#pond--a-little-linux-for-other-distros-apps) 🦆** by themselves: `gurt install dnf/<app>` on NixOS just works, with Fedora's own libraries, and so do `aur/` apps and `.deb` / `.rpm` files. Only Gentoo's packages can't.
+- **`gurt upgrade`** runs `nixos-rebuild switch --upgrade` (or `nix flake update` + `nixos-rebuild switch` when `/etc/nixos/flake.nix` is there), then your nix profile and everything gurt installed.
+- **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
+- gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d; the flake's module does it the NixOS way instead). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
+
+### Pond 🦆: a little Linux for other distros' apps
+
+A Pond is a whole distro's userland in a folder, `/var/lib/pond/<source>` (`dnf` is Fedora, `apt` Debian/Ubuntu, `pacman` Arch, `zypper` openSUSE, `xbps` Void, `apk` Alpine, `eopkg` Solus). Not a VM and not a container you log into: an app in a Pond gets **everything it needs from that distro** (glibc too), and **everything else is yours**: your home folder, other disks, your screen (Wayland / X11), sound, the GPU, the network, your fonts and your language. It's in your app menu and on your PATH like any other app.
+
+- On NixOS it's automatic: `gurt install dnf/hello` puts Fedora's `hello` in the Fedora Pond.
+- Anywhere else, ask for it: `gurt install --pond dnf/<app>`. A Pond never touches your distro's files, so a Fedora app's libraries can't fight your Arch ones. Once an app is in a Pond, its updates go there too.
+- `gurt pond` lists your Ponds and their apps, `gurt pond shell fedora` opens a shell in one (its programs, your files), `gurt pond run fedora <command>` runs one thing, `gurt pond remove fedora` deletes a whole Pond. `gurt remove <app>` takes an app out of its Pond, `gurt upgrade` updates what's inside every Pond.
+- **AUR apps** build inside the Arch Pond, with Arch's gcc and libraries (gurt brings Arch's build tools into the Pond the first time), so `gurt install aur/<app>` works on NixOS and on any distro with `--pond`.
+- **Package files** go in the Pond of the distro they were made for: a `.deb` in Debian's, an `.rpm` in Fedora's (openSUSE's when the file says it's openSUSE's, or pick one: `--pond=opensuse`), `.pkg.tar.zst` in Arch's. Their deps come from that distro.
+- `gurt remove` takes the deps an app brought into its Pond with it, when nothing else there needs them. The Pond's base and build tools stay.
+- Each Pond starts with that distro's shell, basic commands, a font and certificates (apps' launch scripts and HTTPS need them). Apps run through bubblewrap (gurt gets it from your distro, or nixpkgs on NixOS), as you, with no extra rights. An app's own options go straight to it (`jq -r …`).
 
 ### Linux From Scratch 🐧
 
@@ -405,6 +464,10 @@ gurt isn't just an installer: `gurt upgrade` updates **everything**. First your 
 | Gentoo | `emerge --sync` + `emerge -uDN @world` |
 | GoboLinux | `UpdateRecipes`, then `InstallPackage` / `Compile` for what `SuggestUpdates` lists |
 | AerynOS | `moss sync --update` (a new state you can boot back to) |
+| NixOS | `nixos-rebuild switch --upgrade` (flakes: `nix flake update` + `nixos-rebuild switch`), a new generation you can boot back to |
+| FreeBSD, GhostBSD, DragonFly | `freebsd-update fetch install` (FreeBSD releases) + `pkg upgrade` |
+| OpenBSD | `syspatch` + `fw_update` + `pkg_add -u` |
+| NetBSD | `pkgin update` + `pkgin full-upgrade` |
 
 ```sh
 gurt update               # what's waiting (system + gurt + gurt itself), installs nothing
@@ -487,6 +550,23 @@ gurt lottery gaming   # only from one category (browsers chat media creative off
 ```
 
 The site and the app have a 🎰 button too.
+
+## GURT links: `gpm://` 🔗
+
+A link that opens GURT. Put one behind an "install with GURT" button on your site, or send a friend your whole setup:
+
+| link | what it does |
+|---|---|
+| `gpm://install/firefox` · `gpm://install/gimp,flatpak/org.gnome.Boxes` | installs those apps |
+| `gpm://pack/gaming` | a package pack |
+| `gpm://setup?apps=gimp,krita&packs=coding&srcs=flatpak&skin=xp` | the GURT Setup Wizard, with all of that already picked |
+
+A link never installs anything by itself. GURT's app shows what it wants and where each app comes from, and only a click says yes (not Enter, so a page can't rush you). Anything odd in a link (an option like `--force`, `..`, an unknown kind, more than 60 apps) and GURT ignores the link. A setup link opens the wizard with its apps ticked and its look on, and you click through it like always.
+
+- `gurt link firefox gimp` makes a link, `gurt link --setup gimp krita` a setup link, `gurt link --mine` a setup link with every app you installed on purpose, `gurt link --pack gaming` a pack's.
+- `gurt open gpm://…` does the same in a terminal (it asks too).
+- On the website, "Build your setup" has **copy setup link** (`gurtproject.org/#setup=apps=…`: whoever opens it gets your apps picked, with an "open in GURT" button) and **open in GURT**, and every app's page has an **open in GURT** button.
+- Linux and the BSDs: GURT's desktop entry handles `gpm://` (`x-scheme-handler/gpm`). Windows: install.ps1 registers it for you (no admin). macOS: GURT.app does.
 
 ## Aliases + hidden packages
 
@@ -701,7 +781,7 @@ bash and fish set themselves up the first time you run gurt; open a new terminal
 
 ## Bump bot 🤖
 
-Every day `.github/workflows/bump.yml` runs `tools/bump.py`, which checks every recipe with a GitHub source that uses `$pkgver`, also through a helper like `_tag=v$pkgver` and in per-arch `source_x86_64=()` arrays. When upstream has a newer release, it opens a PR with the new pkgver, pkgrel reset to 1, and fresh checksums (every `sha256sums_<arch>` too) + `.gurtinfo`. At most 15 PRs per run (`GURT_BUMP_MAX`); the rest come the next day. Add `nobump=true` to a recipe to opt out. Run it yourself with `python3 tools/bump.py` (dry run) or `--write`.
+Every day `.github/workflows/bump.yml` runs `tools/bump.py`, which checks every recipe with a GitHub source that uses `$pkgver`, also through a helper like `_tag=v$pkgver` and in per-arch `source_x86_64=()` arrays. When upstream has newer releases, it opens **one PR** (`bot/bump`) with up to 25 of them (`GURT_BUMP_MAX`): new pkgver, pkgrel reset to 1, every download fetched and its checksum pinned (every `sha256sums_<arch>` too), `.gurtinfo` regenerated, and a table of what changed. A bump it can't do (a file missing from the new release…) is listed in the PR for a human instead of stopping the rest. Merge it and the next run brings the next batch. Recipes are evaluated in a bare environment (no tokens), and if GitHub won't let Actions open the PR, the run fails and says which setting to turn on. Add `nobump=true` to a recipe to opt out. Run it yourself with `python3 tools/bump.py` (dry run) or `--write`; `tools/bump-selftest.sh` tests it against a pretend GitHub.
 
 ## Desktop shortcuts 🖥️
 
