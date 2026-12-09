@@ -565,6 +565,38 @@ jobs:
           ./gurt -y remove dnf/hello
           test ! -e /opt/gurt/bin/hello; test ! -e /var/lib/pond/dnf/usr/bin/hello
           ./gurt -y pond remove fedora; test ! -e /var/lib/pond/dnf
+      - name: Pond — an AUR app built inside the Arch Pond, a .deb file, leftover deps
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          printf 'NAME=NixOS\nID=nixos\n' > "$RUNNER_TEMP/os-release"; export NIXOS_OS_RELEASE="$RUNNER_TEMP/os-release"
+          # a pretend AUR: one PKGBUILD in a local git repo (C, so it needs Arch's gcc in the Pond)
+          a="$RUNNER_TEMP/aur/quackhello"; mkdir -p "$a"
+          cat > "$a/PKGBUILD" <<'EOF'
+          pkgname=quackhello
+          pkgver=1.0
+          pkgrel=1
+          pkgdesc="says quack, built with the Arch Pond's gcc"
+          arch=(x86_64)
+          build() { printf '#include <stdio.h>\nint main(void) { puts("quack " __VERSION__); return 0; }\n' > q.c; gcc -O2 -o quackhello q.c; }
+          package() { install -Dm755 quackhello "$pkgdir/usr/bin/quackhello"; }
+          EOF
+          printf 'pkgbase = quackhello\n\tpkgver = 1.0\n\tpkgrel = 1\n\tarch = x86_64\n\npkgname = quackhello\n' > "$a/.SRCINFO"
+          git -C "$a" init -q; git -C "$a" add -A; git -C "$a" -c user.name=ci -c user.email=ci@localhost commit -qm quack
+          AUR_URL="file://$RUNNER_TEMP/aur" ./gurt -y install aur/quackhello
+          /opt/gurt/bin/quackhello | tee q.txt; grep -q '^quack [0-9]' q.txt
+          test -x /var/lib/pond/pacman/usr/bin/gcc                # the build tools are in the Pond, not on your system
+          ./gurt -y remove aur/quackhello; test ! -e /opt/gurt/bin/quackhello
+          # a .deb file goes in the Debian Pond, with its deps from Debian; they leave with it
+          ./gurt -y install apt/jq; echo '{"duck":"John"}' | /opt/gurt/bin/jq -r .duck | grep -qx John
+          ./gurt -y remove apt/jq | tee r.txt; grep -q 'went with it' r.txt
+          test ! -d '/var/lib/pond/apt/var/lib/gurt/local/apt:libjq1'
+          pool=https://deb.debian.org/debian/pool/main/f/figlet/
+          deb=$(curl -fsSL "$pool" | grep -o 'figlet_[^"]*_amd64\.deb' | sort -uV | tail -n1)
+          curl -fsSLo "$RUNNER_TEMP/figlet.deb" "$pool$deb"
+          ./gurt -y install "$RUNNER_TEMP/figlet.deb"
+          /opt/gurt/bin/figlet quack                              # Debian calls it figlet-figlet: gurt names it figlet too
+          ./gurt pond list | tee p.txt; grep -q 'file/figlet' p.txt
+          ./gurt -y pond remove debian; ./gurt -y pond remove arch
 
   # nix/ for real (nixpkgs on a normal distro)
   nix:

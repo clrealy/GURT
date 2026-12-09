@@ -812,7 +812,14 @@ alias_lookup()  {
 is_hidden()     { grep -qx 'hidden = true' "$(repo_info "$1")" 2>/dev/null; }
 repo_ver()      { local f; f=$(repo_info "$1"); echo "$(info_get "$f" pkgver)-$(info_get "$f" pkgrel)"; }
 # is $2 newer than $1?
-vnewer() { [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1) == "$2" ]]; }
+vnewer() { # a b → is b newer than a? an epoch (Debian's / Fedora's 1:…) outranks everything after it
+  local a=$1 b=$2 ea=0 eb=0
+  [[ $a != "$b" ]] || return 1
+  if [[ $a =~ ^([0-9]+):(.+)$ ]]; then ea=$((10#${BASH_REMATCH[1]})); a=${BASH_REMATCH[2]}; fi
+  if [[ $b =~ ^([0-9]+):(.+)$ ]]; then eb=$((10#${BASH_REMATCH[1]})); b=${BASH_REMATCH[2]}; fi
+  if (( ea != eb )); then (( eb > ea )); return; fi
+  [[ $a != "$b" && $(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n1) == "$b" ]]
+}
 
 ensure_repo() {
   [[ -d $GURT_REPO_DIR/packages ]] || cmd_sync
@@ -1580,7 +1587,7 @@ rdeps_of() { # key -> installed packages that depend on it (pretty names)
   for o in "$DB"/*/info; do
     other=$(basename "$(dirname "$o")")
     [[ $other == "$key" ]] && continue
-    info_get "$o" depends | sed 's/[<>=].*//' | grep -qxF -f <(printf '%s\n' "${gives[@]}") && pretty "$other"
+    info_get "$o" depends | sed 's/[<>=][^|]*//g; s/|/\n/g' | grep -qxF -f <(printf '%s\n' "${gives[@]}") && pretty "$other"
   done
   return 0
 }
@@ -1629,7 +1636,7 @@ remove_pkg() {
   pond=$(info_get "$DB/$key/info" pond 2>/dev/null) || pond=""
   if [[ -n $pond && -z $POND ]]; then   # 🦆 in a Pond: its launchers off your system, then it out of the Pond
     ( remove_pkg_files "$key" ) || return 1
-    [[ -n ${POND_GOING:-} ]] || pond_remove "$pond" "$name"; return 0
+    [[ -n ${POND_GOING:-} ]] || pond_remove "$pond" "$name" "${key%%:*}"; return 0
   fi
   remove_pkg_files "$key"
 }
@@ -2211,7 +2218,7 @@ install_any() { # spec reason
              pm_install "$name" || die "crew couldn't install $name" ;;
     nix)     nix_pkg_install "$name" "$reason" ;;
     *) is_binary_src "$src" || die "unknown source '$src' — pick one of: gurt $(all_sources) nix (or add one: gurt repo add)"
-       if [[ -z $POND ]] && pond_wanted "$src" "$name"; then pond_install "$src" "$name" "$reason"   # 🦆
+       if [[ -z $POND ]] && pond_wanted "$src" "$src" "$name"; then pond_install "$src" "$name" "$reason"   # 🦆
        else foreign_install "$src" "$name" "$reason"; fi ;;
   esac
 }
@@ -2224,6 +2231,7 @@ install_any() { # spec reason
 # shows up in your app menu with its own icon. NixOS uses it for every other distro's package (they don't run there
 # as they are), anywhere else it's `gurt install --pond apt/…` (and an app that's in a Pond stays there on upgrades)
 POND_DIR=${GURT_POND_DIR:-$R/var/lib/pond}
+POND_PICK=""   # --pond=<distro>: the Pond a package file goes in
 POND_WANT=false   # --pond
 pond_root() { echo "$POND_DIR/$1"; }
 pond_name() { case $1 in apt) echo Debian ;; dnf) echo Fedora ;; zypper) echo openSUSE ;; pacman) echo Arch ;; xbps) echo Void ;; apk) echo Alpine ;; eopkg) echo Solus ;; *) echo "$1" ;; esac; }
@@ -2244,10 +2252,43 @@ pond_seed() { # src → what every Pond of that distro gets once: a shell + the 
     eopkg)  echo "bash coreutils sed grep font-dejavu-ttf ca-certs" ;;
   esac
 }
-pond_wanted() { # src name → should this one go in a Pond?
+pond_wanted() { # pond-src key-src name → should this one go in a Pond? (key-src: apt, or aur / file for what lands in one)
   pond_src_ok "$1" || return 1
   $POND_WANT || $NIXOS && return 0
-  [[ -n $(info_get "$DB/$(pkey "$1" "$2")/info" pond 2>/dev/null) ]]   # already in one: it stays there
+  [[ -n $(info_get "$DB/$(pkey "$2" "$3")/info" pond 2>/dev/null) ]]   # already in one: it stays there
+}
+pond_keep() { # root src names… → these stay in the Pond when gurt cleans up leftover deps (its base, the build tools)
+  local root=$1 src=$2 n d; shift 2
+  for n; do d="$root/var/lib/gurt/local/$(pkey "$src" "$n")"
+    [[ -f $d/reason && $(cat "$d/reason") == dep ]] && echo base | asroot tee "$d/reason" >/dev/null
+  done; return 0
+}
+POND_BUILD_TOOLS="gcc make binutils patch pkgconf autoconf automake libtool bison flex m4 gettext file findutils gawk diffutils which tar gzip bzip2 xz zstd git curl fakeroot"
+pond_build_tools() { # → what an AUR build needs (Arch's base-devel, git, curl), into the Pond, once
+  local t miss=()
+  for t in $POND_BUILD_TOOLS; do is_installed "$(pkey pacman "$t")" || miss+=("$t"); done
+  (( ${#miss[@]} )) || return 0
+  msg "🦆 getting Arch's build tools into the Pond (once): ${miss[*]}"
+  for t in "${miss[@]}"; do ( foreign_install pacman "$t" dep ) || warn "the Pond couldn't get pacman/$t"; done
+  pond_keep "$R" pacman $POND_BUILD_TOOLS
+}
+pond_build() { # dir name → builds an AUR package inside the Arch Pond (its gcc, its libraries), sets BUILT_PKG
+  local dir=$1 name=$2 out="$GURT_CACHE/pkg" self flags=()
+  self=$(readlink -f "$0"); mkdir -p "$out"; rm -f "$out/.pond-built"
+  $NOCHECK && flags+=(--nocheck)
+  msg "🦆 building aur/$name inside the Arch Pond"
+  ( pond_run pacman /usr/bin/bash "$self" "${flags[@]}" __pond-build "$dir" "$out" "$name" ) || die "aur/$name didn't build in the Pond (scroll up)"
+  BUILT_PKG=$(cat "$out/.pond-built" 2>/dev/null) && [[ -f $BUILT_PKG ]] || die "aur/$name built, but gurt can't find the package"
+  rm -f "$out/.pond-built"
+}
+pond_for_file() { # file fam → the Pond a package file goes in (--pond=<distro> picks; an .rpm says if it's openSUSE's)
+  local f=$1 fam=$2 info=""
+  if [[ -n $POND_PICK ]]; then echo "$POND_PICK"; return 0; fi
+  if [[ $fam == dnf ]]; then
+    command -v rpm >/dev/null && info=$(rpm -qp --qf '%{DISTRIBUTION} %{VENDOR} %{RELEASE}' "$f" 2>/dev/null || true)
+    if [[ "${info,,} ${f##*/}" =~ (suse|\.lp1[0-9]|\.tw[.-]) ]]; then echo zypper; return 0; fi
+  fi
+  echo "$fam"
 }
 pond_init() { # src → the Pond's folder, laid out like that distro (bin → usr/bin…), once
   local src=$1 root d t f
@@ -2352,11 +2393,13 @@ pond_run() { # src command args… → runs it with the Pond's Linux and your fi
   case $PWD in /home/*|/root*|/mnt/*|/media/*|/srv/*|/tmp*|/run/*) a+=(--chdir "$PWD") ;; *) a+=(--chdir "${HOME:-/}") ;; esac
   exec "$(pond_bwrap)" "${a[@]}" "$@"
 }
-pond_install() { # src name reason → it, and what it needs, into the Pond; a launcher + menu entry on your system
-  local src=$1 name=$2 reason=${3:-explicit} root seed s
+pond_install() { # src name reason [key-src command…] → it, and what it needs, into the Pond; a launcher + menu entry on your system
+  # (the command installs it inside: foreign_install by default, aur_install for aur/, pkgfile_install for a file)
+  local src=$1 name=$2 reason=${3:-explicit} ksrc=${4:-$1} root seed s cmd=("${@:5}")
+  (( ${#cmd[@]} )) || cmd=(foreign_install "$src" "$name" "$reason")
   pond_src_ok "$src" || die "$src/ can't go in a Pond (yet): Ponds take apt/ dnf/ zypper/ pacman/ xbps/ apk/ eopkg/"
   root=$(pond_root "$src")
-  [[ $reason == explicit ]] && msg "🦆 $src/$name goes in the Pond: its own $(pond_name "$src") Linux in $root, with everything it needs from there"
+  [[ $reason == explicit ]] && msg "🦆 $ksrc/$name goes in the Pond: its own $(pond_name "$src") Linux in $root, with everything it needs from there"
   pond_init "$src"
   # inside the Pond, gurt installs into its folder, and every dep comes from that distro (glibc too)
   ( R=$root; DB="$R/var/lib/gurt/local"; POND=$src; LX_ROOT=$root; NOBOX=true; LDCACHE=""
@@ -2367,17 +2410,18 @@ pond_install() { # src name reason → it, and what it needs, into the Pond; a l
       [[ -e $root/usr/bin/sh || -e $root/bin/sh ]] || for s in dash bash; do
         [[ -x $root/usr/bin/$s ]] && { asroot ln -s "$s" "$root/usr/bin/sh"; break; }
       done
+      pond_keep "$root" "$src" "${seed[@]}"
       asroot touch "$root/.seeded"
     fi
-    foreign_install "$src" "$name" "$reason" ) || die "couldn't put $src/$name in the Pond (scroll up)"
+    "${cmd[@]}" ) || die "couldn't put $ksrc/$name in the Pond (scroll up)"
   pond_triggers "$root"
-  [[ $reason == explicit ]] && pond_export "$src" "$name" "$reason"
+  [[ $reason == explicit ]] && pond_export "$src" "$name" "$reason" "$ksrc"
   return 0
 }
-pond_export() { # src name reason → on your system: a command for each of the app's programs, its menu entries + icons
-  local src=$1 name=$2 reason=$3 root key files work pfx self rel b n d icon ver desc
-  root=$(pond_root "$src"); key=$(pkey "$src" "$name"); files="$root/var/lib/gurt/local/$key/files"
-  [[ -f $files ]] || die "the Pond has no record of $src/$name"
+pond_export() { # src name reason [key-src] → on your system: a command for each of the app's programs, its menu entries + icons
+  local src=$1 name=$2 reason=$3 ksrc=${4:-$1} root key files work pfx self rel b n d icon ver desc
+  root=$(pond_root "$src"); key=$(pkey "$ksrc" "$name"); files="$root/var/lib/gurt/local/$key/files"
+  [[ -f $files ]] || die "the Pond has no record of $ksrc/$name"
   self=$(readlink -f "$0"); pfx=$GURT_PREFIX
   work=$(mktemp -d "${TMPDIR:-/tmp}/gurt-pond.XXXXXX"); mkdir -p "$work/pkg$pfx/bin" "$work/pkg$pfx/share/applications"
   while IFS= read -r rel; do
@@ -2395,11 +2439,18 @@ pond_export() { # src name reason → on your system: a command for each of the 
         d="$work/pkg$pfx/share/${rel#usr/share/}"; mkdir -p "${d%/*}"; cp -f "$root/$rel" "$d" ;;
     esac
   done < "$files"
+  # Debian names some commands figlet-figlet / vim.basic and makes `figlet` with update-alternatives (gurt runs no
+  # install scripts): no command called like the app? then its own name points at that one
+  if [[ ! -e $work/pkg$pfx/bin/$name ]]; then
+    for b in "$work/pkg$pfx/bin/$name"-* "$work/pkg$pfx/bin/$name".*; do
+      [[ -f $b ]] && { cp -p "$b" "$work/pkg$pfx/bin/$name"; break; }
+    done
+  fi
   icon=$(info_get "$root/var/lib/gurt/local/$key/info" pkgver); ver=${icon:-pond}
   desc=$(info_get "$root/var/lib/gurt/local/$key/info" pkgdesc)
   printf 'pkgname = %s\npkgver = %s\npkgdesc = %s\narch = %s\nbuilddate = %s\nprefix = %s\ngurtsource = %s\npond = %s\n' \
-    "$name" "$ver" "${desc:-$name} (in the $(pond_name "$src") Pond)" "$CARCH" "$(date +%s)" "$pfx" "$src" "$src" > "$work/.PKGINFO"
-  mkdir -p "$GURT_CACHE/pkg"; BUILT_PKG="$GURT_CACHE/pkg/pond-$src-$name-${ver//[:\/]/_}.gurt"
+    "$name" "$ver" "${desc:-$name} (in the $(pond_name "$src") Pond)" "$CARCH" "$(date +%s)" "$pfx" "$ksrc" "$src" > "$work/.PKGINFO"
+  mkdir -p "$GURT_CACHE/pkg"; BUILT_PKG="$GURT_CACHE/pkg/pond-$ksrc-$name-${ver//[:\/]/_}.gurt"
   ( cd "$work/pkg" && pack_pkgdir "$work" "$BUILT_PKG" )
   rm -rf "$work"
   INSTALL_QUIET=1 install_file "$BUILT_PKG" "$reason"
@@ -2415,17 +2466,25 @@ pond_upgrade() { # → what's inside each Pond, to that distro's newest (the app
       find_outdated >/dev/null 2>&1
       (( ${#TODO[@]} )) || exit 0
       msg "updating the $(pond_name "$src") Pond 🦆 (${#TODO[@]} package(s))"
-      for k in "${TODO[@]}"; do ( foreign_install "$src" "${k#*:}" "$(cat "$DB/$k/reason" 2>/dev/null || echo dep)" ) || soft_fail "couldn't update $(pretty "$k") in the Pond"; done
+      for k in "${TODO[@]}"; do ( install_any "$(pretty "$k")" "$(cat "$DB/$k/reason" 2>/dev/null || echo dep)" ) || soft_fail "couldn't update $(pretty "$k") in the Pond"; done
       pond_triggers "$root" ) || soft_fail "the $(pond_name "$src") Pond's update had problems"
   done
   return 0
 }
-pond_remove() { # src name → out of the Pond too (after gurt took its launchers off your system)
-  local src=$1 name=$2 root
+pond_remove() { # src name [key-src] → out of the Pond too (after gurt took its launchers off your system), with its leftover deps
+  local src=$1 name=$2 ksrc=${3:-$1} root n0 n1
   root=$(pond_root "$src")
   [[ -d $root/var/lib/gurt/local ]] || return 0
   ( R=$root; DB="$R/var/lib/gurt/local"; POND=$src; LX_ROOT=$root
-    is_installed "$(pkey "$src" "$name")" && INSTALL_QUIET=1 remove_pkg "$(pkey "$src" "$name")" </dev/null ) || warn "couldn't take $src/$name out of the Pond"
+    is_installed "$(pkey "$ksrc" "$name")" && INSTALL_QUIET=1 remove_pkg "$(pkey "$ksrc" "$name")" </dev/null ) || warn "couldn't take $ksrc/$name out of the Pond"
+  # what it brought along that nothing in the Pond needs anymore (the Pond's base + build tools stay)
+  read -ra n0 <<<"$(pond_seed "$src")"; pond_keep "$root" "$src" "${n0[@]}"
+  n0=$(find "$root/var/lib/gurt/local" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  ( R=$root; DB="$R/var/lib/gurt/local"; POND=$src; LX_ROOT=$root; NOCONFIRM=true; INSTALL_QUIET=1
+    cmd_autoremove </dev/null >/dev/null 2>&1 ) || warn "couldn't clean up what $ksrc/$name brought into the Pond"
+  n1=$(find "$root/var/lib/gurt/local" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  (( n0 > n1 )) && msg2 "🧹 $(( n0 - n1 )) package(s) it brought into the Pond went with it"
+  pond_triggers "$root"
   return 0
 }
 cmd_pond() { # [list] | run <distro> <cmd> [args] | shell <distro> | remove <distro>
@@ -3465,17 +3524,21 @@ pkgfile_install() { # file-or-url reason
   fam=$(pkgfile_fam "$f")
   if [[ $fam == apk ]] && is_android_apk "$f"; then android_install_file "$f" "$reason"; return; fi   # an Android app, not Alpine
   [[ -n $BSD ]] && bsd_lx_on "${f##*/}"   # .deb .rpm .apk… hold Linux programs
-  $NIXOS && nixos_foreign_no "${f##*/}"
-  command -v python3 >/dev/null && sig_gate "$f"   # signed (inside or next to it)? check it. not signed? nothing to say
+  [[ -z $POND ]] && command -v python3 >/dev/null && sig_gate "$f"   # signed (inside or next to it)? check it. not signed? nothing to say
   row=$(pkgfile_meta "$f")
   local F; tsv "$row"; name=${F[0]:-}; ver=${F[1]:-}; deps=${F[2]:-}; desc=${F[3]:-}; prov=${F[4]:-}; arch=${F[5]:-}
   [[ -n $name && -n $ver ]] || die "couldn't read the name/version out of ${f##*/} — is it a real package?"
+  local ps; ps=$(pond_for_file "$f" "$fam")
+  if [[ -z $POND ]] && pond_wanted "$ps" file "$name"; then   # 🦆 into the Pond of the distro it was made for
+    pond_install "$ps" "$name" "$reason" file pkgfile_install "$f" "$reason"; return 0
+  fi
+  $NIXOS && [[ -z $POND ]] && nixos_foreign_no "${f##*/}"
   pkgfile_arch_ok "$fam" "$arch" || $FORCE || die "${f##*/} is built for $arch, your CPU is $CARCH — that won't run 💀"
-  if { [[ $fam == apk && $arch != noarch ]] || [[ $arch == *-musl ]]; } && ! host_musl && ! $FORCE; then
+  if [[ -z $POND ]] && { [[ $fam == apk && $arch != noarch ]] || [[ $arch == *-musl ]]; } && ! host_musl && ! $FORCE; then
     die "${f##*/} is built for musl (Alpine/Void-musl) — its programs won't run on your glibc system 💀 (--force if it's just scripts/data)"
   fi
   [[ $name =~ $OSPART_RE ]] && die "$name is part of an operating system (kernel/boot/init) — that has to come from YOUR distro 💀"
-  [[ $name =~ $CORE_RE ]] && ! $FORCE && die "$name is a core system package — another distro's copy of it would wreck your install 💀"
+  [[ $name =~ $CORE_RE ]] && ! $FORCE && [[ -z $POND ]] && die "$name is a core system package — another distro's copy of it would wreck your install 💀"
 
   # your distro's own kind of package? let your package manager do it (it knows the file best)
   local native=""
@@ -3501,11 +3564,12 @@ pkgfile_install() { # file-or-url reason
   fi
 
   key=$(pkey file "$name")
-  if pm_has "$name" && ! $FORCE; then
+  if [[ -z $POND ]] && pm_has "$name" && ! $FORCE; then
     msg "you already have $name from your distro ($PM) 👍 — nothing to do"; return 0
   fi
   foreign_banner
-  msg "${f##*/} → $name $ver (going straight onto your $PM system — no box)"
+  if [[ -n $POND ]]; then msg "${f##*/} → $name $ver (into the $(pond_name "$POND") Pond)"
+  else msg "${f##*/} → $name $ver (going straight onto your $PM system — no box)"; fi
   ask "install $name $ver${desc:+ ($desc)}?" || die "aborted, no cap"
   VISITED[$key]=1
   repack_file file "$name" "$ver" "$f" "$deps" "$desc" "$prov"
@@ -3516,8 +3580,9 @@ pkgfile_install() { # file-or-url reason
   # its deps come from your distro first, then from the distro the file was made for
   local d dl=()
   IFS=, read -ra dl <<<"$deps"
-  case $fam in
-    apk) for d in "${dl[@]}"; do local_dep "$fam" "$d"; done ;;   # Alpine: musl, so only what your distro has
+  [[ -n $POND ]] && fam=$POND   # in a Pond: its distro's deps, all of them
+  case $fam:${POND:+pond} in
+    apk:) for d in "${dl[@]}"; do local_dep "$fam" "$d"; done ;;   # Alpine: musl, so only what your distro has
     *) if ! $NODEPS && [[ -n $deps ]]; then ( ensure_idx "$fam" ) >/dev/null 2>&1 || warn "couldn't grab the $fam index — only deps your distro has will get installed"; fi
        for d in "${dl[@]}"; do foreign_dep "$fam" "$d"; done ;;
   esac
@@ -5591,7 +5656,7 @@ nixos_needs() { # what config-line → stop, with the line that turns it on
       $2"
 }
 nixos_foreign_no() { # what
-  die "$1 can't go on NixOS ❄️ other distros' apps go in a Pond, their own little Linux: gurt install apt/<name> (or dnf/ pacman/ zypper/ xbps/ apk/ eopkg/). a loose package file or an aur/ build can't (yet): get it from one of those, from nixpkgs (gurt search nix/<name>), as an AppImage or from Flathub"
+  die "$1 can't go on NixOS ❄️ other distros' apps go in a Pond, their own little Linux: gurt install apt/<name> (or dnf/ pacman/ aur/ zypper/ xbps/ apk/ eopkg/, or a .deb / .rpm file). Gentoo's packages and AerynOS's .stone files can't: get it from one of those, from nixpkgs (gurt search nix/<name>), as an AppImage or from Flathub"
 }
 cros_native_no() { # what → stop: it needs things ChromeOS itself (or a BSD) doesn't have
   [[ -n $BSD ]] && die "$1 is Linux-only, it doesn't run on $BSD_NAME 😈 look for the app in $PM (gurt search <name> shows it), or build it: Main GURT recipes build from source"
@@ -6093,9 +6158,12 @@ cmd_snapshots() {
 aur_install() { # name reason
   local name=$1 reason=${2:-dep} key="aur:$1" dir ver d
   [[ -n ${VISITED[$key]:-} ]] && return 0
+  if [[ -z $POND ]] && pond_wanted pacman aur "$name"; then   # 🦆 built + kept in the Arch Pond
+    pond_install pacman "$name" "$reason" aur aur_install "$name" "$reason"; return 0
+  fi
   VISITED[$key]=1
   [[ -n $BSD ]] && bsd_lx_on "aur/$name"   # Arch's packages: Linux programs (and Arch's deps)
-  $NIXOS && nixos_foreign_no "aur/$name"
+  $NIXOS && [[ -z $POND ]] && nixos_foreign_no "aur/$name"
   need_tool git aur
   msg "fetching aur/$name"
   dir=$(aur_clone "$name") || die "no AUR package called '$name' (try: gurt search aur/$name)"
@@ -6105,9 +6173,9 @@ aur_install() { # name reason
     [[ $reason == explicit ]] && msg "aur/$name $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
-  # base-devel is assumed on Arch — bring the equivalent
+  # base-devel is assumed on Arch — bring the equivalent (in a Pond: Arch's own, into it)
   # shellcheck disable=SC2207
-  NATIVE_Q+=($(map_dep cc) $(map_dep make))
+  if [[ -n $POND ]]; then pond_build_tools; else NATIVE_Q+=($(map_dep cc) $(map_dep make)); fi
   for d in $(srcinfo_get "$dir/.SRCINFO" depends; srcinfo_get "$dir/.SRCINFO" makedepends
              srcinfo_get "$dir/.SRCINFO" "depends_$CARCH"; srcinfo_get "$dir/.SRCINFO" "makedepends_$CARCH"); do
     foreign_dep aur "$d"
@@ -6120,7 +6188,8 @@ aur_install() { # name reason
     printf '%s───────────────────────%s\n' "$B" "$R0" >&2
     ask "this is a random PKGBUILD from the AUR — read it? build + install aur/$name $ver?" || die "aborted, no cap"
   fi
-  GURT_SRC=aur WANT_PKG=$name build_pkg "$dir" "$GURT_CACHE/pkg"
+  if [[ -n $POND ]]; then pond_build "$dir" "$name"
+  else GURT_SRC=aur WANT_PKG=$name build_pkg "$dir" "$GURT_CACHE/pkg"; fi
   install_file "$BUILT_PKG" "$reason"
 }
 
@@ -10331,6 +10400,7 @@ mac_main() { # cmd args…
 main() {
   local args=()
   case ${1:-} in __pmhook|__cnf) args=("$@"); set -- ;; esac   # the hook passes your package manager's options through untouched
+  [[ ${1:-} == pond && ${2:-} == run ]] && { args=("$@"); set --; }   # 🦆 an app's own options are the app's (jq -r …)
   while (( $# )); do
     case $1 in
       -y|--yes|--noconfirm) NOCONFIRM=true ;;
@@ -10339,6 +10409,7 @@ main() {
       --box|--container) BOX=true ;;
       --no-box)       NOBOX=true ;;
       --pond)         POND_WANT=true ;;
+      --pond=*)       POND_WANT=true; POND_PICK=$(pond_of_alias "${1#*=}") || die "no Pond called ${1#*=} (fedora, debian, arch, opensuse, void, alpine, solus)" ;;
       --scanrepos|--scan) SCAN=true ;;
       -r|--repo|--from) shift; REPO=${1:?--repo needs a source (gurt aur apt dnf zypper pacman apk xbps eopkg gentoo)} ;;
       --repo=*|--from=*)  REPO=${1#*=} ;;
@@ -10432,6 +10503,8 @@ main() {
     hotwyr|hook)       cmd_hook "$@" ;;
     __pmhook)          cmd_pmhook "$@" ;;
     __cnf)             cmd_cnf "$@" ;;
+    __pond-build)      [[ -n ${GURT_POND:-} && $# -eq 3 ]] || die "that's for gurt itself, inside a Pond"   # pond_build
+                       GURT_SRC=aur WANT_PKG=$3 build_pkg "$1" "$2"; printf '%s\n' "$BUILT_PKG" > "$2/.pond-built" ;;
     snapshots|snaps)   cmd_snapshots ;;
     self-update|selfupdate) cmd_self_update ;;
     uninstall)         if (( $# )); then for p; do remove_pkg "$p"; done; play_scream; achieve yeet   # gurt uninstall <app> = gurt remove <app>

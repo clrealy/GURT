@@ -98,9 +98,13 @@ grep -q 'apt/hello goes in the Pond' "$t/out.txt" || { cat "$t/out.txt"; fail "a
 if "$gurt" pond run debian nope 2>"$t/err.txt"; then fail "pond run ran a command the Pond doesn't have"; fi
 grep -q 'Debian Pond has no nope' "$t/err.txt" || { cat "$t/err.txt"; fail "pond run didn't say what's missing"; }
 "$gurt" -y pond remove debian >/dev/null; [[ ! -e $t/root/var/lib/pond/apt ]] || fail "gurt pond remove left the Pond"
+AUR_URL="file://$t/no-aur" PACMAN_MIRROR="file://$t/no-mirror" "$gurt" -y install aur/yay >"$t/out.txt" 2>&1 || true
+grep -q 'aur/yay goes in the Pond' "$t/out.txt" || { cat "$t/out.txt"; fail "aur/yay didn't go to the Arch Pond on NixOS"; }
+[[ -L $t/root/var/lib/pond/pacman/lib64 ]] || fail "the Arch Pond wasn't laid out like Arch"
+"$gurt" -y pond remove arch >/dev/null
 # what can't go on NixOS says so (and installs nothing)
-if "$gurt" -y install aur/yay 2>"$t/err.txt"; then fail "NixOS installed aur/yay"; fi
-grep -q "can't go on NixOS" "$t/err.txt" || { cat "$t/err.txt"; fail "aur/yay's refusal didn't say why"; }
+if GENTOO_BINHOST="file://$t/no-mirror" "$gurt" -y install gentoo/hello 2>"$t/err.txt"; then fail "NixOS installed gentoo/hello"; fi
+grep -q "can't go on NixOS" "$t/err.txt" || { cat "$t/err.txt"; fail "gentoo/hello's refusal didn't say why"; }
 if ! command -v flatpak >/dev/null; then
   if "$gurt" -y install flatpak/org.gnome.Boxes 2>"$t/err.txt"; then fail "flatpak/ worked without Flatpak"; fi
   grep -q 'services.flatpak.enable = true;' "$t/err.txt" || { cat "$t/err.txt"; fail "flatpak/ didn't name the config line"; }
