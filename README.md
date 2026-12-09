@@ -166,6 +166,26 @@ gurt adds the repo, refuses if the key's fingerprint doesn't match the pinned on
 
 To make one, write a GURTBUILD with `via_repo`, `via_type`, `via_url`, `via_suite`, `via_components`, `via_key` and `via_fingerprint` instead of a `package()` function. See [`packages/claude-desktop`](packages/claude-desktop/GURTBUILD).
 
+**An app that ships its own `.flatpak` file** (a download link, not on Flathub) gets a recipe like this, one link per CPU, each with its sha256 (`sha256sum app.flatpak`):
+
+```sh
+pkgname=myapp
+pkgver=1.2.0
+pkgdesc="what it does"
+url="https://example.org"
+license="GPL-3.0-or-later"
+arch=(x86_64 aarch64)
+via_repo=bundle
+via_type=flatpak_bundle
+via_pkg=org.example.MyApp            # its Flatpak app id
+via_url=https://example.org/MyApp-x86_64.flatpak
+via_sum=<sha256 of that file>
+via_url_aarch64=https://example.org/MyApp-aarch64.flatpak
+via_sum_aarch64=<sha256 of that one>
+```
+
+`gurt install myapp` downloads the one for your CPU, refuses it if the sha256 doesn't match, and installs it with Flatpak (its runtime comes from Flathub). New version: bump `pkgver`, the links and the sums, and `gurt upgrade` reinstalls it. Just once, without a recipe: `gurt install https://example.org/MyApp.flatpak`.
+
 ## Add your own repos
 
 PPAs, vendor apt repos, Fedora COPRs, custom pacman repos: add them once and install from them on **any** distro.

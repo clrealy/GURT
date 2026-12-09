@@ -862,6 +862,7 @@ load_recipe() {
   RECIPE=$f
   pkgname="" pkgbase="" pkgver="" pkgrel=1 epoch="" pkgdesc="" url="" license="" maintainer="" install=""
   via_repo="" via_type="" via_url="" via_suite="" via_components="" via_key="" via_fingerprint="" via_pkg=""
+  via_url_aarch64="" via_sum="" via_sum_aarch64=""   # via_type=flatpak_bundle: a .flatpak file per CPU + its sha256
   native="" native_apt="" native_dnf="" native_zypper="" native_pacman="" native_apk="" native_xbps="" native_eopkg="" native_pkg="" native_pkg_add="" native_pkgin=""
   aliases=() hidden="" desktop_icon="" secret="" category="" icon=""
   provides=() core="" sys_kind="" kernel_release="" variants=() validpgpkeys=()   # sys/ recipes (and provides for any)
@@ -906,6 +907,11 @@ load_recipe() {
   if [[ -n $via_repo ]]; then       # "official repo" recipe: no build, just a pinned pointer
     case $via_type in
       flatpak|snap) [[ -n $via_pkg ]] || die "$via_type recipes need via_pkg (the app id / snap name)" ;;
+      flatpak_bundle)
+        [[ -n $via_pkg ]] || die "flatpak_bundle recipes need via_pkg (the app id, like org.example.App)"
+        [[ -n $via_url || -n $via_url_aarch64 ]] || die "flatpak_bundle recipes need via_url (the x86_64 .flatpak) and/or via_url_aarch64"
+        [[ -z $via_url || $via_sum =~ ^[0-9a-f]{64}$ ]] || die "flatpak_bundle: via_url needs via_sum (its sha256)"
+        [[ -z $via_url_aarch64 || $via_sum_aarch64 =~ ^[0-9a-f]{64}$ ]] || die "flatpak_bundle: via_url_aarch64 needs via_sum_aarch64 (its sha256)" ;;
       *) [[ -n $via_type && -n $via_url ]] || die "via_repo recipes need via_type and via_url" ;;
     esac
     [[ -z $via_key || $via_fingerprint =~ ^[0-9A-F]{40}$ ]] || die "via_key needs a pinned via_fingerprint (40 hex chars, uppercase)"
@@ -949,7 +955,7 @@ print_srcinfo() {
   case ${hidden,,} in 1|true|yes) printf 'hidden = true\n' ;; esac
   case ${desktop_icon,,} in 1|true|yes) printf 'desktop_icon = true\n' ;; esac
   case ${secret,,} in 1|true|yes) printf 'secret = true\n' ;; esac
-  for x in via_repo via_type via_url via_suite via_components via_key via_fingerprint via_pkg native native_apt native_dnf native_zypper native_pacman native_apk native_xbps native_eopkg native_pkg native_pkg_add native_pkgin; do
+  for x in via_repo via_type via_url via_url_aarch64 via_sum via_sum_aarch64 via_suite via_components via_key via_fingerprint via_pkg native native_apt native_dnf native_zypper native_pacman native_apk native_xbps native_eopkg native_pkg native_pkg_add native_pkgin; do
     [[ -n ${!x} ]] && printf '%s = %s\n' "$x" "${!x}"
   done
   return 0
@@ -1588,7 +1594,7 @@ resolve_key() { # user spec (name or src/name) -> installed db key
   local ri; ri=$(repo_info "$spec")
   if [[ -f $ri ]]; then
     local vt vp vr; vt=$(info_get "$ri" via_type); vp=$(info_get "$ri" via_pkg); vr=$(info_get "$ri" via_repo)
-    case $vt in flatpak|snap) k="$vt:$vp" ;; *) k=${vr:+$vr:${vp:-$spec}} ;; esac
+    case $vt in flatpak|snap) k="$vt:$vp" ;; flatpak_bundle) k="flatpak:$vp" ;; *) k=${vr:+$vr:${vp:-$spec}} ;; esac
     [[ -n $k ]] && is_installed "$k" && { echo "$k"; return; }
     for d in "$DB"/distro:*/; do grep -qxF "recipe = $spec" "$d/info" 2>/dev/null && { basename "$d"; return; }; done
   fi
@@ -1916,6 +1922,7 @@ resolve_and_install() { # name reason
   esac
   case $(info_get "$info" via_type) in
     flatpak) flatpak_install "$(info_get "$info" via_pkg)" "$reason"; mark_origin "flatpak:$(info_get "$info" via_pkg)" "$name"; return ;;
+    flatpak_bundle) flatpak_bundle_install "$name" "$info" "$reason"; return ;;
     snap)    snap_install "$(info_get "$info" via_pkg)" "$reason"; mark_origin "snap:$(info_get "$info" via_pkg)" "$name"; return ;;
   esac
   if [[ -n $via ]]; then
@@ -5772,6 +5779,41 @@ flatpak_resolve() { # "gimp" or "org.gimp.GIMP" → app id
       if (first == "") first=id }
     END { print (best != "" ? best : first) }'
 }
+flatpak_bundle_install() { # recipe info reason → the app's own .flatpak file (not from Flathub), for this CPU, checked
+  local name=$1 info=$2 reason=${3:-explicit} id url sum ver key f got
+  id=$(info_get "$info" via_pkg); ver=$(repo_ver "$name"); key="flatpak:$id"
+  case $CARCH in
+    x86_64)  url=$(info_get "$info" via_url);         sum=$(info_get "$info" via_sum) ;;
+    aarch64) url=$(info_get "$info" via_url_aarch64); sum=$(info_get "$info" via_sum_aarch64) ;;
+    *) url="" ;;
+  esac
+  [[ -n $url ]] || die "$name has no .flatpak for $CARCH (only: $( [[ -n $(info_get "$info" via_url) ]] && printf 'x86_64 '; [[ -n $(info_get "$info" via_url_aarch64) ]] && printf 'aarch64'))"
+  ensure_flatpak
+  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+    [[ $reason == explicit ]] && msg "$name $(inst_ver "$key") is already installed and up to date 👍"
+    return 0
+  fi
+  [[ $reason == explicit ]] && { ask "install $name $ver ($id, its own .flatpak file)?" || die "aborted, no cap"; }
+  mkdir -p "$GURT_CACHE/flatpak"; f="$GURT_CACHE/flatpak/$id-$ver-$CARCH.flatpak"
+  if [[ ! -s $f ]] || [[ $(sha256sum "$f" | cut -d' ' -f1) != "$sum" ]]; then
+    msg "downloading $name $ver for $CARCH"
+    curl -fL# --retry 3 -o "$f.part" "$url" || { rm -f "$f.part"; die "couldn't download $url"; }
+    mv -f "$f.part" "$f"
+  fi
+  got=$(sha256sum "$f" | cut -d' ' -f1)
+  [[ $got == "$sum" ]] || { rm -f "$f"; die "$name's .flatpak doesn't match its recipe's sha256 (got $got) — not installing it 🛡️"; }
+  msg "installing $name $ver ($id) 📦"
+  # its runtime comes from Flathub (a bundle names the one it needs)
+  flatpak remote-add "$FP_SCOPE" --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+  flatpak install "$FP_SCOPE" -y --noninteractive --reinstall --bundle "$f" || die "flatpak couldn't install $name's .flatpak"
+  record_meta "$key" "$id" "$ver" "$(info_get "$info" pkgdesc)" "$reason" flatpak
+  printf 'bundle = yes
+' | asroot tee -a "$DB/$key/info" >/dev/null
+  mark_origin "$key" "$name"
+  log_hist install "$key"
+  cros_launcher_refresh
+  msg "$name installed ✅  (it's in your app menu, or run: flatpak run $id)"
+}
 flatpak_install() { # name reason
   ensure_flatpak
   local id; id=$(flatpak_resolve "$1")
@@ -8159,7 +8201,7 @@ recipe_of() { # key → the Main GURT recipe it came from (works for installs fr
     while IFS=$'\t' read -r k n; do RECIPE_OF[$k]=$n; done < <(
       awk -F' = ' 'FNR == 1 { if (n != "") out(); n = FILENAME; sub(/\/\.gurtinfo$/, "", n); sub(/.*\//, "", n); vt = vp = vr = "" }
         $1 == "via_type" { vt = $2 } $1 == "via_pkg" { vp = $2 } $1 == "via_repo" { vr = $2 }
-        function out() { if (vt == "flatpak" || vt == "snap") print vt ":" vp "\t" n; else if (vr != "") print vr ":" (vp != "" ? vp : n) "\t" n }
+        function out() { if (vt == "flatpak" || vt == "snap") print vt ":" vp "\t" n; else if (vt == "flatpak_bundle") print "flatpak:" vp "\t" n; else if (vr != "") print vr ":" (vp != "" ? vp : n) "\t" n }
         END { if (n != "") out() }' "$GURT_REPO_DIR"/packages/*/.gurtinfo /dev/null 2>/dev/null)   # /dev/null: no recipes yet ≠ read stdin
   fi
   if [[ -n ${RECIPE_OF[$1]:-} ]]; then echo "${RECIPE_OF[$1]}"; fi
@@ -8198,7 +8240,8 @@ find_outdated() {
       sys)  new=$(sys_newer "$k") ;;
       dirt) if PKG_TREE=dirt is_gurt_pkg "$name"; then new=$(PKG_TREE=dirt repo_ver "$name"); fi ;;
       aur)  dir=$(aur_clone "$name" 2>/dev/null) && new=$(aur_srcinfo_ver "$dir/.SRCINFO") ;;
-      flatpak|snap|nix|brew|box-*|distro) ;;   # they update themselves (distro: with your system updates) (see upgrade_containers, system_upgrade)
+      flatpak) if [[ $(info_get "$d/info" bundle) == yes ]] && is_gurt_pkg "$(recipe_of "$k")"; then new=$(repo_ver "$(recipe_of "$k")"); fi ;;   # a .flatpak file: its recipe updates it
+      snap|nix|brew|box-*|distro) ;;   # they update themselves (distro: with your system updates) (see upgrade_containers, system_upgrade)
       pip|npm|cargo) new=$(lang_newer "$k") ;;
       gh)   new=$(gh_newer "$k"); [[ -n $new ]] && { msg2 "gh/$name  $(inst_ver "$k") -> $new"; TODO+=("$k"); }; continue ;;
       file) ;;                 # came from a file you had — install a newer file to update it
@@ -8432,7 +8475,10 @@ cmd_upgrade() {  # your system + everything gurt installed
   (( ${#TODO[@]} )) || { msg "everything's up to date, you're chillin 😎"; return 0; }
   ask "upgrade ${#TODO[@]} package(s)?" || die "aborted"
   local k todo=("${TODO[@]}") was=$NOCONFIRM; NOCONFIRM=true   # already said yes
-  for k in "${todo[@]}"; do install_any "$(pretty "$k")" "$(cat "$DB/$k/reason")"; done
+  for k in "${todo[@]}"; do
+    if [[ $(info_get "$DB/$k/info" bundle 2>/dev/null) == yes ]]; then install_any "$(recipe_of "$k")" "$(cat "$DB/$k/reason")"   # (a .flatpak file's recipe)
+    else install_any "$(pretty "$k")" "$(cat "$DB/$k/reason")"; fi
+  done
   NOCONFIRM=$was
 }
 upgrade_containers() {   # flatpak + snap update their own apps
