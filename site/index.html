@@ -302,6 +302,9 @@ body.carted{padding-bottom:74px}
 .crosways>div{padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .crosways>div+div{border-left:1px solid var(--edge)}
 .crosways h3{margin:0;font:700 15px var(--sans);color:#fff}
+#pick-nixos h3{margin:10px 0 4px;font:700 14px var(--sans);color:#fff}
+#pick-nixos h3 code{font-weight:400}
+#pick-nixos .crosinst{overflow-wrap:break-word}
 .crosways ol{margin:0;padding-left:18px;color:var(--muted);font-size:14px}
 .crosways p{margin:0;color:var(--muted);font-size:14px}
 .crosinst{margin:0;padding:8px 10px;background:var(--code);border:1px solid var(--edge);border-radius:var(--r);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -407,12 +410,12 @@ footer.site .cicada{color:#e7e7ea}
       <div class="pickhead"><div><h2 id="pl-h">GURT for Linux</h2><small>the GURT Setup Wizard as your distro's own package</small></div><span class="mine" hidden>your system</span></div>
       <p>Open it like any package: it installs GURT and the app, then the setup wizard runs. Updates come with your system's.</p>
       <div class="dlbtns" id="dl-linux"></div>
-      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt. NixOS: the same one-liner, or the flake (<code>inputs.gurt.url = "github:clrealy/GURT"</code> + <code>programs.gurt.enable = true;</code>); apps come from nixpkgs first, AppImages run through appimage-run, and other distros' apps go in a Pond.</p>
+      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt. NixOS: <a href="#pick-nixos" class="tonix">GURT for NixOS</a> (a flake, or the same one-liner); apps come from nixpkgs first, AppImages run through appimage-run, and other distros' apps go in a Pond.</p>
     </section>
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
     <h2 class="gethead" id="get-h">Other Operating Systems</h2>
-    <p class="getsub" id="getsub">GURT on Windows (apps in WSL), on Macs, on Chromebooks and on the BSDs.</p>
+    <p class="getsub" id="getsub">GURT on Windows (apps in WSL), on Macs, on Chromebooks, on the BSDs and on NixOS.</p>
     <div class="choose">
       <details class="pick" id="pick-win">
         <summary class="pickhead"><div><h2 id="pw-h">GURT for Windows</h2><small>Windows 10 / 11, apps in WSL</small></div><span class="mine" hidden>your system</span></summary>
@@ -452,6 +455,32 @@ footer.site .cicada{color:#e7e7ea}
         <p>GURT uses your BSD's own package manager (<code>pkg</code>, <code>pkg_add</code>, <code>pkgin</code>), and an app your BSD has comes from there first. On FreeBSD, Linux apps (<code>apt/</code>, <code>dnf/</code>, <code>aur/</code>, a .deb) run through FreeBSD's Linux layer: GURT puts them in <code>/compat/linux</code> with their Linux deps and links them into your app menu. OpenBSD and NetBSD build from source instead. As root (or with sudo / doas):</p>
         <pre class="crosinst mono">fetch -o - https://gurtproject.org/install.sh | sh</pre>
         <p>On OpenBSD and NetBSD it's <code>ftp -o - …</code>. GURT's app builds itself with Rust the first time you run <code>gurt gui</code>.</p>
+      </details>
+      <details class="pick" id="pick-nixos">
+        <summary class="pickhead"><div><h2 id="pn-h">GURT for NixOS</h2><small>a flake + a NixOS module, or the one-liner</small></div><span class="mine" hidden>your system</span></summary>
+        <p>Apps come from nixpkgs first, AppImages run through appimage-run, and other distros' apps (<code>dnf/</code>, <code>apt/</code>, <code>aur/</code>, a .deb) go in a <b>Pond</b>: their own distro's libraries, your files and desktop. With the flake, Nix builds GURT and its app.</p>
+        <h3>1. Your <code>/etc/nixos/flake.nix</code></h3>
+        <pre class="crosinst mono">inputs.gurt = {
+  url = "github:clrealy/GURT";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+
+# and in nixosSystem's modules:
+gurt.nixosModules.default</pre>
+        <h3>2. Your <code>configuration.nix</code></h3>
+        <pre class="crosinst mono">programs.gurt.enable = true;
+
+# optional: apps gurt keeps installed
+# (off the list = removed on rebuild)
+programs.gurt.apps = [
+  "sober" "discord" "apt/htop"
+];</pre>
+        <h3>3. Rebuild</h3>
+        <pre class="crosinst mono">sudo nixos-rebuild switch</pre>
+        <p>GURT is in your app menu. Updates: <code>nix flake update gurt</code>, then rebuild. No flakes? The one-liner works too (it puts GURT in <code>/opt/gurt</code>):</p>
+        <pre class="crosinst mono">nix-shell -p git curl --run \
+  'curl -fsSL https://gurtproject.org/install.sh | sh'</pre>
+        <p>Just trying it: <code>nix run github:clrealy/GURT -- search firefox</code></p>
       </details>
     </div>
   </aside>
@@ -693,7 +722,8 @@ const $ = s => document.querySelector(s);
   $("#dl-mac").innerHTML = btn(["pkg", "GURT-macos.pkg", "GURT + Grape"], false);
   const mine = isWin ? "#pick-win" : isMac ? "#pick-mac" : isCros ? "#pick-cros" : isBsd ? "#pick-bsd" : isLinux ? "#pick-linux" : "";   // your system's card gets marked (and goes first on phones)
   if (mine) { $(mine).classList.add("is-mine"); $(mine + " .mine").hidden = false; }
-  if (isWin || isMac || isCros || isBsd) $(mine).open = true;   // on Windows, a Mac, a Chromebook or a BSD, that panel opens in the "other" card
+  if (isWin || isMac || isCros || isBsd) $(mine).open = true;
+  document.querySelectorAll('a[href="#pick-nixos"]').forEach(a => a.addEventListener("click", () => { $("#pick-nixos").open = true; }));   // on Windows, a Mac, a Chromebook or a BSD, that panel opens in the "other" card
   if (isWin || isMac || isCros || isBsd) $("#getsub").textContent = `you're on ${isWin ? "Windows" : isMac ? "a Mac" : isCros ? "a Chromebook" : "a BSD"}, so that one's open.`;
   // Windows people get the "it's not malware" note right away; everyone else when they grab the .exe
   const showNote = () => { $("#smartscreen").hidden = false; };
