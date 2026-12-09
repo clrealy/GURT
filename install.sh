@@ -10,7 +10,9 @@ if command -v moss >/dev/null && { [ -f /usr/.stateID ] || { [ -r /etc/os-releas
 # /usr/bin/gurt (icontd moves it to /usr/lib/icontd/bin itself), and nothing here asks or starts anything
 ICONTD=""
 if [ "$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d "\"'")" = icontd ]; then ICONTD=1; fi
-if [ -n "$AERYN" ]; then BIN="${GURT_BIN:-/opt/gurt/bin}"; SHARE="${GURT_SHARE:-/opt/gurt/share/gurt}"
+# NixOS: gurt and what it installs live in /opt/gurt too (appimage-run puts its own /usr over the real one)
+NIXOS=""; if [ -e /etc/NIXOS ] || grep -qs '^ID="\{0,1\}nixos' /etc/os-release; then NIXOS=1; fi
+if [ -n "$AERYN" ] || [ -n "$NIXOS" ]; then BIN="${GURT_BIN:-/opt/gurt/bin}"; SHARE="${GURT_SHARE:-/opt/gurt/share/gurt}"
 elif [ -n "$ICONTD" ]; then BIN="${GURT_BIN:-/usr/bin}"; SHARE="${GURT_SHARE:-/usr/share/gurt}"; GURT_WIZARD=0
 else BIN="${GURT_BIN:-/usr/local/bin}"; SHARE="${GURT_SHARE:-/usr/local/share/gurt}"; fi
 say() { printf '\033[32m==>\033[0m %s\n' "$*"; }
@@ -90,7 +92,7 @@ case $(uname -s) in FreeBSD|DragonFly|MidnightBSD|OpenBSD|NetBSD)
 esac
 command -v bash >/dev/null || die "install bash first, then rerun"
 if ! command -v git >/dev/null && ! command -v curl >/dev/null; then
-  { [ -e /etc/NIXOS ] && die "NixOS: run it with git around: nix-shell -p git curl --run 'sh install.sh'"; } || die "install git (or curl) first, then rerun"
+  { [ -n "$NIXOS" ] && die "NixOS: run it with git around: nix-shell -p git curl --run 'sh install.sh'"; } || die "install git (or curl) first, then rerun"
 fi
 tar --version 2>/dev/null | grep -q GNU || die "gurt needs GNU tar (Alpine: apk add tar)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -110,8 +112,8 @@ $SUDO install -Dm644 "$tmp/gurt/assets/wilhelm.mp3" "$SHARE/wilhelm.mp3"
 $SUDO install -Dm644 "$tmp/gurt/site/assets/apple-touch-icon.png" "$SHARE/gurt.png"
 [ -n "$CROS" ] || [ -f /etc/gurt.conf ] || $SUDO install -Dm644 "$tmp/gurt/gurt.conf" /etc/gurt.conf   # ChromeOS: /etc is read-only
 say "gurt installed to $BIN/gurt 🦆"
-if [ -e /etc/NIXOS ] || grep -qs '^ID="\{0,1\}nixos' /etc/os-release; then   # NixOS doesn't look in /usr/local by itself
-  "$BIN/gurt" __nixos-env && say "NixOS ❄️: /usr/local is on your PATH from your next login (/etc/profile.local). apps come from nixpkgs first, AppImages run through appimage-run"
+if [ -n "$NIXOS" ]; then   # NixOS doesn't look in /opt/gurt by itself
+  "$BIN/gurt" __nixos-env && say "NixOS ❄️: gurt lives in /opt/gurt, on your PATH from your next login (/etc/profile.local). apps come from nixpkgs first, AppImages run through appimage-run"
 fi
 if [ -n "$AERYN" ]; then   # /opt/gurt on PATH (and the library path + app menu) for every login
   "$BIN/gurt" __aeryn-env && say "AerynOS: gurt lives in /opt/gurt (moss replaces /usr on every update). open a new terminal to use it"

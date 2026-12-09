@@ -147,6 +147,10 @@ $AERYN && [[ -z $_prefix_given ]] && GURT_PREFIX=$AERYN_OPT
 # for them), and what needs a system service (Flatpak, boxes, Waydroid) says which line to add to your config
 is_nixos() { [[ -e ${NIXOS_MARKER:-/etc/NIXOS} ]] || grep -qs '^ID="\?nixos"\?$' "${NIXOS_OS_RELEASE:-/etc/os-release}"; }
 NIXOS=false; is_nixos && NIXOS=true
+# NixOS: what gurt installs lives in /opt/gurt, not /usr/local: appimage-run (and every buildFHSEnv) puts a /usr of its
+# own over the real one, so an app under /usr/local would vanish from inside it
+NIXOS_OPT=${NIXOS_OPT:-/opt/gurt}
+$NIXOS && [[ -z $_prefix_given ]] && GURT_PREFIX=$NIXOS_OPT
 DB="$R/var/lib/gurt/local"
 $CROS_NATIVE && [[ -z $R ]] && DB=/usr/local/var/lib/gurt/local
 SELF_DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -7165,23 +7169,36 @@ app_arch() { case $(uname -m) in x86_64|amd64) echo x86_64 ;; aarch64|arm64) ech
 # ❄️ NixOS: GURT's app is a normal Linux program (it wants /lib64/ld-linux… and finds its window libraries in /usr/lib).
 # so gurt makes a copy of it with nixpkgs' loader + those libraries patched in (patchelf, like nixpkgs' own
 # autoPatchelf), once per app version. the libraries stay put: gurt's links to them are nix GC roots
-NIXOS_APP_LIBS="glibc stdenv.cc.cc.lib libglvnd libxkbcommon wayland xorg.libX11 xorg.libxcb xorg.libXcursor xorg.libXi xorg.libXrender"
+# link-name:attr[,older attr]. exact outputs (.out): a plain `nixpkgs#glibc` can hand back another output, with no ld-linux
+NIXOS_APP_LIBS="glibc:glibc.out gcclib:stdenv.cc.cc.lib glvnd:libglvnd.out xkb:libxkbcommon.out wayland:wayland.out
+  x11:libx11.out,xorg.libX11.out xcb:libxcb.out,xorg.libxcb.out xcursor:libxcursor.out,xorg.libXcursor.out
+  xi:libxi.out,xorg.libXi.out xrender:libxrender.out,xorg.libXrender.out patchelf:patchelf.out"
+nixos_app_ok() { # patched copy → does its loader exist?
+  local i; i=$("$GURT_CACHE/app/nixos/libs/patchelf/bin/patchelf" --print-interpreter "$1" 2>/dev/null) && [[ -e $i ]]
+}
 nixos_app() { # gurt-app → the copy of it that runs on NixOS
-  local in=$1 d="$GURT_CACHE/app/nixos" out a rp="" lib ld
+  local in=$1 d="$GURT_CACHE/app/nixos" out e name attr ok rp="" lib ld attrs=()
   out="$d/$(basename "$in")"
-  [[ -x $out && ! $in -nt $out ]] && { echo "$out"; return 0; }
+  [[ -x $out && ! $in -nt $out ]] && nixos_app_ok "$out" && { echo "$out"; return 0; }
   msg2 "GURT's app on NixOS: getting its window libraries from nixpkgs and patching them in (once per version)" >&2
-  mkdir -p "$d/libs"
-  for a in $NIXOS_APP_LIBS patchelf; do
-    "${NIXF[@]}" build --out-link "$d/libs/$a" "nixpkgs#$a" >&2 || { warn "nix couldn't get $a from nixpkgs"; return 1; }
-    [[ $a == patchelf ]] && continue
-    lib=$(readlink -f "$d/libs/$a")/lib; [[ -d $lib ]] && rp+="${rp:+:}$lib"
+  rm -rf "${d:?}/libs"; mkdir -p "$d/libs"
+  for e in $NIXOS_APP_LIBS; do
+    name=${e%%:*}; ok=false
+    IFS=, read -ra attrs <<<"${e#*:}"
+    for attr in "${attrs[@]}"; do   # newer nixpkgs' name first, then the old one
+      "${NIXF[@]}" build --out-link "$d/libs/$name" "nixpkgs#$attr" 2>"$d/build.log" && { ok=true; break; }
+    done
+    $ok || { tail -n 5 "$d/build.log" >&2; warn "nix couldn't get ${attrs[0]} from nixpkgs"; return 1; }
+    [[ $name == patchelf ]] && continue
+    lib=$(readlink -f "$d/libs/$name")/lib; [[ -d $lib ]] && rp+="${rp:+:}$lib"
   done
-  case $(uname -m) in aarch64) ld="ld-linux-aarch64.so.1" ;; *) ld="ld-linux-x86-64.so.2" ;; esac
+  ld=$(find "$(readlink -f "$d/libs/glibc")/lib/" -maxdepth 1 -name 'ld-linux*.so.*' 2>/dev/null | head -n1)
+  [[ -n $ld ]] || { warn "nixpkgs' glibc has no ld-linux?? (in $(readlink -f "$d/libs/glibc"))"; return 1; }
   cp -f "$in" "$out.part" && chmod 755 "$out.part"
-  "$d/libs/patchelf/bin/patchelf" --set-interpreter "$(readlink -f "$d/libs/glibc")/lib/$ld" --set-rpath "$rp:/run/opengl-driver/lib" "$out.part" ||
+  "$d/libs/patchelf/bin/patchelf" --set-interpreter "$ld" --set-rpath "$rp:/run/opengl-driver/lib" "$out.part" ||
     { rm -f "$out.part"; warn "couldn't patch GURT's app for NixOS"; return 1; }
   mv -f "$out.part" "$out"
+  nixos_app_ok "$out" || { warn "the patched app's loader isn't there"; return 1; }
   echo "$out"
 }
 gui_bin() { # → the gurt-app to run, if there's one here
