@@ -598,7 +598,7 @@ jobs:
           ./gurt pond list | tee p.txt; grep -q 'file/figlet' p.txt
           ./gurt -y pond remove debian; ./gurt -y pond remove arch
 
-  # the flake: gurt + GURT's app built by Nix, its checks (shellcheck, it runs, the NixOS module)
+  # the flake: gurt + GURT's app built by Nix, its checks (it runs, the NixOS module; shellcheck is the lint job)
   flake:
     if: github.event_name == 'pull_request'
     needs: lint

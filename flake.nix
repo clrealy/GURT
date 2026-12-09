@@ -42,9 +42,6 @@
       checks = lib.genAttrs linux (system:
         let pkgs = nixpkgs.legacyPackages.${system}; gurt = self.packages.${system}.gurt; in {
           inherit gurt;
-          shellcheck = pkgs.runCommand "gurt-shellcheck" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-            shellcheck -S warning ${./gurt}; touch $out
-          '';
           # a NixOS system with programs.gurt.enable: gurt in it, /opt/gurt on PATH, Flatpak on
           module = let
             sys = lib.nixosSystem {
@@ -67,8 +64,11 @@
           # it starts, knows its version and finds its maps + app next to it
           runs = pkgs.runCommand "gurt-runs" { } ''
             export HOME=$TMPDIR GURT_NO_WIZARD=1 GURT_PLAIN=1
-            ${gurt}/bin/gurt --version | grep -q '${version}'
-            ${gurt}/bin/gurt pack list | grep -q .
+            set -x
+            ${gurt}/bin/gurt --version | tee v.txt; grep -q '${version}' v.txt
+            ${gurt}/bin/gurt help | grep -q '^  pond '                 # (no network in here: nothing that syncs)
+            ${gurt}/bin/gurt __paths | tee p.txt; grep -q '^version=${version}$' p.txt
+            if ${gurt}/bin/gurt self-update 2>e.txt; then exit 1; fi; grep -q 'came from Nix' e.txt
             test -x ${gurt}/lib/gurt/gurt-app
             touch $out
           '';
