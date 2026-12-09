@@ -2,6 +2,10 @@
 
 # gurt 🦆
 
+<img src="assets/john.png" alt="John, GURT's duck" width="96" align="right">
+
+Say hi to **John** 🦆, GURT's duck.
+
 **GURT 1.5.0 is out 🎉** ([what's new](CHANGELOG.md))
 
 **G**URT **U**niversal **R**epository **T**hingy. With it, you can install **any distro's packages on any distro**, and use **Main GURT**, a community repo of its own.
