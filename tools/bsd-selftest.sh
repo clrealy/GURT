@@ -22,7 +22,7 @@ fail() { echo "::error::$*"; exit 1; }
 GURT_OS=FreeBSD "$gurt" __paths | tee "$t/paths.txt"
 grep -qx 'pm=pkg' "$t/paths.txt" && grep -qx 'bsd=freebsd' "$t/paths.txt" || fail "FreeBSD + pkg weren't detected"
 [[ $("$t/xc/gurt/gnubin/uname" -m) == "$(uname -m)" ]] || fail "the uname wrapper broke uname -m"
-GURT_OS=OpenBSD "$gurt" __paths | grep -qx 'pm=pkg_add' || fail "OpenBSD's pkg_add wasn't detected"
+GURT_OS=OpenBSD "$gurt" __paths > "$t/paths-obsd.txt"; grep -qx "pm=pkg_add" "$t/paths-obsd.txt" || fail "OpenBSD's pkg_add wasn't detected"
 
 # FreeBSD: a Linux package goes into /compat/linux, its command gets a link, its menu entry goes to /usr/local
 GURT_OS=FreeBSD GURT_LX_ROOT=/compat/linux "$gurt" -y install "$t/hellolx_1.0.deb"

@@ -142,6 +142,11 @@ is_aeryn() {
 AERYN=false; is_aeryn && AERYN=true
 AERYN_OPT=${AERYN_OPT:-/opt/gurt}
 $AERYN && [[ -z $_prefix_given ]] && GURT_PREFIX=$AERYN_OPT
+# ❄️ NixOS: no /usr/lib, no /lib64/ld-linux…, and the system is whatever configuration.nix says. so apps come from
+# nixpkgs first (into your nix profile, no sudo), AppImages run through appimage-run (a normal distro's layout just
+# for them), and what needs a system service (Flatpak, boxes, Waydroid) says which line to add to your config
+is_nixos() { [[ -e ${NIXOS_MARKER:-/etc/NIXOS} ]] || grep -qs '^ID="\?nixos"\?$' "${NIXOS_OS_RELEASE:-/etc/os-release}"; }
+NIXOS=false; is_nixos && NIXOS=true
 DB="$R/var/lib/gurt/local"
 $CROS_NATIVE && [[ -z $R ]] && DB=/usr/local/var/lib/gurt/local
 SELF_DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -300,6 +305,7 @@ detect_pm() {
   if $CROS_NATIVE; then if command -v crew >/dev/null; then echo crew; else echo none; fi; return; fi   # Chromebrew
   if is_gobo && command -v InstallPackage >/dev/null; then echo gobo; return; fi                          # GoboLinux
   if $AERYN; then echo moss; return; fi                                                                     # AerynOS
+  if $NIXOS; then echo nixos; return; fi                                                                    # ❄️ NixOS
   if [[ -r /etc/os-release ]]; then
     id=$(. /etc/os-release; echo "${ID:-}"); like=$(. /etc/os-release; echo "${ID_LIKE:-}")
   fi
@@ -366,6 +372,7 @@ pm_has() {
     pkg)            pkg info -e "$1" >/dev/null 2>&1 ;;
     pkg_add)        pkg_info -e "$1-*" >/dev/null 2>&1 ;;
     pkgin)          pkg_info -e "$1" >/dev/null 2>&1 ;;
+    nixos)          nix_has "$1" ;;
     pacman)         pacman -T "$1" >/dev/null 2>&1 || pacman -Qg "$1" >/dev/null 2>&1 ;;
     apk)            apk info -e "$1" >/dev/null 2>&1 ;;
     xbps)           xbps-query "$1" >/dev/null 2>&1 ;;
@@ -505,6 +512,11 @@ nix_remove() { # attr
   if nix_newstyle; then
     "${NIXF[@]}" profile remove "$a" 2>/dev/null || "${NIXF[@]}" profile remove "legacyPackages.$(nix_system).$a"
   else nix-env -e "${a##*.}"; fi
+}
+nix_has() { # attr or command → in your nix profile (or on PATH) already?
+  command -v "$1" >/dev/null 2>&1 && return 0
+  if nix_newstyle; then "${NIXF[@]}" profile list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -qE "^Name: +$(re_esc "$1")\$|[.#]$(re_esc "$1")\$"
+  else nix-env -q 2>/dev/null | grep -qE "^$(re_esc "$1")-[0-9]"; fi
 }
 nix_system() { "${NIXF[@]}" eval --raw --impure --expr builtins.currentSystem 2>/dev/null || echo "$(uname -m)-linux"; }
 nix_upgrade_profile() {
@@ -707,6 +719,7 @@ pm_install() {
     pkg)    if $NOCONFIRM; then asroot pkg install -y "$@"; else asroot pkg install "$@"; fi ;;
     pkg_add) if $NOCONFIRM; then asroot pkg_add -I "$@"; else asroot pkg_add "$@"; fi ;;
     pkgin)  if $NOCONFIRM; then asroot pkgin -y install "$@"; else asroot pkgin install "$@"; fi ;;
+    nixos)  msg2 "into your nix profile (no sudo): $*"; nix_install "$@" ;;
     lfs)    lfs_install "$@" ;;
     crew)   crew install "$@" < <(yes) ;;   # Chromebrew runs as you, no sudo
     *)      die "couldn't find a package manager I know. install these yourself then rerun with --nodeps: $*" ;;
@@ -758,6 +771,9 @@ sys_owned() {
     gobo)   for p in "${paths[@]}"; do [[ $p == "$GOBO_PROGRAMS"/* || $(readlink -f -- "$p" 2>/dev/null) == "$GOBO_PROGRAMS"/* ]] && echo "$p"; done ;;
     moss)   for p in "${paths[@]}"; do [[ $p == /usr/* || $(readlink -f -- "$p" 2>/dev/null) == /usr/* ]] && echo "$p"; done ;;   # all of /usr is moss's
     pkg|pkg_add|pkgin) bsd_owned "${paths[@]}" ;;
+    nixos)  for p in "${paths[@]}"; do   # /nix, /etc, /run, /usr/bin/env, /bin/sh…: NixOS's. /usr/local and /opt: free
+              case $(readlink -f -- "$p" 2>/dev/null || echo "$p") in /usr/local/*|/opt/*|/var/lib/gurt/*) ;; *) echo "$p" ;; esac
+            done ;;
     *)      return 0 ;;
   esac | while IFS= read -r line; do if [[ -n ${back[$line]:-} ]]; then printf '%s' "${back[$line]}"; fi; done | sed '/^$/d' | sort -u; } || true
   return 0
@@ -1283,12 +1299,31 @@ sys_ldconfig() { # after libraries came or went: the dynamic linker's cache (the
 ld_synth() { # dirs… → lines like `ldconfig -p` prints, for the libraries in them
   local d; for d; do [[ -d $d ]] && find "$d" -maxdepth 1 \( -name 'lib*.so' -o -name 'lib*.so.*' \) -printf '\t%f (found) => %p\n' 2>/dev/null; done; return 0
 }
+# ❄️ NixOS doesn't look in /usr/local by itself: its programs + app menu entries go on PATH / XDG_DATA_DIRS for every
+# login, in a marked block of /etc/profile.local (yours stays as it is) and in environment.d (graphical sessions)
+nixos_env() {
+  local o=$GURT_PREFIX pf=${NIXOS_PROFILE_LOCAL:-/etc/profile.local} ed=${NIXOS_ENV_D:-/etc/environment.d} block have want
+  block="# >>> gurt (NixOS): what gurt installs outside nixpkgs lives in $o
+case \":\$PATH:\" in *\":$o/bin:\"*) ;; *) export PATH=\"\$PATH:$o/bin\" ;; esac
+case \":\${XDG_DATA_DIRS:-}:\" in *\":$o/share:\"*) ;; *) export XDG_DATA_DIRS=\"\${XDG_DATA_DIRS:-/run/current-system/sw/share}:$o/share\" ;; esac
+# <<< gurt"
+  have=$(cat "$pf" 2>/dev/null || true)
+  if [[ $have != *"$block"* ]]; then
+    want=$(awk '/^# >>> gurt/ { skip = 1 } !skip { print } /^# <<< gurt/ { skip = 0 }' <<<"$have")
+    printf '%s\n%s\n' "${want%$'\n'}" "$block" | sed '1{/^$/d}' | asroot tee "$pf" >/dev/null
+  fi
+  want=$(printf '%s\n' "PATH=\${PATH}:$o/bin" "XDG_DATA_DIRS=\${XDG_DATA_DIRS:-/run/current-system/sw/share}:$o/share")
+  [[ $(cat "$ed/60-gurt.conf" 2>/dev/null) == "$want" ]] || { asroot mkdir -p "$ed" && printf '%s\n' "$want" | asroot tee "$ed/60-gurt.conf" >/dev/null; }
+  [[ ":$PATH:" == *":$o/bin:"* ]] || export PATH="$PATH:$o/bin"
+  return 0
+}
 install_file() { # file.gurt [reason]
   local f reason=${2:-explicit} tmp name src key dbd
   f=$(readlink -f "$1")
   [[ -f $f.asc || -f $f.sig ]] && sig_gate "$f"
   if $CROS_NATIVE && [[ -z $R ]]; then f=$(cros_relocate "$f")
   elif $AERYN && [[ -z $R ]]; then f=$(aeryn_relocate "$f"); aeryn_env
+  elif $NIXOS && [[ -z $R ]]; then nixos_env
   elif [[ -n $BSD ]] && ! tar -xzOf "$f" .PKGINFO 2>/dev/null | grep -q '^lx_root = ' &&
        { [[ -n $LX_ROOT ]] && bsd_linux_src "$(tar -xzOf "$f" .PKGINFO 2>/dev/null | sed -n 's/^gurtsource = //p')" || bsd_is_linux_pkg "$f"; }; then
     bsd_lx_on "${f##*/}"; f=$(bsd_lx_relocate "$f" "$reason"); fi
@@ -1708,7 +1743,7 @@ appstream_pkg() { # flatpak app id → the package your distro ships that app in
 native_for() { # recipe-name info → your distro's package of the same app (nothing: your distro doesn't have it)
   local name=$1 info=$2 p rh h
   native_first && [[ -z $R ]] || return 1
-  case $PM in apt|dnf|yum|pacman|zypper|apk|xbps|eopkg|emerge|gobo|moss|pkg|pkg_add|pkgin) ;; *) return 1 ;; esac
+  case $PM in apt|dnf|yum|pacman|zypper|apk|xbps|eopkg|emerge|gobo|moss|pkg|pkg_add|pkgin|nixos) ;; *) return 1 ;; esac
   # 1. the recipe says (native_apt=steam-installer, native=no when your distro's build is broken)
   p=$(info_get "$info" "native_${PM/yum/dnf}"); [[ -n $p ]] || p=$(info_get "$info" native)
   case $p in no) return 1 ;; ?*) pm_available "$p" && { echo "$p"; return 0; }; return 1 ;; esac
@@ -1756,6 +1791,7 @@ pm_remove() { # name → your package manager removes it
     pkg)     asroot pkg delete -y "$1" && { asroot pkg autoremove -y >/dev/null || true; } ;;
     pkg_add) asroot pkg_delete "$1" && { asroot pkg_delete -a >/dev/null 2>&1 || true; } ;;   # -a: what only it needed
     pkgin)   asroot pkgin -y remove "$1" && { asroot pkgin -y autoremove >/dev/null || true; } ;;
+    nixos)   nix_remove "$1" ;;
     *)       return 1 ;;
   esac
 }
@@ -1816,6 +1852,10 @@ resolve_and_install() { # name reason
   # 😈 the BSDs: Main GURT's recipes are made for Linux (Linux programs, Flathub, distro repos), so the BSD's own
   # package of the same app comes first (native_pkg= / native_pkg_add= / native_pkgin= in a recipe pick another name)
   if [[ -n $BSD ]] && nat=$(bsd_native_for "$name" "$info") && native_install "$name" "$nat" "$reason"; then return; fi
+  # ❄️ NixOS: nixpkgs first (native_nixos= in a recipe names it when it's called something else there)
+  if $NIXOS && nat=$(nixos_native_for "$name" "$info"); then
+    if is_installed "nix:$nat" || nix_pkg_install "$nat" "$reason"; then mark_origin "nix:$nat" "$name"; return; fi
+  fi
   case $(info_get "$info" via_type) in
     flatpak|snap) if nat=$(native_for "$name" "$info") && native_install "$name" "$nat" "$reason"; then return; fi ;;
   esac
@@ -2722,6 +2762,7 @@ pm_available() {
     moss)   [[ $1 == *\(*\) ]] || moss_has "$1" || [[ -n $(moss_ver "$1") ]] ;;   # providers: moss resolves them
     pkg)    [[ -n $(pkg rquery '%n' "$1" 2>/dev/null) ]] ;;
     pkg_add|pkgin) [[ -n $(bsd_avail_ver "$1") ]] ;;
+    nixos)  [[ -n $(nix_meta "$1") ]] ;;
     *)      return 1 ;;
   esac
 }
@@ -2974,6 +3015,7 @@ foreign_install() { # src name reason
   [[ -n ${VISITED[$key]:-} ]] && return 0
   VISITED[$key]=1
   [[ -n $BSD ]] && bsd_lx_on "$src/$name"   # a distro's packages are Linux programs
+  $NIXOS && nixos_foreign_no "$src/$name"
   ensure_idx "$src"
   row=$(idx_lookup "$src" "$name")
   [[ -n $row ]] || die "no package '$name' in $src (try: gurt search $src/$name)"
@@ -3155,6 +3197,7 @@ pkgfile_install() { # file-or-url reason
   fam=$(pkgfile_fam "$f")
   if [[ $fam == apk ]] && is_android_apk "$f"; then android_install_file "$f" "$reason"; return; fi   # an Android app, not Alpine
   [[ -n $BSD ]] && bsd_lx_on "${f##*/}"   # .deb .rpm .apk… hold Linux programs
+  $NIXOS && nixos_foreign_no "${f##*/}"
   command -v python3 >/dev/null && sig_gate "$f"   # signed (inside or next to it)? check it. not signed? nothing to say
   row=$(pkgfile_meta "$f")
   local F; tsv "$row"; name=${F[0]:-}; ver=${F[1]:-}; deps=${F[2]:-}; desc=${F[3]:-}; prov=${F[4]:-}; arch=${F[5]:-}
@@ -4241,18 +4284,34 @@ app_tree_install() { # dir name ver from reason — a prebuilt app (tarball/zip/
   msg2 "run it: $main · remove it: gurt remove file/$name"
 }
 
+# ❄️ NixOS: an AppImage's app expects a normal distro (/lib64/ld-linux…, /usr/lib). nixpkgs' appimage-run gives it one
+appimage_runner() {
+  command -v appimage-run >/dev/null && return 0
+  msg2 "AppImages on NixOS run through appimage-run: getting it from nixpkgs (into your nix profile, once)"
+  nix_install appimage-run || die "couldn't install appimage-run (try: nix profile install nixpkgs#appimage-run)"
+  hash -r; command -v appimage-run >/dev/null || PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:$PATH"
+  command -v appimage-run >/dev/null || die "appimage-run is installed, but gurt can't find it on your PATH"
+}
 appimage_install() { # file name ver reason
   local f=$1 name=$2 ver=$3 reason=$4 work app d icon=""
   work=$(mktemp -d "${TMPDIR:-/tmp}/gurt-app.XXXXXX")
   app="$work/pkg$GURT_PREFIX/lib/gurt-apps/$name"
   mkdir -p "$app" "$work/pkg$GURT_PREFIX/bin" "$work/pkg$GURT_PREFIX/share/applications" "$work/x"
   install -m755 "$f" "$app/$name.AppImage"
-  # no FUSE 2 on your system? it still runs (extract-and-run mode)
-  printf '#!/bin/sh\nldconfig -p 2>/dev/null | grep -q "libfuse\\.so\\.2" || export APPIMAGE_EXTRACT_AND_RUN=1\nexec "%s" "$@"\n' \
-    "$GURT_PREFIX/lib/gurt-apps/$name/$name.AppImage" > "$work/pkg$GURT_PREFIX/bin/$name"
+  if $NIXOS; then
+    appimage_runner
+    printf '#!/bin/sh\n# NixOS: AppImages run through appimage-run (nixpkgs), which gives them the distro layout they expect\n%s\nexec appimage-run "%s" "$@"\n' \
+      'command -v appimage-run >/dev/null 2>&1 || { echo "this app needs appimage-run: nix profile install nixpkgs#appimage-run" >&2; exit 127; }' \
+      "$GURT_PREFIX/lib/gurt-apps/$name/$name.AppImage" > "$work/pkg$GURT_PREFIX/bin/$name"
+  else
+    # no FUSE 2 on your system? it still runs (extract-and-run mode)
+    printf '#!/bin/sh\nldconfig -p 2>/dev/null | grep -q "libfuse\\.so\\.2" || export APPIMAGE_EXTRACT_AND_RUN=1\nexec "%s" "$@"\n' \
+      "$GURT_PREFIX/lib/gurt-apps/$name/$name.AppImage" > "$work/pkg$GURT_PREFIX/bin/$name"
+  fi
   chmod 755 "$work/pkg$GURT_PREFIX/bin/$name"
-  # borrow its menu entry + icon
-  ( cd "$work/x" && for p in '*.desktop' '*.png' '*.svg'; do "$app/$name.AppImage" --appimage-extract "$p" >/dev/null 2>&1 || true; done )
+  # borrow its menu entry + icon (NixOS: appimage-run unpacks it, the AppImage itself can't run there)
+  if $NIXOS; then appimage-run -x "$work/x/squashfs-root" "$app/$name.AppImage" >/dev/null 2>&1 || true
+  else ( cd "$work/x" && for p in '*.desktop' '*.png' '*.svg'; do "$app/$name.AppImage" --appimage-extract "$p" >/dev/null 2>&1 || true; done ); fi
   icon=$(find "$work/x/squashfs-root" -maxdepth 1 -type f \( -name '*.png' -o -name '*.svg' \) 2>/dev/null | head -n1 || true)
   if [[ -n $icon ]]; then install -Dm644 "$icon" "$app/icon.${icon##*.}"; icon="$GURT_PREFIX/lib/gurt-apps/$name/icon.${icon##*.}"; fi
   d=$(find "$work/x/squashfs-root" -maxdepth 1 -name '*.desktop' -type f 2>/dev/null | head -n1 || true)
@@ -4426,6 +4485,7 @@ waydroid_running() { waydroid status 2>/dev/null | grep -qE '^Session:[[:space:]
 waydroid_get() { # install Waydroid itself, from your distro (or Waydroid's own apt repo, or the AUR)
   command -v waydroid >/dev/null && return 0
   cros_native_no "Waydroid (Android apps)"
+  $NIXOS && nixos_needs "Waydroid (Android apps)" "virtualisation.waydroid.enable = true;"
   $NODEPS && die "Waydroid isn't installed (and --nodeps is on)"
   msg "Android apps run in Waydroid 🤖 (a full Android in a container), and it isn't installed yet"
   ask "install Waydroid?" || die "no Waydroid, no Android apps"
@@ -4682,7 +4742,7 @@ print("\t".join([rel.get("tag_name", ""), best["name"], best["browser_download_u
 gh_pick() { # owner/repo → the pick row (see GH_PICK_PY)
   local j; need_tool python3 "gh/"
   j=$(gh_latest "$1") && [[ -n $j ]] || die "no releases on github.com/$1 (or GitHub didn't answer: it allows 60 lookups an hour without a GITHUB_TOKEN)"
-  python3 -c "$GH_PICK_PY" "$CARCH" "$PM" "$(host_musl && echo 1 || echo 0)" "${GH_PREFER:-}" <<<"$j" ||
+  python3 -c "$GH_PICK_PY" "$CARCH" "$PM" "$(host_musl && echo 1 || echo 0)" "${GH_PREFER:-$($NIXOS && echo appimage)}" <<<"$j" ||   # NixOS: AppImages run there
     die "github.com/$1's newest release has no file for Linux on $CARCH (only source code? try: gurt outsource https://github.com/$1)"
 }
 gh_key() { local r=${1##*/}; echo "gh:${r,,}"; }
@@ -4943,6 +5003,7 @@ ensure_brew() {
   if b=$(brew_find); then BREW=$b; return 0; fi
   (( EUID == 0 )) && die "Homebrew doesn't run as root: run gurt as you"
   cros_native_no "Homebrew"
+  $NIXOS && die "Homebrew doesn't run on NixOS ❄️ (it needs a normal distro's /usr). nixpkgs has nearly everything Homebrew does: gurt search nix/<name>"
   ask "brew/ needs Homebrew, and it isn't here. install it with Homebrew's own installer (everything goes in /home/linuxbrew)?" || die "no Homebrew, no brew/"
   need_tool git "Homebrew"; need_tool curl "Homebrew"
   NONINTERACTIVE=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || die "Homebrew's installer failed (scroll up)"
@@ -5250,6 +5311,20 @@ record_meta() { # key name version desc reason source
   rm -rf "$tmp"
 }
 
+nixos_native_for() { # recipe-name info → nixpkgs' attribute for the same app (nothing: nixpkgs doesn't have it)
+  local p; native_first || return 1
+  p=$(info_get "$2" native_nixos); [[ -n $p ]] || p=$(info_get "$2" native)
+  case $p in no) return 1 ;; ?*) nix_attr_ok "$p" && [[ -n $(nix_meta "$p") ]] && { echo "$p"; return 0; }; return 1 ;; esac
+  for p in "$1" "${1,,}"; do nix_attr_ok "$p" && [[ -n $(nix_meta "$p") ]] && { echo "$p"; return 0; }; done
+  return 1
+}
+nixos_needs() { # what config-line → stop, with the line that turns it on
+  die "$1 needs a line in your NixOS config ❄️ add this to /etc/nixos/configuration.nix, then: sudo nixos-rebuild switch
+      $2"
+}
+nixos_foreign_no() { # what
+  die "$1 is another distro's package, and those don't run on NixOS as they are ❄️ (no /usr/lib, no /lib64/ld-linux). get the app from nixpkgs (gurt search nix/<name>), as an AppImage (gurt search appimage/<name>) or from Flathub. Linux packages on NixOS are coming to gurt"
+}
 cros_native_no() { # what → stop: it needs things ChromeOS itself (or a BSD) doesn't have
   [[ -n $BSD ]] && die "$1 is Linux-only, it doesn't run on $BSD_NAME 😈 look for the app in $PM (gurt search <name> shows it), or build it: Main GURT recipes build from source"
   $CROS_NATIVE || return 0
@@ -5257,6 +5332,7 @@ cros_native_no() { # what → stop: it needs things ChromeOS itself (or a BSD) d
 }
 ensure_flatpak() {
   cros_native_no "flatpak (and Flathub apps)"
+  $NIXOS && ! command -v flatpak >/dev/null && nixos_needs "Flathub" "services.flatpak.enable = true;"
   if ! command -v flatpak >/dev/null; then
     $NODEPS && die "flatpak isn't installed (and --nodeps is on)"
     msg "flatpak isn't installed — getting it from your distro"
@@ -5306,6 +5382,7 @@ flatpak_install() { # name reason
 
 ensure_snap() {
   cros_native_no "snap"
+  $NIXOS && ! command -v snap >/dev/null && die "snaps don't run on NixOS ❄️ (snapd isn't in nixpkgs). nixpkgs or Flathub have most snap apps: gurt search <name>"
   if is_wsl && [[ ! -d /run/systemd/system ]]; then
     die "snaps need systemd, and it's off in your WSL 🪟 turn it on: put [boot] + systemd=true in /etc/wsl.conf, run 'wsl --shutdown' in PowerShell, then try again (or grab the flatpak/ version)"
   fi
@@ -5427,6 +5504,7 @@ box_cmd() { # src action [pkg]
 ensure_box_tools() {
   local need=()
   cros_native_no "boxes (distrobox + podman)"
+  $NIXOS && ! command -v distrobox >/dev/null && nixos_needs "boxes" "virtualisation.podman.enable = true;  environment.systemPackages = [ pkgs.distrobox ];"
   command -v podman >/dev/null || command -v docker >/dev/null || need+=(podman)
   command -v distrobox >/dev/null || need+=(distrobox)
   if (( ${#need[@]} )); then
@@ -5536,6 +5614,7 @@ pm_version() { # what version would your distro install?
     moss)   moss_ver "$1" ;;
     pkg)    pkg rquery '%v' "$1" 2>/dev/null | head -n1 ;;
     pkg_add|pkgin) bsd_avail_ver "$1" ;;
+    nixos)  nix_meta "$1" | cut -f1 ;;
     *)      true ;;
   esac
 }
@@ -5748,6 +5827,7 @@ aur_install() { # name reason
   [[ -n ${VISITED[$key]:-} ]] && return 0
   VISITED[$key]=1
   [[ -n $BSD ]] && bsd_lx_on "aur/$name"   # Arch's packages: Linux programs (and Arch's deps)
+  $NIXOS && nixos_foreign_no "aur/$name"
   need_tool git aur
   msg "fetching aur/$name"
   dir=$(aur_clone "$name") || die "no AUR package called '$name' (try: gurt search aur/$name)"
@@ -6421,6 +6501,7 @@ cmd_why() {
         pkg)    msg2 "what needs it: pkg info -r $name · installed on purpose? pkg query '%a' $name (0 = yes)" ;;
         pkg_add) msg2 "what needs it: pkg_info -R $name" ;;
         pkgin)  msg2 "what needs it: pkgin show-rev-deps $name" ;;
+        nixos)  msg2 "what's in your profile: nix profile list · what the system has: nix-store -q --references /run/current-system/sw" ;;
       esac
       return 0
     fi
@@ -7081,11 +7162,33 @@ cmd_complete() {
 # release's SHA256SUMS), or builds it with cargo when there's no release file for this version
 GURT_APP_URL="${GURT_APP_URL:-https://github.com/clrealy/GURT/releases}"
 app_arch() { case $(uname -m) in x86_64|amd64) echo x86_64 ;; aarch64|arm64) echo aarch64 ;; *) return 1 ;; esac; }
+# ❄️ NixOS: GURT's app is a normal Linux program (it wants /lib64/ld-linux… and finds its window libraries in /usr/lib).
+# so gurt makes a copy of it with nixpkgs' loader + those libraries patched in (patchelf, like nixpkgs' own
+# autoPatchelf), once per app version. the libraries stay put: gurt's links to them are nix GC roots
+NIXOS_APP_LIBS="glibc stdenv.cc.cc.lib libglvnd libxkbcommon wayland xorg.libX11 xorg.libxcb xorg.libXcursor xorg.libXi xorg.libXrender"
+nixos_app() { # gurt-app → the copy of it that runs on NixOS
+  local in=$1 d="$GURT_CACHE/app/nixos" out a rp="" lib ld
+  out="$d/$(basename "$in")"
+  [[ -x $out && ! $in -nt $out ]] && { echo "$out"; return 0; }
+  msg2 "GURT's app on NixOS: getting its window libraries from nixpkgs and patching them in (once per version)" >&2
+  mkdir -p "$d/libs"
+  for a in $NIXOS_APP_LIBS patchelf; do
+    "${NIXF[@]}" build --out-link "$d/libs/$a" "nixpkgs#$a" >&2 || { warn "nix couldn't get $a from nixpkgs"; return 1; }
+    [[ $a == patchelf ]] && continue
+    lib=$(readlink -f "$d/libs/$a")/lib; [[ -d $lib ]] && rp+="${rp:+:}$lib"
+  done
+  case $(uname -m) in aarch64) ld="ld-linux-aarch64.so.1" ;; *) ld="ld-linux-x86-64.so.2" ;; esac
+  cp -f "$in" "$out.part" && chmod 755 "$out.part"
+  "$d/libs/patchelf/bin/patchelf" --set-interpreter "$(readlink -f "$d/libs/glibc")/lib/$ld" --set-rpath "$rp:/run/opengl-driver/lib" "$out.part" ||
+    { rm -f "$out.part"; warn "couldn't patch GURT's app for NixOS"; return 1; }
+  mv -f "$out.part" "$out"
+  echo "$out"
+}
 gui_bin() { # → the gurt-app to run, if there's one here
   local self d a f; self=$(readlink -f "$0"); d=$(dirname "$self"); a=$(app_arch 2>/dev/null || echo none)
   for f in "${GURT_APP:-}" "$d/gurt-app" "$d/../lib/gurt/gurt-app-$a" "$d/../lib/gurt/gurt-app" "/usr/local/lib/gurt/gurt-app-$a" "/usr/lib/gurt/gurt-app-$a" \
            /usr/local/lib/gurt/gurt-app /usr/lib/gurt/gurt-app "$d/app/target/release/gurt-app" "$GURT_CACHE/app/gurt-app-$GURT_VERSION-$a"; do
-    if [[ -n $f && -f $f && -x $f ]]; then echo "$f"; return 0; fi
+    if [[ -n $f && -f $f && -x $f ]]; then if $NIXOS; then nixos_app "$f"; else echo "$f"; fi; return; fi
   done
   return 1
 }
@@ -7120,10 +7223,11 @@ gui_app() { # → gurt-app, downloading it the first time if it has to
   if b=$(gui_bin); then echo "$b"; return 0; fi
   msg "getting GURT's app for your PC 🖥️"
   b=$(gui_fetch) || die "couldn't get GURT's app (no internet?). gurt works in a terminal too: gurt help · gurt setup"
-  echo "$b"
+  if $NIXOS; then nixos_app "$b" || die "GURT's app couldn't be set up for NixOS (scroll up). gurt works in a terminal too: gurt help"; else echo "$b"; fi
 }
 # the libraries a window needs (desktops have them; Crostini, WSL and minimal installs might not)
 gui_libs_ok() {
+  $NIXOS && return 0   # NixOS: nixos_app brings them
   command -v ldconfig >/dev/null || return 0
   local have; have=$(ldconfig -p 2>/dev/null) || return 0
   grep -q 'libEGL.so.1\|libGL.so.1' <<<"$have" || return 1
@@ -7318,6 +7422,9 @@ os_dep() {
     gobo)       for c in "$d" "lib$d" "${d#lib}"; do pm_available "$c" && { NATIVE_Q+=("$c"); return 0; }; done ;;
     moss)       for c in "$d-devel" "lib$d-devel" "$d"; do pm_available "$c" && { NATIVE_Q+=("$c"); return 0; }; done
                 NATIVE_Q+=("pkgconfig($d)"); return 0 ;;   # moss finds whatever provides it
+    nixos)      warn "building from source on NixOS needs $d where the compiler can find it (nix-shell -p $d), not just in your profile"
+                for c in "$d" "lib$d" "${d#lib}" "${d,,}"; do pm_available "$c" && { NATIVE_Q+=("$c"); return 0; }; done
+                return 0 ;;
     pkg|pkg_add|pkgin)   # the BSDs ship headers with the library: one package, no -dev
                 for c in "$d" "lib$d" "${d#lib}" "${d,,}"; do pm_available "$c" && { NATIVE_Q+=("$c"); return 0; }; done
                 warn "$PM doesn't have $d (or under another name: map it in deps.map) — the build might stop without it"; return 0 ;;
@@ -7780,6 +7887,14 @@ system_upgrade() {
     crew)
       msg "💻 updating Chromebrew (crew update + upgrade). ChromeOS updates itself: Settings → About ChromeOS"
       crew update && crew upgrade < <(yes) ;;
+    nixos)
+      if [[ -f /etc/nixos/flake.nix ]]; then
+        msg "❄️ updating NixOS (nix flake update + nixos-rebuild switch, a new generation: the old one stays bootable)"
+        asroot nix --extra-experimental-features 'nix-command flakes' flake update --flake /etc/nixos && asroot nixos-rebuild switch --flake /etc/nixos
+      else
+        msg "❄️ updating NixOS (nixos-rebuild switch --upgrade, a new generation: the old one stays bootable)"
+        asroot nixos-rebuild switch --upgrade
+      fi ;;
     pkg)
       $NOCONFIRM && y=(-y)
       if [[ $BSD_ID == freebsd ]] && command -v freebsd-update >/dev/null && [[ $(freebsd-version 2>/dev/null) != *-CURRENT* && $(freebsd-version 2>/dev/null) != *-STABLE* ]]; then
@@ -9977,6 +10092,7 @@ main() {
                                        elif [[ ${1,,} == *.gurt && -f $1 ]]; then install_file "$1" explicit
                                        elif [[ ${1,,} == *.gurtsrc && -f $1 ]]; then gurtsrc_install "$1" explicit
                                        elif [[ ${1,,} == *.pkg && -f $1 ]]; then outsource_file "$1" explicit   # (a Mac installer: says so)
+                                       elif [[ -f $1 && ${1,,} =~ $OS_FILE_RE ]]; then outsource_file "$1" explicit   # an AppImage, a .zip… you have
                                        elif $SCAN && [[ $1 != */* ]]; then scan_install "$1"; else install_any "$1" explicit; fi; }
                        if (( $# == 1 )); then install_one "$1"
                        else   # a few at once: each on its own, so one that fails doesn't stop the rest
@@ -10052,7 +10168,9 @@ main() {
     __achieve)         [[ ${1:-} =~ ^[a-z0-9]+$ ]] && achieve "$1" ;;
     __devunlock)       [[ $(dev_state) == locked ]] || exit 0; IFS= read -r p || p=""; dev_check "$p" ;;   # the app sends it on stdin
     __aeryn-env)       $AERYN || die "this isn't AerynOS"; aeryn_env ;;
-    __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)"; echo "bsd=${BSD_ID:-no}" ;;
+    __nixos-env)       $NIXOS || die "this isn't NixOS"; nixos_env ;;
+    __app-path)        gui_app ;;   # the gurt-app gurt gui runs (NixOS: the patched copy)
+    __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)"; echo "bsd=${BSD_ID:-no}"; echo "nixos=$($NIXOS && echo yes || echo no)" ;;
     gui)               cmd_gui "$@" ;;
     grape)             die "Grape is for Macs (Linux apps on macOS). you're on Linux: Linux apps just run here 🍇 gurt install <app>" ;;
     completions)       completion_script "${1:?usage: gurt completions bash|zsh|fish}" ;;
