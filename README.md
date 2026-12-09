@@ -307,7 +307,7 @@ NixOS has no `/usr/lib` and no `/lib64/ld-linux…`, so other distros' programs 
 - **Flatpak, boxes and Waydroid** need a system service, so gurt tells you the line to add to `/etc/nixos/configuration.nix` (`services.flatpak.enable = true;` and so on) and to run `sudo nixos-rebuild switch`.
 - **Other distros' packages** (`apt/`, `aur/`, `.deb`…) are refused for now, with a pointer to nixpkgs, AppImages or Flathub. A Linux layout of gurt's own for them is coming.
 - **`gurt upgrade`** runs `nixos-rebuild switch --upgrade` (or `nix flake update` + `nixos-rebuild switch` when `/etc/nixos/flake.nix` is there), then your nix profile and everything gurt installed.
-- **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too.
+- **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
 - gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
 
 ### Linux From Scratch 🐧
