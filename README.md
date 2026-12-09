@@ -306,13 +306,27 @@ gurt runs on the BSDs too, with each one's own package manager: **pkg** on FreeB
 
 NixOS has no `/usr/lib` and no `/lib64/ld-linux…`, so other distros' programs don't run on it as they are. gurt works with that:
 
+**Install it with the flake** (gurt, GURT's app built by Nix, and everything gurt calls):
+
+```nix
+# flake.nix of your NixOS config
+inputs.gurt.url = "github:clrealy/GURT";
+inputs.gurt.inputs.nixpkgs.follows = "nixpkgs";
+
+# in nixosSystem { modules = [ … ]; }
+gurt.nixosModules.default
+{ programs.gurt.enable = true; }   # programs.gurt.flatpak = false; skips turning Flatpak on
+```
+
+Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts `/opt/gurt` on your PATH and app menu and turns on Flatpak (for Flathub apps). Updates come with `nix flake update` + `nixos-rebuild switch` (`gurt self-update` says so). Without a NixOS config: `nix profile install github:clrealy/GURT`, or try it with `nix run github:clrealy/GURT -- search firefox`. It's a flake for any distro with Nix, and macOS too (gurt itself; GURT's app is Linux-only there).
+
 - **nixpkgs first.** `gurt install firefox` (any Main GURT app) gets nixpkgs' package into your nix profile, as you, no sudo, and `gurt list` / `remove` / `upgrade` handle it like everything else. A recipe can name its nixpkgs package with `native_nixos=` (or `native=no`). `nix/<attr>` picks any nixpkgs package.
 - **AppImages run through `appimage-run`** (nixpkgs' runner, which gives an AppImage the normal distro layout it expects). gurt gets appimage-run into your profile the first time, so `gurt install ./Some.AppImage`, `appimage/…` and `gh/…` apps (which prefer the AppImage on NixOS) just run. No config change, no rebuild.
 - **Flatpak, boxes and Waydroid** need a system service, so gurt tells you the line to add to `/etc/nixos/configuration.nix` (`services.flatpak.enable = true;` and so on) and to run `sudo nixos-rebuild switch`.
 - **Other distros' apps go in a [Pond](#pond--a-little-linux-for-other-distros-apps) 🦆** by themselves: `gurt install dnf/<app>` on NixOS just works, with Fedora's own libraries, and so do `aur/` apps and `.deb` / `.rpm` files. Only Gentoo's packages can't.
 - **`gurt upgrade`** runs `nixos-rebuild switch --upgrade` (or `nix flake update` + `nixos-rebuild switch` when `/etc/nixos/flake.nix` is there), then your nix profile and everything gurt installed.
 - **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
-- gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
+- gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d; the flake's module does it the NixOS way instead). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
 
 ### Pond 🦆: a little Linux for other distros' apps
 

@@ -154,6 +154,24 @@ $NIXOS && [[ -z $_prefix_given ]] && GURT_PREFIX=$NIXOS_OPT
 DB="$R/var/lib/gurt/local"
 $CROS_NATIVE && [[ -z $R ]] && DB=/usr/local/var/lib/gurt/local
 SELF_DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# ❄️ installed with Nix (flake.nix): the tools gurt uses come along, after yours on PATH, and gurt's own path in
+# launchers, menu entries and timers is your profile's gurt (a /nix/store path is gone after the next update)
+GURT_EXTRA_PATH=""
+[[ -n $GURT_EXTRA_PATH ]] && PATH="$PATH:$GURT_EXTRA_PATH"
+FROM_NIX=false; [[ $SELF_DIR == /nix/store/* ]] && FROM_NIX=true
+gurt_self() { # → the path to write into files that run gurt later
+  local c
+  if $FROM_NIX; then
+    for c in /run/current-system/sw/bin/gurt "/etc/profiles/per-user/${USER:-$(id -un)}/bin/gurt" "$HOME/.nix-profile/bin/gurt" \
+             "${XDG_STATE_HOME:-$HOME/.local/state}/nix/profile/bin/gurt"; do [[ -x $c ]] && { echo "$c"; return 0; }; done
+  fi
+  readlink -f "$0"
+}
+nix_managed() { # update|remove → stop: Nix put gurt here, Nix does that
+  $FROM_NIX || return 0
+  if [[ $1 == remove ]]; then die "this gurt came from Nix, so Nix removes it ❄️ NixOS config: drop programs.gurt.enable + sudo nixos-rebuild switch · nix profile: nix profile remove gurt (what gurt installed stays: gurt remove <app> first)"
+  else die "this gurt came from Nix, so Nix updates it ❄️ flake in your NixOS config: nix flake update + sudo nixos-rebuild switch · nix profile: nix profile upgrade gurt"; fi
+}
 
 # ChromeOS: "Linux development environment" (Crostini) is a Debian container. its apps land in the ChromeOS launcher,
 # ChromeOS's Downloads is /mnt/chromeos/MyFiles/Downloads once you share it, and ChromeOS has its own Android (ARC)
@@ -183,7 +201,7 @@ win_askpass
 
 depmap_file() {
   local f
-  for f in "$GURT_REPO_DIR/deps.map" "$SELF_DIR/deps.map" /usr/local/share/gurt/deps.map /opt/gurt/share/gurt/deps.map /usr/share/gurt/deps.map; do
+  for f in "$GURT_REPO_DIR/deps.map" "$SELF_DIR/deps.map" "$SELF_DIR/../share/gurt/deps.map" /usr/local/share/gurt/deps.map /opt/gurt/share/gurt/deps.map /usr/share/gurt/deps.map; do
     [[ -r $f ]] && { echo "$f"; return; }
   done
 }
@@ -1314,6 +1332,7 @@ ld_synth() { # dirs… → lines like `ldconfig -p` prints, for the libraries in
 # ❄️ NixOS doesn't look in /usr/local by itself: its programs + app menu entries go on PATH / XDG_DATA_DIRS for every
 # login, in a marked block of /etc/profile.local (yours stays as it is) and in environment.d (graphical sessions)
 nixos_env() {
+  [[ -n ${GURT_NIXOS_MODULE:-} ]] && return 0   # the flake's NixOS module puts /opt/gurt on PATH itself
   local o=$GURT_PREFIX pf=${NIXOS_PROFILE_LOCAL:-/etc/profile.local} ed=${NIXOS_ENV_D:-/etc/environment.d} block have want
   block="# >>> gurt (NixOS): what gurt installs outside nixpkgs lives in $o
 case \":\$PATH:\" in *\":$o/bin:\"*) ;; *) export PATH=\"\$PATH:$o/bin\" ;; esac
@@ -2422,7 +2441,7 @@ pond_export() { # src name reason [key-src] → on your system: a command for ea
   local src=$1 name=$2 reason=$3 ksrc=${4:-$1} root key files work pfx self rel b n d icon ver desc
   root=$(pond_root "$src"); key=$(pkey "$ksrc" "$name"); files="$root/var/lib/gurt/local/$key/files"
   [[ -f $files ]] || die "the Pond has no record of $ksrc/$name"
-  self=$(readlink -f "$0"); pfx=$GURT_PREFIX
+  self=$(gurt_self); pfx=$GURT_PREFIX
   work=$(mktemp -d "${TMPDIR:-/tmp}/gurt-pond.XXXXXX"); mkdir -p "$work/pkg$pfx/bin" "$work/pkg$pfx/share/applications"
   while IFS= read -r rel; do
     case $rel in
@@ -5089,7 +5108,7 @@ gh_repo_of() { # spec (owner/repo, or the repo name of one you installed) → ow
 # ── 🐙 gh-only.map: free apps that ship their Linux builds on GitHub releases. gurt gh-only lists them ──
 ghonly_file() {
   local f
-  for f in "$GURT_REPO_DIR/gh-only.map" "$SELF_DIR/gh-only.map" /usr/local/share/gurt/gh-only.map /opt/gurt/share/gurt/gh-only.map /usr/share/gurt/gh-only.map; do
+  for f in "$GURT_REPO_DIR/gh-only.map" "$SELF_DIR/gh-only.map" "$SELF_DIR/../share/gurt/gh-only.map" /usr/local/share/gurt/gh-only.map /opt/gurt/share/gurt/gh-only.map /usr/share/gurt/gh-only.map; do
     [[ -r $f ]] && { echo "$f"; return 0; }
   done
   return 1
@@ -6623,7 +6642,7 @@ is_held() { [[ -f $DB/$1/held ]]; }
 KEYS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/gurt/keys"
 keys_map() {
   local f
-  for f in "$GURT_REPO_DIR/keys.map" "$SELF_DIR/keys.map" /usr/local/share/gurt/keys.map /opt/gurt/share/gurt/keys.map /usr/share/gurt/keys.map; do
+  for f in "$GURT_REPO_DIR/keys.map" "$SELF_DIR/keys.map" "$SELF_DIR/../share/gurt/keys.map" /usr/local/share/gurt/keys.map /opt/gurt/share/gurt/keys.map /usr/share/gurt/keys.map; do
     [[ -r $f ]] && { echo "$f"; return 0; }
   done
   return 1
@@ -6720,7 +6739,7 @@ cmd_quack() {
 # ── package packs: a bunch of Main GURT apps for one thing (gaming, coding…), installed together ──
 packs_file() {
   local f
-  for f in "$GURT_REPO_DIR/packs.map" "$SELF_DIR/packs.map" /usr/local/share/gurt/packs.map /opt/gurt/share/gurt/packs.map /usr/share/gurt/packs.map; do
+  for f in "$GURT_REPO_DIR/packs.map" "$SELF_DIR/packs.map" "$SELF_DIR/../share/gurt/packs.map" /usr/local/share/gurt/packs.map /opt/gurt/share/gurt/packs.map /usr/share/gurt/packs.map; do
     [[ -r $f ]] && { echo "$f"; return 0; }
   done
   return 1
@@ -6788,7 +6807,7 @@ cmd_pack() { # [list | show <id> | <id> [--skip app,app]]
 }
 vibes_file() {
   local f
-  for f in "$GURT_REPO_DIR/vibes.map" "$SELF_DIR/vibes.map" /usr/local/share/gurt/vibes.map /opt/gurt/share/gurt/vibes.map /usr/share/gurt/vibes.map; do
+  for f in "$GURT_REPO_DIR/vibes.map" "$SELF_DIR/vibes.map" "$SELF_DIR/../share/gurt/vibes.map" /usr/local/share/gurt/vibes.map /opt/gurt/share/gurt/vibes.map /usr/share/gurt/vibes.map; do
     [[ -r $f ]] && { echo "$f"; return; }
   done
 }
@@ -7223,7 +7242,7 @@ gurtd_tui() {
 }
 cmd_gurtd() { # config|on|off|status|log|run|autoupdate|watch|fresh|saver [on|off] | quiet 22-8|off
   local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" self app
-  self=$(readlink -f "$0")
+  self=$(gurt_self)
   case ${1:-config} in
     config|menu|tui)
       if [[ -t 0 && -t 1 ]]; then gurtd_tui; else cmd_gurtd status; fi ;;
@@ -7232,7 +7251,7 @@ cmd_gurtd() { # config|on|off|status|log|run|autoupdate|watch|fresh|saver [on|of
       if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
         mkdir -p "$unit_dir"
         printf '%s\n' "[Unit]" "Description=GURTd btw (Linus sees you)" "After=graphical-session.target" "" \
-          "[Service]" "ExecStart=$app --gurt $self --daemon" "Restart=on-failure" "RestartSec=10" "Nice=5" "" \
+          "[Service]" "ExecStart=$( if $FROM_NIX; then echo "$self gurtd run"; else echo "$app --gurt $self --daemon"; fi)" "Restart=on-failure" "RestartSec=10" "Nice=5" "" \
           "[Install]" "WantedBy=default.target" > "$unit_dir/gurtd.service"
         systemctl --user daemon-reload && systemctl --user enable --now gurtd.service >/dev/null 2>&1 || die "systemd wouldn't start GURTd"
       elif $CROS_NATIVE; then   # ChromeOS itself starts nothing of yours at login: start it now
@@ -7278,7 +7297,7 @@ cmd_gurtd() { # config|on|off|status|log|run|autoupdate|watch|fresh|saver [on|of
 NOTIFY_LOOP="${XDG_DATA_HOME:-$HOME/.local/share}/gurt/notify-loop.sh"
 NOTIFY_AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/gurt-notify.desktop"
 cmd_notify() { # [on|off|now]
-  local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" self; self=$(readlink -f "$0")
+  local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" self; self=$(gurt_self)
   case ${1:-now} in
     on|enable)
       if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
@@ -7555,7 +7574,9 @@ gui_bin() { # → the gurt-app to run, if there's one here
   local self d a f; self=$(readlink -f "$0"); d=$(dirname "$self"); a=$(app_arch 2>/dev/null || echo none)
   for f in "${GURT_APP:-}" "$d/gurt-app" "$d/../lib/gurt/gurt-app-$a" "$d/../lib/gurt/gurt-app" "/usr/local/lib/gurt/gurt-app-$a" "/usr/lib/gurt/gurt-app-$a" \
            /usr/local/lib/gurt/gurt-app /usr/lib/gurt/gurt-app "$d/app/target/release/gurt-app" "$GURT_CACHE/app/gurt-app-$GURT_VERSION-$a"; do
-    if [[ -n $f && -f $f && -x $f ]]; then if $NIXOS; then nixos_app "$f"; else echo "$f"; fi; return; fi
+    if [[ -n $f && -f $f && -x $f ]]; then   # (one Nix built is ready as it is: flake.nix)
+      if $NIXOS && [[ $(readlink -f "$f") != /nix/store/* ]]; then nixos_app "$f"; else echo "$f"; fi; return
+    fi
   done
   return 1
 }
@@ -7615,13 +7636,15 @@ gui_desktop_entry() { # add "GURT" to your app menu (just for you, no sudo)
   [[ -f $png ]] && icon=$png || icon=gurt
   gui_mime_types "$data" "$png"
   # installed from a GURTSetupWizard package: the system already has the menu entries, don't add second ones
-  if [[ -f /usr/share/applications/gurt.desktop && $(readlink -f "$0") == /usr/bin/gurt ]]; then rm -f "$data/applications/gurt.desktop" "$data/applications/gurt-setup.desktop"; return 0; fi
+  # (or from Nix: flake.nix's package has them)
+  if [[ -f /usr/share/applications/gurt.desktop && $(readlink -f "$0") == /usr/bin/gurt ]] ||
+     { $FROM_NIX && [[ -f $SELF_DIR/../share/applications/gurt.desktop ]]; }; then rm -f "$data/applications/gurt.desktop" "$data/applications/gurt-setup.desktop"; return 0; fi
   # 🧙 the setup wizard is its own app in the menu too
   printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=GURT Setup Wizard" "GenericName=Setup Wizard" "Comment=set GURT up: sources, your look, starter apps" \
-    "Exec=$(readlink -f "$0") gui --wizard" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt-setup" "Categories=System;Settings;" "Keywords=gurt;setup;wizard;install;" \
+    "Exec=$(gurt_self) gui --wizard" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt-setup" "Categories=System;Settings;" "Keywords=gurt;setup;wizard;install;" \
     > "$data/applications/gurt-setup.desktop"
   entry=$(printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=GURT" "GenericName=Package Manager" \
-    "Comment=every distro's packages, on every distro" "Exec=$(readlink -f "$0") gui %u" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt" \
+    "Comment=every distro's packages, on every distro" "Exec=$(gurt_self) gui %u" "Icon=$icon" "Terminal=false" "StartupWMClass=gurt" \
     "Categories=System;PackageManager;" "Keywords=packages;install;aur;apt;flatpak;" "MimeType=$GURT_MIMES")
   [[ $entry == "$(cat "$data/applications/gurt.desktop" 2>/dev/null)" ]] && return 0
   printf '%s\n' "$entry" > "$data/applications/gurt.desktop"
@@ -8171,7 +8194,8 @@ latest_gurt_ver() {
 check_self() {
   local v; v=$(latest_gurt_ver)
   if [[ -n $v ]] && vnewer "$GURT_VERSION" "$v"; then
-    printf '%s==> gurt %s is out (you have %s) — run: gurt self-update 🦆%s\n' "$MAG" "$v" "$GURT_VERSION" "$R0" >&2
+    if $FROM_NIX; then printf '%s==> gurt %s is out (you have %s) — update it through Nix: nix flake update, or nix profile upgrade gurt 🦆%s\n' "$MAG" "$v" "$GURT_VERSION" "$R0" >&2
+    else printf '%s==> gurt %s is out (you have %s) — run: gurt self-update 🦆%s\n' "$MAG" "$v" "$GURT_VERSION" "$R0" >&2; fi
   fi
 }
 
@@ -8442,6 +8466,7 @@ ensure_completions() {
 # ── gurt uninstall: take gurt off this computer (and, if you say so, every app it installed) ──
 cmd_uninstall() {
   local self keys=() k list="" data="${XDG_DATA_HOME:-$HOME/.local/share}" cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+  nix_managed remove
   self=$(readlink -f "$0")
   [[ -t 0 || -r /dev/tty ]] || die "run gurt uninstall in a terminal (it asks before deleting anything)"
   for k in "$DB"/*/; do [[ -d $k ]] && keys+=("$(basename "$k")"); done
@@ -8504,6 +8529,7 @@ cmd_uninstall() {
 exec_root() { $PACMAN_FN && [[ ${1:-} == pacman ]] && set -- "$PACMAN_BIN" "${@:2}"; bsd_fullpath "$@"; set -- "${BSD_CMD[@]}"; if (( EUID == 0 )); then exec "$@"; elif [[ $(root_tool) == doas ]]; then exec doas "$@"; elif [[ $(root_tool) == pkexec ]]; then exec pkexec "$(type -P -- "$1" || echo "$1")" "${@:2}"; else exec sudo "$@"; fi; }
 cmd_self_update() {
   local self new tmp dir
+  nix_managed update
   self=$(readlink -f "$0")
   # 🧪 a dev build: the newest dev build for your distro, from gurtproject.org/dev
   if [[ $self == /usr/bin/gurt ]] && ! $ICONTD && is_dev; then

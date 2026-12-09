@@ -598,6 +598,26 @@ jobs:
           ./gurt pond list | tee p.txt; grep -q 'file/figlet' p.txt
           ./gurt -y pond remove debian; ./gurt -y pond remove arch
 
+  # the flake: gurt + GURT's app built by Nix, its checks (shellcheck, it runs, the NixOS module)
+  flake:
+    if: github.event_name == 'pull_request'
+    needs: lint
+    runs-on: ubuntu-latest
+    env: { GURT_PLAIN: "1", GURT_NO_WIZARD: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: nix flake check + build
+        run: |
+          nix flake check -L
+          nix build -L .#gurt
+          ./result/bin/gurt --version
+          grep -q '^GURT_EXTRA_PATH="/nix/store/' result/bin/gurt   # the tools gurt calls came along
+          ./result/lib/gurt/gurt-app --version                       # Nix's app: no patching needed
+          test -f result/share/applications/gurt.desktop
+          if ./result/bin/gurt self-update 2>e.txt; then echo "::error::self-update ran from /nix/store"; exit 1; fi
+          grep -q 'came from Nix' e.txt
+
   # nix/ for real (nixpkgs on a normal distro)
   nix:
     if: github.event_name == 'pull_request'

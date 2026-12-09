@@ -407,7 +407,7 @@ footer.site .cicada{color:#e7e7ea}
       <div class="pickhead"><div><h2 id="pl-h">GURT for Linux</h2><small>the GURT Setup Wizard as your distro's own package</small></div><span class="mine" hidden>your system</span></div>
       <p>Open it like any package: it installs GURT and the app, then the setup wizard runs. Updates come with your system's.</p>
       <div class="dlbtns" id="dl-linux"></div>
-      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt. NixOS: the same one-liner; apps come from nixpkgs first, AppImages run through appimage-run, and other distros' apps go in a Pond.</p>
+      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt. NixOS: the same one-liner, or the flake (<code>inputs.gurt.url = "github:clrealy/GURT"</code> + <code>programs.gurt.enable = true;</code>); apps come from nixpkgs first, AppImages run through appimage-run, and other distros' apps go in a Pond.</p>
     </section>
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
