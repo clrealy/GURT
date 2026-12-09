@@ -376,7 +376,8 @@ footer.site{background:#0b0c0e;color:#9a9aa3;border-top:4px solid;border-image:l
 .fcols a{display:block;color:#b8b8c0;text-decoration:none;padding:2px 0}.fcols a:hover{color:#fff;text-decoration:underline}
 .fbrand b{font:800 16px var(--mono);color:#fff}.fbrand p{margin:6px 0 0;max-width:34ch}
 .fnote{margin:24px 0 0;padding-top:14px;border-top:1px solid #26272c;font-size:12.5px;line-height:1.6}
-footer.site a{color:inherit}footer.site code{color:#e7e7ea}
+footer.site a{color:inherit}
+footer.site .fbrand img{display:block;margin-bottom:8px}footer.site code{color:#e7e7ea}
 footer.site .cicada{color:#e7e7ea}
 @media (max-width:760px){.fcols{grid-template-columns:1fr 1fr}.fbrand{grid-column:1/-1}}
 </style>
@@ -406,7 +407,7 @@ footer.site .cicada{color:#e7e7ea}
       <div class="pickhead"><div><h2 id="pl-h">GURT for Linux</h2><small>the GURT Setup Wizard as your distro's own package</small></div><span class="mine" hidden>your system</span></div>
       <p>Open it like any package: it installs GURT and the app, then the setup wizard runs. Updates come with your system's.</p>
       <div class="dlbtns" id="dl-linux"></div>
-      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt. NixOS: the same one-liner; apps come from nixpkgs first, and AppImages run through appimage-run.</p>
+      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt. NixOS: the same one-liner, or the flake (<code>inputs.gurt.url = "github:clrealy/GURT"</code> + <code>programs.gurt.enable = true;</code>); apps come from nixpkgs first, AppImages run through appimage-run, and other distros' apps go in a Pond.</p>
     </section>
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
@@ -462,6 +463,7 @@ footer.site .cicada{color:#e7e7ea}
     <div class="frows">
       <a class="frow" href="#packages"><b>Main GURT</b><span>2,500+ community recipes built for your distro: official vendor repos, prebuilt downloads with pinned checksums, Flathub apps.</span><i>browse packages →</i></a>
       <a class="frow" href="#packages"><b>Every distro's repos</b><span>The AUR, apt, dnf, zypper, pacman, Alpine, Void, Solus and Gentoo, plus Flathub, Snap, nixpkgs, GitHub releases, AppImageHub, PyPI, npm, crates.io and Homebrew. On whatever distro you run.</span><i>see all 20 →</i></a>
+      <a class="frow" href="https://github.com/clrealy/GURT#pond--a-little-linux-for-other-distros-apps"><b>Pond</b><span>A Fedora app on NixOS, an Arch app on Debian: each distro's apps get that distro's own libraries in a Pond, a folder of its Linux, and use your files, screen, sound and GPU like any other app. Not a VM.</span><i>gurt install --pond →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#hotwyr-gurt-backs-up-your-package-manager-"><b>Hotwyr</b><span>Your package manager with gurt as its backup: sudo apt install yay can't find yay, so gurt offers aur/yay. Upgrades, searches and "command not found" include gurt too.</span><i>gurt hotwyr on →</i></a>
       <a class="frow" href="#get"><b>The GURT app</b><span>Search, install and update everything in one window, with an update count, history, your app list and six skins.</span><i>get the app →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#convert-packages-gurt-convert-"><b>Convert anything</b><span>A .deb into an .rpm, an AppImage into a pacman package, a folder into a signed repo. Every file comes out signed.</span><i>gurt convert →</i></a>
@@ -554,7 +556,7 @@ gurt hotwyr on             <span class="c"># your package manager asks gurt when
 <footer class="site">
   <div class="wrap">
     <div class="fcols">
-      <div class="fbrand"><b>GURT</b><p>GURT Universal Repository Thingy: every distro's apps, on every distro.</p></div>
+      <div class="fbrand"><img src="assets/john.svg" alt="John, GURT's duck" width="56" height="62"><b>GURT</b><p>GURT Universal Repository Thingy: every distro's apps, on every distro.</p></div>
       <div><h4>Get GURT</h4><a href="#get">Download</a><a href="https://github.com/clrealy/GURT/releases/latest">Releases</a><a href="https://github.com/clrealy/GURT/blob/main/CHANGELOG.md">What's new</a></div>
       <div><h4>Packages</h4><a href="#packages">Browse Main GURT</a><a href="#builder">Build your setup</a><a href="https://github.com/clrealy/GURT/blob/main/CONTRIBUTING.md">Submit a package</a></div>
       <div><h4>Project</h4><a href="https://github.com/clrealy/GURT">Source code</a><a href="https://github.com/clrealy/GURT#readme">Docs</a><a href="https://github.com/clrealy/GURT/issues">Report a bug</a></div>

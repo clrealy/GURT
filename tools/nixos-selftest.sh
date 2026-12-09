@@ -89,13 +89,34 @@ if ! command -v paplay >/dev/null && ! command -v pw-cat >/dev/null && ! command
   grep -q 'nixpkgs#alsa-utils.out' "$t/nix.log" || fail "aplay didn't come from nixpkgs"
 fi
 
-# what doesn't run on NixOS says so (and installs nothing)
-for spec in apt/hello aur/yay; do
-  if "$gurt" -y install "$spec" 2>"$t/err.txt"; then fail "NixOS installed $spec"; fi
-  grep -q "don't run on NixOS" "$t/err.txt" || { cat "$t/err.txt"; fail "$spec's refusal didn't say why"; }
-done
+# other distros' apps go in a Pond (a mirror that isn't there: this only checks the way there, CI's nixos job does it for real)
+APT_MIRROR="file://$t/no-mirror" "$gurt" -y install apt/hello >"$t/out.txt" 2>&1 || true
+grep -q 'apt/hello goes in the Pond' "$t/out.txt" || { cat "$t/out.txt"; fail "apt/hello didn't go to a Pond on NixOS"; }
+[[ -f $t/root/var/lib/pond/apt/.pond && -L $t/root/var/lib/pond/apt/lib64 ]] || fail "the Pond wasn't laid out like Debian"
+[[ -f $t/root/var/lib/pond/apt/usr/lib/locale/locale-archive ]] || fail "the Pond has no stand-in for your locales"
+"$gurt" pond list > "$t/out.txt"; grep -q 'Debian (apt/)' "$t/out.txt" || fail "gurt pond list doesn't show the Pond"
+if "$gurt" pond run debian nope 2>"$t/err.txt"; then fail "pond run ran a command the Pond doesn't have"; fi
+grep -q 'Debian Pond has no nope' "$t/err.txt" || { cat "$t/err.txt"; fail "pond run didn't say what's missing"; }
+"$gurt" -y pond remove debian >/dev/null; [[ ! -e $t/root/var/lib/pond/apt ]] || fail "gurt pond remove left the Pond"
+AUR_URL="file://$t/no-aur" PACMAN_MIRROR="file://$t/no-mirror" "$gurt" -y install aur/yay >"$t/out.txt" 2>&1 || true
+grep -q 'aur/yay goes in the Pond' "$t/out.txt" || { cat "$t/out.txt"; fail "aur/yay didn't go to the Arch Pond on NixOS"; }
+[[ -L $t/root/var/lib/pond/pacman/lib64 ]] || fail "the Arch Pond wasn't laid out like Arch"
+"$gurt" -y pond remove arch >/dev/null
+# what can't go on NixOS says so (and installs nothing)
+if GENTOO_BINHOST="file://$t/no-mirror" "$gurt" -y install gentoo/hello 2>"$t/err.txt"; then fail "NixOS installed gentoo/hello"; fi
+grep -q "can't go on NixOS" "$t/err.txt" || { cat "$t/err.txt"; fail "gentoo/hello's refusal didn't say why"; }
 if ! command -v flatpak >/dev/null; then
   if "$gurt" -y install flatpak/org.gnome.Boxes 2>"$t/err.txt"; then fail "flatpak/ worked without Flatpak"; fi
   grep -q 'services.flatpak.enable = true;' "$t/err.txt" || { cat "$t/err.txt"; fail "flatpak/ didn't name the config line"; }
 fi
-echo "NixOS: nixpkgs first, AppImages through appimage-run, the rest says why ✅ ($t)"
+# programs.gurt.apps (the flake's module runs gurt __declare): jq is installed already, so the list adopts it;
+# then the list owns it (gurt remove points at the config), and taking it off the list removes it
+printf 'jq\n# comment\n' > "$t/apps"
+"$gurt" -y __declare "$t/apps" > "$t/out.txt" 2>&1 || { cat "$t/out.txt"; fail "__declare failed"; }
+grep -q $'^jq\tnix:jq$' "$t/root/var/lib/gurt/declared" || { cat "$t/root/var/lib/gurt/declared" "$t/out.txt"; fail "__declare didn't remember jq"; }
+if "$gurt" -y remove nix/jq 2>"$t/err.txt"; then fail "gurt remove took an app programs.gurt.apps lists"; fi
+grep -q 'programs.gurt.apps' "$t/err.txt" || { cat "$t/err.txt"; fail "the refusal didn't name programs.gurt.apps"; }
+: > "$t/apps"; "$gurt" -y __declare "$t/apps" > "$t/out.txt" 2>&1 || { cat "$t/out.txt"; fail "__declare (empty) failed"; }
+grep -q "jq isn't in programs.gurt.apps anymore" "$t/out.txt" || { cat "$t/out.txt"; fail "jq wasn't removed"; }
+[[ ! -e $t/root/var/lib/gurt/declared && ! -d $t/root/var/lib/gurt/local/nix:jq ]] || fail "jq (or the list's record) stayed"
+echo "NixOS: nixpkgs first, AppImages through appimage-run, other distros in a Pond, the rest says why ✅ ($t)"
