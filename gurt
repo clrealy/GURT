@@ -7201,6 +7201,23 @@ nixos_app() { # gurt-app → the copy of it that runs on NixOS
   nixos_app_ok "$out" || { warn "the patched app's loader isn't there"; return 1; }
   echo "$out"
 }
+# ❄️ NixOS: GURT's app plays its sounds + music through paplay / pw-cat / aplay, and a stock NixOS has none of them on
+# PATH. so (only when you don't have one) gurt gets the one that fits what your system runs from nixpkgs: PipeWire →
+# pw-cat, PulseAudio → paplay, else ALSA's aplay. it's only on the app's PATH, not yours
+nixos_audio() { # → a folder to put first on the app's PATH (nothing: you already have a player)
+  local c d="$GURT_CACHE/app/nixos" rt=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} attr cmd
+  for c in paplay pw-cat aplay; do command -v "$c" >/dev/null && return 0; done
+  if [[ -S $rt/pipewire-0 ]]; then attr=pipewire.out cmd=pw-cat
+  elif [[ -S $rt/pulse/native ]]; then attr=pulseaudio.out cmd=paplay
+  else attr=alsa-utils.out cmd=aplay; fi
+  [[ -x $d/bin/$cmd ]] && { echo "$d/bin"; return 0; }
+  msg2 "GURT's sounds on NixOS: getting $cmd from nixpkgs (once)" >&2
+  mkdir -p "$d/audio" "$d/bin"
+  "${NIXF[@]}" build --out-link "$d/audio/$cmd" "nixpkgs#$attr" >/dev/null 2>&1 || { warn "couldn't get $cmd from nixpkgs: GURT will be quiet"; return 0; }
+  ln -sfn "$(readlink -f "$d/audio/$cmd")/bin/$cmd" "$d/bin/$cmd"
+  [[ -x $d/bin/$cmd ]] && echo "$d/bin"
+  return 0
+}
 gui_bin() { # → the gurt-app to run, if there's one here
   local self d a f; self=$(readlink -f "$0"); d=$(dirname "$self"); a=$(app_arch 2>/dev/null || echo none)
   for f in "${GURT_APP:-}" "$d/gurt-app" "$d/../lib/gurt/gurt-app-$a" "$d/../lib/gurt/gurt-app" "/usr/local/lib/gurt/gurt-app-$a" "/usr/lib/gurt/gurt-app-$a" \
@@ -7348,6 +7365,7 @@ cmd_gui() {
   has_display || die "there's no desktop here (no DISPLAY or WAYLAND_DISPLAY) for GURT's window. the terminal setup: gurt setup"
   if ! gui_libs_ok; then gui_setup || warn "GURT's window might not open without those libraries"; fi
   msg "opening GURT 🦆 (close the window to quit)"
+  if $NIXOS; then local snd; snd=$(nixos_audio) && [[ -n $snd ]] && export PATH="$snd:$PATH"; fi
   exec "$app" --gurt "$(readlink -f "$0")" "$@"
 }
 

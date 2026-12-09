@@ -18,6 +18,7 @@ case " \$* " in *" build "*)   # nix build --out-link L nixpkgs#attr: a pretend 
   st="$t/store/\$attr"; mkdir -p "\$st/lib" "\$st/bin"
   [ "\$attr" = glibc.out ] && : > "\$st/lib/ld-linux-x86-64.so.2"
   [ "\$attr" = patchelf.out ] && cp "$t/bin/patchelf.fake" "\$st/bin/patchelf"
+  [ "\$attr" = alsa-utils.out ] && printf '#!/bin/sh\ncat >/dev/null\n' > "\$st/bin/aplay" && chmod 755 "\$st/bin/aplay"
   ln -sfn "\$st" "\$link"; exit 0 ;;
 esac
 for a; do case \$a in
@@ -79,6 +80,14 @@ a=$(GURT_APP="$t/gurt-app-x86_64" "$gurt" __app-path)
 i=$(sed -n 's/^#interp://p' "$a" | tail -n1)
 [[ $i == "$t"/store/glibc.out/lib/ld-linux-* && -e $i ]] || fail "the patched app's loader is '$i' (it has to be glibc.out's ld-linux, and exist)"
 grep -q 'nixpkgs#libx11.out' "$t/nix.log" || fail "the app's X11 library didn't come from nixpkgs' libx11"
+
+# its sounds + music: no player on your PATH → gurt gui hands the app nixpkgs' (no PipeWire / Pulse here: ALSA's aplay)
+if ! command -v paplay >/dev/null && ! command -v pw-cat >/dev/null && ! command -v aplay >/dev/null; then
+  printf '#!/bin/sh\ncommand -v aplay > "%s/player.txt"\n' "$t" > "$t/gurt-app-x86_64"; chmod 755 "$t/gurt-app-x86_64"; touch -d '+1 min' "$t/gurt-app-x86_64"
+  DISPLAY=:99 GURT_APP="$t/gurt-app-x86_64" "$gurt" gui >/dev/null 2>&1 || true
+  grep -q "$t/cache/app/nixos/bin/aplay" "$t/player.txt" 2>/dev/null || fail "GURT's app didn't get a sound player on NixOS ($(cat "$t/player.txt" 2>/dev/null))"
+  grep -q 'nixpkgs#alsa-utils.out' "$t/nix.log" || fail "aplay didn't come from nixpkgs"
+fi
 
 # what doesn't run on NixOS says so (and installs nothing)
 for spec in apt/hello aur/yay; do
