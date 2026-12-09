@@ -229,6 +229,7 @@ pub struct State {
     pub windows: bool, // native gurt on Windows (gurt.ps1)
     pub mac: bool,     // gurt on macOS (Homebrew, the App Store, a Linux VM)
     pub bsd: String,   // freebsd | ghostbsd | dragonfly | openbsd | netbsd, empty elsewhere
+    pub nixos: bool,   // NixOS: nixpkgs, AppImages and Flathub, not other distros' packages (yet)
     pub nix: bool,
     pub hook: bool,
     pub dev: String,
@@ -252,6 +253,10 @@ impl State {
     /// a source that works here: the BSDs have no Flatpak, Snap, Homebrew, nix or AppImages, and only
     /// FreeBSD (its Linux layer) runs the Linux distros' programs
     pub fn src_ok(&self, src: &str) -> bool {
+        // NixOS: other distros' packages, snaps and Homebrew don't run there (nixpkgs, AppImages, Flathub, gh/ … do)
+        if self.nixos {
+            return !matches!(src, "aur" | "apt" | "dnf" | "zypper" | "pacman" | "xbps" | "eopkg" | "apk" | "gentoo" | "snap" | "brew");
+        }
         if self.bsd.is_empty() {
             return true;
         }
@@ -683,6 +688,7 @@ pub fn load_state() -> State {
     State {
         version: g("version"), pm: g("pm"), dirt: g("dirt") == "on", wsl: g("wsl") == "yes", cros: g("cros") == "yes", windows: g("windows") == "yes", mac: g("mac") == "yes",
         bsd: Some(g("bsd")).filter(|b| !b.is_empty() && b != "no").unwrap_or_default(),
+        nixos: g("nixos") == "yes",
         nix: g("nix") == "yes", hook: g("hook") == "on", dev, unlocks, all_unlocked: all,
         fossonly: strict, notify: notify_on(), vibes: vibes(&repo), packs: packs(&repo), ghonly: ghonly(&repo),
         main, dirtpkgs, installed, outside, cache: g("cache"), repo,

@@ -406,7 +406,7 @@ footer.site .cicada{color:#e7e7ea}
       <div class="pickhead"><div><h2 id="pl-h">GURT for Linux</h2><small>the GURT Setup Wizard as your distro's own package</small></div><span class="mine" hidden>your system</span></div>
       <p>Open it like any package: it installs GURT and the app, then the setup wizard runs. Updates come with your system's.</p>
       <div class="dlbtns" id="dl-linux"></div>
-      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt.</p>
+      <p class="nixnote">Gentoo and GoboLinux: no package for them, so run <code>curl -fsSL https://gurtproject.org/install.sh | sh</code>. gurt uses Portage, or GoboLinux's InstallPackage and Compile, for deps, updates and your distro's own apps. On AerynOS, GURTSetupWizard.stone goes in through moss, and the apps gurt installs live in /opt/gurt. NixOS: the same one-liner; apps come from nixpkgs first, and AppImages run through appimage-run.</p>
     </section>
   </div>
   <aside class="getbox" id="other-os" aria-labelledby="get-h">
@@ -467,7 +467,7 @@ footer.site .cicada{color:#e7e7ea}
       <a class="frow" href="https://github.com/clrealy/GURT#convert-packages-gurt-convert-"><b>Convert anything</b><span>A .deb into an .rpm, an AppImage into a pacman package, a folder into a signed repo. Every file comes out signed.</span><i>gurt convert →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#trust--safety-"><b>Safe by default</b><span>Signatures get checked, build scripts get a sus check before anything runs, btrfs systems get a snapshot before big upgrades.</span><i>trust + safety →</i></a>
       <a class="frow" href="https://github.com/clrealy/GURT#oops-buttons-undo-rollback-hold-exportimport-"><b>Oops buttons</b><span>Undo, roll back an update, hold a version, see your history, and take your whole app list to a new PC.</span><i>undo + rollback →</i></a>
-      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS and ChromeOS included) Windows (apps in WSL, GURT's app as a Windows program), macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps), and the BSDs (pkg, pkg_add, pkgin, and Linux apps through FreeBSD's Linux layer). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
+      <a class="frow" href="#get"><b>Runs everywhere</b><span>Every Linux distro (Gentoo, GoboLinux, AerynOS, NixOS and ChromeOS included) Windows (apps in WSL, GURT's app as a Windows program), macOS (Homebrew and the App Store, and Grape: Linux apps built from source as native Mac apps), and the BSDs (pkg, pkg_add, pkgin, and Linux apps through FreeBSD's Linux layer). Android apps through Waydroid or your Chromebook's own Android.</span><i>download →</i></a>
     </div>
   </div>
 </section>

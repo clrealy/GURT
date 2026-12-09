@@ -27,7 +27,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), Windows (in WSL), and natively on macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), Windows (in WSL), and natively on macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
 
 ## Sources
 
@@ -298,6 +298,18 @@ gurt runs on the BSDs too, with each one's own package manager: **pkg** on FreeB
 - **GURT's app** gets built on your BSD the first time you run `gurt gui` (it needs Rust: `pkg install rust`, `pkg_add rust`, `pkgin install rust`).
 - Under the hood: gurt runs on pkg's bash with GNU's tools from your BSD's packages (they're called `gsed`, `gtar`… there, so gurt links the plain names in `~/.cache/gurt/gnubin`), and `uname -m` says `x86_64` / `aarch64` like Linux, so Linux repos hand gurt the right packages.
 
+### NixOS ❄️
+
+NixOS has no `/usr/lib` and no `/lib64/ld-linux…`, so other distros' programs don't run on it as they are. gurt works with that:
+
+- **nixpkgs first.** `gurt install firefox` (any Main GURT app) gets nixpkgs' package into your nix profile, as you, no sudo, and `gurt list` / `remove` / `upgrade` handle it like everything else. A recipe can name its nixpkgs package with `native_nixos=` (or `native=no`). `nix/<attr>` picks any nixpkgs package.
+- **AppImages run through `appimage-run`** (nixpkgs' runner, which gives an AppImage the normal distro layout it expects). gurt gets appimage-run into your profile the first time, so `gurt install ./Some.AppImage`, `appimage/…` and `gh/…` apps (which prefer the AppImage on NixOS) just run. No config change, no rebuild.
+- **Flatpak, boxes and Waydroid** need a system service, so gurt tells you the line to add to `/etc/nixos/configuration.nix` (`services.flatpak.enable = true;` and so on) and to run `sudo nixos-rebuild switch`.
+- **Other distros' packages** (`apt/`, `aur/`, `.deb`…) are refused for now, with a pointer to nixpkgs, AppImages or Flathub. A Linux layout of gurt's own for them is coming.
+- **`gurt upgrade`** runs `nixos-rebuild switch --upgrade` (or `nix flake update` + `nixos-rebuild switch` when `/etc/nixos/flake.nix` is there), then your nix profile and everything gurt installed.
+- **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too.
+- What gurt installs outside nixpkgs lives in `/usr/local`, which NixOS doesn't look in by itself: install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
+
 ### Linux From Scratch 🐧
 
 LFS has no package manager on purpose, so gurt fills in: it spots LFS (`/etc/lfs-release`) and handles deps itself.
@@ -417,6 +429,7 @@ gurt isn't just an installer: `gurt upgrade` updates **everything**. First your 
 | Gentoo | `emerge --sync` + `emerge -uDN @world` |
 | GoboLinux | `UpdateRecipes`, then `InstallPackage` / `Compile` for what `SuggestUpdates` lists |
 | AerynOS | `moss sync --update` (a new state you can boot back to) |
+| NixOS | `nixos-rebuild switch --upgrade` (flakes: `nix flake update` + `nixos-rebuild switch`), a new generation you can boot back to |
 | FreeBSD, GhostBSD, DragonFly | `freebsd-update fetch install` (FreeBSD releases) + `pkg upgrade` |
 | OpenBSD | `syspatch` + `fw_update` + `pkg_add -u` |
 | NetBSD | `pkgin update` + `pkgin full-upgrade` |
