@@ -13,6 +13,13 @@ cat > "$t/bin/nix" <<EOF
 #!/bin/sh
 # a pretend nix: nixpkgs has jq and appimage-run, \`profile add\` puts a command in the pretend profile
 echo "nix \$*" >> "$t/nix.log"
+case " \$* " in *" build "*)   # nix build --out-link L nixpkgs#attr: a pretend store path (glibc.out has the loader)
+  while [ \$# -gt 0 ]; do case \$1 in --out-link) link=\$2; shift ;; nixpkgs\#*) attr=\${1#nixpkgs#} ;; esac; shift; done
+  st="$t/store/\$attr"; mkdir -p "\$st/lib" "\$st/bin"
+  [ "\$attr" = glibc.out ] && : > "\$st/lib/ld-linux-x86-64.so.2"
+  [ "\$attr" = patchelf.out ] && cp "$t/bin/patchelf.fake" "\$st/bin/patchelf"
+  ln -sfn "\$st" "\$link"; exit 0 ;;
+esac
 for a; do case \$a in
   *currentSystem*) echo x86_64-linux; exit 0 ;;
   *'"jq"'*) printf '1.8.1\tfree\tLightweight and flexible command-line JSON processor'; exit 0 ;;
@@ -23,6 +30,15 @@ esac; done
 exit 0
 EOF
 printf '#!/bin/sh\nexit 1\n' > "$t/bin/nix-instantiate"   # no channels: the flake registry's nixpkgs
+cat > "$t/bin/patchelf.fake" <<'EOF2'
+#!/bin/sh
+# a pretend patchelf: writes the interpreter it was given into the file itself (so it moves with it)
+case $1 in
+  --print-interpreter) i=$(sed -n 's/^#interp://p' "$2" | tail -n1); [ -n "$i" ] && echo "$i" ;;
+  --set-interpreter) i=$2; shift 2; while [ $# -gt 1 ]; do shift; done; echo "#interp:$i" >> "$1" ;;
+esac
+EOF2
+chmod 755 "$t/bin/patchelf.fake"
 cat > "$t/bin/appimage-run.real" <<EOF
 #!/bin/sh
 # a pretend appimage-run: -x <dir> <file> unpacks (a menu entry + an icon), anything else "runs" it
@@ -53,6 +69,16 @@ grep -q 'nixpkgs#appimage-run' "$t/nix.log" || fail "appimage-run didn't come fr
 w=$(find "$t/root" -path '*/bin/*' -name 'fake*' -type f | head -n1)
 [[ -n $w ]] && grep -q '^exec appimage-run ' "$w" || fail "the AppImage's command doesn't go through appimage-run ($w)"
 [[ -n $(find "$t/root" -name 'gurt-*.desktop') ]] || fail "the AppImage has no menu entry"
+[[ -n $(find "$t/root/opt/gurt" -name '*.AppImage') && -z $(find "$t/root/usr" -name '*.AppImage' 2>/dev/null) ]] ||
+  fail "the AppImage isn't in /opt/gurt (appimage-run puts its own /usr over the real one, so it'd vanish)"
+grep -q '^exec appimage-run "/opt/gurt/' "$w" || fail "the AppImage's command doesn't point into /opt/gurt"
+
+# GURT's app: a copy with nixpkgs' loader (glibc.out's ld-linux) patched in, and that loader really exists
+printf '#!/bin/sh\necho gurt-app\n' > "$t/gurt-app-x86_64"; chmod 755 "$t/gurt-app-x86_64"
+a=$(GURT_APP="$t/gurt-app-x86_64" "$gurt" __app-path)
+i=$(sed -n 's/^#interp://p' "$a" | tail -n1)
+[[ $i == "$t"/store/glibc.out/lib/ld-linux-* && -e $i ]] || fail "the patched app's loader is '$i' (it has to be glibc.out's ld-linux, and exist)"
+grep -q 'nixpkgs#libx11.out' "$t/nix.log" || fail "the app's X11 library didn't come from nixpkgs' libx11"
 
 # what doesn't run on NixOS says so (and installs nothing)
 for spec in apt/hello aur/yay; do

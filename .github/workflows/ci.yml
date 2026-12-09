@@ -543,8 +543,8 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/appimagetool.AppImage" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x "$RUNNER_TEMP/appimagetool.AppImage"
           ./gurt -y install "$RUNNER_TEMP/appimagetool.AppImage"
-          grep -q '^exec appimage-run ' /usr/local/bin/appimagetool
-          PATH="$HOME/.nix-profile/bin:$PATH" appimagetool --version
+          grep -q '^exec appimage-run ' /opt/gurt/bin/appimagetool   # NixOS: /opt/gurt (appimage-run hides /usr/local)
+          PATH="$HOME/.nix-profile/bin:/opt/gurt/bin:$PATH" appimagetool --version
           chmod +x dist-app/gurt-app-x86_64
           p=$(GURT_APP="$PWD/dist-app/gurt-app-x86_64" ./gurt __app-path)
           readelf -l "$p" | grep -q 'interpreter: /nix/store/'
