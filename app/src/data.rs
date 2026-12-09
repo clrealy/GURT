@@ -253,9 +253,10 @@ impl State {
     /// a source that works here: the BSDs have no Flatpak, Snap, Homebrew, nix or AppImages, and only
     /// FreeBSD (its Linux layer) runs the Linux distros' programs
     pub fn src_ok(&self, src: &str) -> bool {
-        // NixOS: other distros' packages, snaps and Homebrew don't run there (nixpkgs, AppImages, Flathub, gh/ … do)
+        // NixOS: snaps, Homebrew, AUR builds and Gentoo don't run there. other distros' apps go in a Pond (gurt's own
+        // little Linux per distro, in /var/lib/pond), nixpkgs, AppImages, Flathub, gh/ … run as they are
         if self.nixos {
-            return !matches!(src, "aur" | "apt" | "dnf" | "zypper" | "pacman" | "xbps" | "eopkg" | "apk" | "gentoo" | "snap" | "brew");
+            return !matches!(src, "aur" | "gentoo" | "snap" | "brew");
         }
         if self.bsd.is_empty() {
             return true;

@@ -549,7 +549,22 @@ jobs:
           p=$(GURT_APP="$PWD/dist-app/gurt-app-x86_64" ./gurt __app-path)
           readelf -l "$p" | grep -q 'interpreter: /nix/store/'
           "$p" --version
-          ./gurt -y install apt/hello && exit 1 || echo "another distro's package: refused, like it should be"
+      - name: Pond — a Fedora app on NixOS, with Fedora's own glibc and libraries
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true   # bubblewrap
+          printf 'NAME=NixOS\nID=nixos\n' > "$RUNNER_TEMP/os-release"; export NIXOS_OS_RELEASE="$RUNNER_TEMP/os-release"
+          ./gurt -y install dnf/hello                            # NixOS: other distros' apps go in a Pond by themselves
+          test -f /var/lib/pond/dnf/.pond
+          test -x /var/lib/pond/dnf/usr/lib64/libc.so.6         # Fedora's glibc, in the Pond
+          grep -q ' pond run dnf ' /opt/gurt/bin/hello
+          /opt/gurt/bin/hello | tee h.txt; grep -qx 'Hello, world!' h.txt
+          ./gurt pond list | tee p.txt; grep -q 'dnf/hello' p.txt
+          echo 'echo "$BASH_VERSION $MACHTYPE"; ls -d "$HOME"' | ./gurt pond run fedora bash -s | tee o.txt
+          grep -q 'redhat-linux' o.txt; grep -qx "$HOME" o.txt   # Fedora's bash inside, your home outside
+          if ./gurt -y install aur/hello 2>&1; then echo "::error::an aur/ build on NixOS"; exit 1; fi
+          ./gurt -y remove dnf/hello
+          test ! -e /opt/gurt/bin/hello; test ! -e /var/lib/pond/dnf/usr/bin/hello
+          ./gurt -y pond remove fedora; test ! -e /var/lib/pond/dnf
 
   # nix/ for real (nixpkgs on a normal distro)
   nix:

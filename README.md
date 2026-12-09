@@ -305,10 +305,19 @@ NixOS has no `/usr/lib` and no `/lib64/ld-linux…`, so other distros' programs 
 - **nixpkgs first.** `gurt install firefox` (any Main GURT app) gets nixpkgs' package into your nix profile, as you, no sudo, and `gurt list` / `remove` / `upgrade` handle it like everything else. A recipe can name its nixpkgs package with `native_nixos=` (or `native=no`). `nix/<attr>` picks any nixpkgs package.
 - **AppImages run through `appimage-run`** (nixpkgs' runner, which gives an AppImage the normal distro layout it expects). gurt gets appimage-run into your profile the first time, so `gurt install ./Some.AppImage`, `appimage/…` and `gh/…` apps (which prefer the AppImage on NixOS) just run. No config change, no rebuild.
 - **Flatpak, boxes and Waydroid** need a system service, so gurt tells you the line to add to `/etc/nixos/configuration.nix` (`services.flatpak.enable = true;` and so on) and to run `sudo nixos-rebuild switch`.
-- **Other distros' packages** (`apt/`, `aur/`, `.deb`…) are refused for now, with a pointer to nixpkgs, AppImages or Flathub. A Linux layout of gurt's own for them is coming.
+- **Other distros' apps go in a [Pond](#pond--a-little-linux-for-other-distros-apps) 🦆** by themselves: `gurt install dnf/<app>` on NixOS just works, with Fedora's own libraries. `aur/` builds and loose `.deb` / `.rpm` files can't go there yet.
 - **`gurt upgrade`** runs `nixos-rebuild switch --upgrade` (or `nix flake update` + `nixos-rebuild switch` when `/etc/nixos/flake.nix` is there), then your nix profile and everything gurt installed.
 - **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
 - gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
+
+### Pond 🦆: a little Linux for other distros' apps
+
+A Pond is a whole distro's userland in a folder, `/var/lib/pond/<source>` (`dnf` is Fedora, `apt` Debian/Ubuntu, `pacman` Arch, `zypper` openSUSE, `xbps` Void, `apk` Alpine, `eopkg` Solus). Not a VM and not a container you log into: an app in a Pond gets **everything it needs from that distro** (glibc too), and **everything else is yours**: your home folder, other disks, your screen (Wayland / X11), sound, the GPU, the network, your fonts and your language. It's in your app menu and on your PATH like any other app.
+
+- On NixOS it's automatic: `gurt install dnf/hello` puts Fedora's `hello` in the Fedora Pond.
+- Anywhere else, ask for it: `gurt install --pond dnf/<app>`. A Pond never touches your distro's files, so a Fedora app's libraries can't fight your Arch ones. Once an app is in a Pond, its updates go there too.
+- `gurt pond` lists your Ponds and their apps, `gurt pond shell fedora` opens a shell in one (its programs, your files), `gurt pond run fedora <command>` runs one thing, `gurt pond remove fedora` deletes a whole Pond. `gurt remove <app>` takes an app out of its Pond, `gurt upgrade` updates what's inside every Pond.
+- Each Pond starts with that distro's shell, basic commands, a font and certificates (apps' launch scripts and HTTPS need them). Apps run through bubblewrap (gurt gets it from your distro, or nixpkgs on NixOS), as you, with no extra rights.
 
 ### Linux From Scratch 🐧
 
