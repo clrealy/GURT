@@ -315,8 +315,13 @@ inputs.gurt.inputs.nixpkgs.follows = "nixpkgs";
 
 # in nixosSystem { modules = [ … ]; }
 gurt.nixosModules.default
-{ programs.gurt.enable = true; }   # programs.gurt.flatpak = false; skips turning Flatpak on
+{
+  programs.gurt.enable = true;      # programs.gurt.flatpak = false; skips turning Flatpak on
+  programs.gurt.apps = [ "sober" "discord" "apt/htop" "aur/yay" ];
+}
 ```
+
+`programs.gurt.apps` is your app list, kept by gurt: `nixos-rebuild switch` installs what's new on it and **removes what you took off it** (anything `gurt install` takes: Main GURT names, `apt/`, `dnf/`, `aur/`, `flatpak/`, `gh/` …). They're system-wide (Flatpak's system installation, gurt's own nix profile in `/nix/var/nix/profiles/gurt`, `/opt/gurt`, the Ponds), installed right after the switch by the `gurt-apps` service (`journalctl -u gurt-apps`). Apps you installed yourself stay yours until you list them; a listed app can only leave through the list (`gurt remove` tells you so). `gurt upgrade` updates them with everything else.
 
 Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts `/opt/gurt` on your PATH and app menu and turns on Flatpak (for Flathub apps). Updates come with `nix flake update` + `nixos-rebuild switch` (`gurt self-update` says so). Without a NixOS config: `nix profile install github:clrealy/GURT`, or try it with `nix run github:clrealy/GURT -- search firefox`. It's a flake for any distro with Nix, and macOS too (gurt itself; GURT's app is Linux-only there). On a distro other than NixOS, `gurt gui` uses the release's app (Nix's own looks for graphics drivers where NixOS keeps them).
 

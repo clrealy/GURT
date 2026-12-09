@@ -313,6 +313,7 @@ fi
 SOFT_FAIL=0   # icontd: a problem gurt normally only warns about still makes the exit code non-zero
 # Flathub apps go into your own account (--user). icontd's app runs gurt as root (pkexec): there they're system-wide
 FP_SCOPE=--user; $ICONTD && (( EUID == 0 )) && FP_SCOPE=--system
+[[ ${GURT_FP_SCOPE:-} == --system || ${GURT_FP_SCOPE:-} == --user ]] && FP_SCOPE=$GURT_FP_SCOPE   # programs.gurt.apps: --system
 soft_fail() { warn "$1"; SOFT_FAIL=1; }
 GOBO_PROGRAMS=${GOBO_PROGRAMS:-/Programs}   # 🐟 GoboLinux (more about it next to Gentoo's helpers)
 is_gobo() { [[ -f ${GOBO_VERSION_FILE:-/System/Settings/GoboLinuxVersion} ]]; }
@@ -506,7 +507,9 @@ gentoo_split() { # category/name-version → "name<TAB>version"
 
 # ── ❄️ nix/: nixpkgs as a source, on any distro that has nix. installs go into your own nix profile, as you, no sudo ──
 NIXF=(nix --extra-experimental-features 'nix-command flakes')
-nix_newstyle() { [[ -e $HOME/.nix-profile/manifest.json ]]; }   # a `nix profile` profile: nix-env can't touch it
+nix_newstyle() { [[ -n ${GURT_NIX_PROFILE:-} || -e $HOME/.nix-profile/manifest.json ]]; }   # a `nix profile` profile: nix-env can't touch it
+NIXP=(); [[ -n ${GURT_NIX_PROFILE:-} ]] && NIXP=(--profile "$GURT_NIX_PROFILE")   # programs.gurt.apps: the system-wide gurt profile
+GURT_SYS_NIX_PROFILE=/nix/var/nix/profiles/gurt
 nix_channels() { nix-instantiate --find-file nixpkgs >/dev/null 2>&1; }
 nix_pkgs() { # the nix expression for nixpkgs: your channel, else the flake registry's nixpkgs
   # shellcheck disable=SC2016
@@ -525,24 +528,24 @@ nix_install() { # attrs… → your profile (whichever kind it is: nix profile, 
   local a args=()
   if nix_newstyle || { [[ ! -e $HOME/.nix-profile ]] && ! nix_channels; }; then
     for a; do args+=("nixpkgs#$a"); done
-    "${NIXF[@]}" profile add "${args[@]}" 2>/dev/null || "${NIXF[@]}" profile install "${args[@]}"   # add: nix 2.29+
+    "${NIXF[@]}" profile add "${NIXP[@]}" "${args[@]}" 2>/dev/null || "${NIXF[@]}" profile install "${NIXP[@]}" "${args[@]}"   # add: nix 2.29+
   elif nix_channels; then nix-env -f '<nixpkgs>' -iA "$@"
   else nix-env -I nixpkgs=flake:nixpkgs -f '<nixpkgs>' -iA "$@"; fi   # a nix-env profile but no channel: the registry's nixpkgs
 }
 nix_remove() { # attr
   local a=$1
   if nix_newstyle; then
-    "${NIXF[@]}" profile remove "$a" 2>/dev/null || "${NIXF[@]}" profile remove "legacyPackages.$(nix_system).$a"
+    "${NIXF[@]}" profile remove "${NIXP[@]}" "$a" 2>/dev/null || "${NIXF[@]}" profile remove "${NIXP[@]}" "legacyPackages.$(nix_system).$a"
   else nix-env -e "${a##*.}"; fi
 }
 nix_has() { # attr or command → in your nix profile (or on PATH) already?
   command -v "$1" >/dev/null 2>&1 && return 0
-  if nix_newstyle; then "${NIXF[@]}" profile list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -qE "^Name: +$(re_esc "$1")\$|[.#]$(re_esc "$1")\$"
+  if nix_newstyle; then "${NIXF[@]}" profile list "${NIXP[@]}" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -qE "^Name: +$(re_esc "$1")\$|[.#]$(re_esc "$1")\$"
   else nix-env -q 2>/dev/null | grep -qE "^$(re_esc "$1")-[0-9]"; fi
 }
 nix_system() { "${NIXF[@]}" eval --raw --impure --expr builtins.currentSystem 2>/dev/null || echo "$(uname -m)-linux"; }
 nix_upgrade_profile() {
-  if nix_newstyle; then "${NIXF[@]}" profile upgrade --all 2>/dev/null || "${NIXF[@]}" profile upgrade '.*'
+  if nix_newstyle; then "${NIXF[@]}" profile upgrade "${NIXP[@]}" --all 2>/dev/null || "${NIXF[@]}" profile upgrade "${NIXP[@]}" '.*'
   else nix-channel --update >/dev/null 2>&1 || true; nix-env -u; fi
 }
 nix_pkg_install() { # attr reason → nix/<attr>, tracked like everything else gurt installs
@@ -1651,6 +1654,9 @@ remove_pkg() {
   local key name o v pond
   key=$(resolve_key "$1") || die "$1 isn't installed"
   name=${key#*:}; v=$(inst_ver "$key" 2>/dev/null) || v=""
+  if [[ -z ${DECLARING:-} && -s $DECLARED ]] && cut -f2 "$DECLARED" | grep -qxF "$key"; then
+    die "$(pretty "$key") comes from programs.gurt.apps in your NixOS config ❄️ take $(awk -F'\t' -v k="$key" '$2 == k { print "\"" $1 "\""; exit }' "$DECLARED") out of that list and run sudo nixos-rebuild switch: it goes then"
+  fi
   pond=$(info_get "$DB/$key/info" pond 2>/dev/null) || pond=""
   if [[ -n $pond && -z $POND ]]; then   # 🦆 in a Pond: its launchers off your system, then it out of the Pond
     ( remove_pkg_files "$key" ) || return 1
@@ -2474,6 +2480,60 @@ pond_export() { # src name reason [key-src] → on your system: a command for ea
   INSTALL_QUIET=1 install_file "$BUILT_PKG" "$reason"
   if [[ -x $GURT_PREFIX/bin/$name ]]; then msg2 "🦆 $name runs from the Pond: it's in your app menu (if it has a window), or run: $name"
   else msg2 "🦆 $name is in the Pond: its menu entry is in your app menu, or: gurt pond run $src <command>"; fi
+}
+# ❄️ programs.gurt.apps (nix/module.nix): the NixOS config lists apps, gurt makes it so. what the list installed is
+# remembered (spec → db key), so an app taken off the list gets removed. apps you installed yourself stay yours until you list them
+DECLARED="$R/var/lib/gurt/declared"
+declare_keys() { find "$DB" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | LC_ALL=C sort; }
+declare_find() { # spec → the installed package it is, when it was there before the list asked for it
+  local spec=$1 src name k
+  if [[ $spec == */* ]]; then src=$(norm_src "${spec%%/*}"); name=${spec#*/}; k=$(pkey "$src" "$name"); is_installed "$k" && { echo "$k"; return 0; }; return 1; fi
+  is_installed "$spec" && { echo "$spec"; return 0; }
+  for k in $(declare_keys); do [[ $(recipe_of "$k" 2>/dev/null) == "$spec" ]] && { echo "$k"; return 0; }; done
+  return 1
+}
+cmd_declare() { # listfile → install what it lists, remove what the list installed before and doesn't list anymore
+  local list=${1:?usage: gurt __declare <file with one app per line>} spec key k st want=() rows=() out=() bad=0 before after
+  local -A wanted=() kept=()
+  [[ -r $list ]] || die "can't read $list"
+  while IFS= read -r spec; do spec=${spec%%#*}; spec=${spec//[[:space:]]/}; [[ -n $spec && -z ${wanted[$spec]:-} ]] && { want+=("$spec"); wanted[$spec]=1; }; done < "$list"
+  [[ -f $DECLARED ]] && mapfile -t rows < "$DECLARED"
+  export DECLARING=1; NOCONFIRM=true
+  local fl=(-y); $POND_WANT && fl+=(--pond)
+  # 1) off the list: out (unless another entry still on it is the same package: roblox and sober)
+  local -A keep_key=()
+  for st in "${rows[@]}"; do spec=${st%%$'\t'*}; [[ -n ${wanted[$spec]:-} ]] && keep_key[${st#*$'\t'}]=1; done
+  for st in "${rows[@]}"; do
+    spec=${st%%$'\t'*}; key=${st#*$'\t'}
+    if [[ -n ${wanted[$spec]:-} ]]; then is_installed "$key" && { out+=("$st"); kept[$spec]=$key; }; continue; fi
+    [[ -n ${keep_key[$key]:-} ]] && continue
+    if is_installed "$key"; then
+      msg "$spec isn't in programs.gurt.apps anymore: removing $(pretty "$key") 🗑️"
+      ( remove_pkg "$key" ) || { warn "couldn't remove $(pretty "$key")"; out+=("$st"); bad=1; }
+    fi
+  done
+  # 2) on the list: in
+  for spec in "${want[@]}"; do
+    [[ -n ${kept[$spec]:-} ]] && continue
+    before=$(declare_keys)
+    if key=$(declare_find "$spec"); then
+      msg2 "$spec is installed already ($(pretty "$key")): programs.gurt.apps looks after it from now on"
+    else
+      msg "programs.gurt.apps: installing $spec"
+      # (its own gurt: one app failing can't take the rest down, and shellcheck stays sane)
+      if ! "$(readlink -f "$0")" "${fl[@]}" install "$spec"; then warn "couldn't install $spec"; bad=1; continue; fi
+      after=$(declare_keys); key=""
+      for k in $(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after")); do
+        [[ $(cat "$DB/$k/reason" 2>/dev/null) == explicit ]] && { key=$k; break; }
+      done
+      [[ -n $key ]] || key=$(declare_find "$spec") || { warn "$spec installed, but gurt can't tell which package it is: taking it off the list won't remove it"; continue; }
+    fi
+    out+=("$spec"$'\t'"$key")
+  done
+  asroot mkdir -p "${DECLARED%/*}"
+  if (( ${#out[@]} )); then printf '%s\n' "${out[@]}" | asroot tee "$DECLARED" >/dev/null; else asroot rm -f "$DECLARED"; fi
+  (( bad == 0 )) || die "programs.gurt.apps: not everything worked (scroll up)"
+  msg "programs.gurt.apps: ${#want[@]} app(s), all there ✅"
 }
 pond_upgrade() { # → what's inside each Pond, to that distro's newest (the apps themselves: gurt upgrade, like any other)
   local root src k
@@ -8382,6 +8442,15 @@ upgrade_containers() {   # flatpak + snap update their own apps
   d=("$DB"/nix:*/);     if (( ${#d[@]} )) && command -v nix >/dev/null; then msg "updating your nix profile ❄️"; nix_upgrade_profile || soft_fail "your nix profile update had problems"; fi
   d=("$DB"/brew:*/);    if (( ${#d[@]} )) && b=$(brew_find); then msg "updating Homebrew's apps"; "$b" update && "$b" upgrade || soft_fail "brew upgrade had problems"; fi
   [[ -d $POND_DIR ]] && pond_upgrade
+  if [[ -s $DECLARED && -n ${GURT_NIXOS_MODULE:-} ]]; then   # ❄️ programs.gurt.apps' apps are system-wide
+    if command -v flatpak >/dev/null && [[ -n $(flatpak list --system --app --columns=application 2>/dev/null) ]]; then
+      msg "updating system-wide flatpaks (programs.gurt.apps)"; asroot flatpak update --system -y --noninteractive || soft_fail "flatpak update had problems"
+    fi
+    if [[ -e $GURT_SYS_NIX_PROFILE ]]; then
+      msg "updating gurt's system-wide nix profile (programs.gurt.apps) ❄️"
+      asroot "$(command -v nix)" --extra-experimental-features 'nix-command flakes' profile upgrade --profile "$GURT_SYS_NIX_PROFILE" --all || soft_fail "the nix profile update had problems"
+    fi
+  fi
   local s; for s in apt dnf zypper pacman xbps; do
     d=("$DB"/box-"$s":*/)
     if (( ${#d[@]} )) && command -v distrobox >/dev/null; then
@@ -10530,6 +10599,7 @@ main() {
     hotwyr|hook)       cmd_hook "$@" ;;
     __pmhook)          cmd_pmhook "$@" ;;
     __cnf)             cmd_cnf "$@" ;;
+    __declare)         cmd_declare "$@" ;;
     __pond-build)      [[ -n ${GURT_POND:-} && $# -eq 3 ]] || die "that's for gurt itself, inside a Pond"   # pond_build
                        GURT_SRC=aur WANT_PKG=$3 build_pkg "$1" "$2"; printf '%s\n' "$BUILT_PKG" > "$2/.pond-built" ;;
     snapshots|snaps)   cmd_snapshots ;;

@@ -109,4 +109,14 @@ if ! command -v flatpak >/dev/null; then
   if "$gurt" -y install flatpak/org.gnome.Boxes 2>"$t/err.txt"; then fail "flatpak/ worked without Flatpak"; fi
   grep -q 'services.flatpak.enable = true;' "$t/err.txt" || { cat "$t/err.txt"; fail "flatpak/ didn't name the config line"; }
 fi
+# programs.gurt.apps (the flake's module runs gurt __declare): jq is installed already, so the list adopts it;
+# then the list owns it (gurt remove points at the config), and taking it off the list removes it
+printf 'jq\n# comment\n' > "$t/apps"
+"$gurt" -y __declare "$t/apps" > "$t/out.txt" 2>&1 || { cat "$t/out.txt"; fail "__declare failed"; }
+grep -q $'^jq\tnix:jq$' "$t/root/var/lib/gurt/declared" || { cat "$t/root/var/lib/gurt/declared" "$t/out.txt"; fail "__declare didn't remember jq"; }
+if "$gurt" -y remove nix/jq 2>"$t/err.txt"; then fail "gurt remove took an app programs.gurt.apps lists"; fi
+grep -q 'programs.gurt.apps' "$t/err.txt" || { cat "$t/err.txt"; fail "the refusal didn't name programs.gurt.apps"; }
+: > "$t/apps"; "$gurt" -y __declare "$t/apps" > "$t/out.txt" 2>&1 || { cat "$t/out.txt"; fail "__declare (empty) failed"; }
+grep -q "jq isn't in programs.gurt.apps anymore" "$t/out.txt" || { cat "$t/out.txt"; fail "jq wasn't removed"; }
+[[ ! -e $t/root/var/lib/gurt/declared && ! -d $t/root/var/lib/gurt/local/nix:jq ]] || fail "jq (or the list's record) stayed"
 echo "NixOS: nixpkgs first, AppImages through appimage-run, other distros in a Pond, the rest says why ✅ ($t)"

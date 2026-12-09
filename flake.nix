@@ -48,6 +48,7 @@
               inherit system;
               modules = [ self.nixosModules.default {
                 programs.gurt.enable = true;
+                programs.gurt.apps = [ "sober" "apt/htop" ];
                 boot.loader.grub.enable = false;
                 fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
                 system.stateVersion = lib.trivial.release;
@@ -59,6 +60,9 @@
             test ${lib.boolToString c.services.flatpak.enable} = true
             test ${c.environment.sessionVariables.GURT_NIXOS_MODULE} = 1
             case ${lib.escapeShellArg c.environment.extraInit} in *"/opt/gurt/bin"*) ;; *) exit 1 ;; esac
+            case ${lib.escapeShellArg c.systemd.services.gurt-apps.serviceConfig.ExecStart} in *"__declare /nix/store/"*) ;; *) exit 1 ;; esac
+            grep -qx sober ${builtins.head (builtins.match ".*__declare (/nix/store/[^ ]+).*" c.systemd.services.gurt-apps.serviceConfig.ExecStart)}
+            test ${c.systemd.services.gurt-apps.environment.GURT_FP_SCOPE} = --system
             touch $out
           '';
           # it starts, knows its version and finds its maps + app next to it
