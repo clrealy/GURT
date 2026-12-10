@@ -1,0 +1,134 @@
+name: bell-build
+# Bell's repo. builds the bell/ recipes that aren't released yet, signs each with GURT's release key (the
+# GURT_SIGNING_KEY secret, like sys/), releases it (tag bell-<name>-<ver>-<rel>, prerelease, never "latest") with its
+# line for the package list (<file>.row), then rebuilds the signed package lists on the bell-repo release:
+#   bell-x86_64.tsv  bell-aarch64.tsv  bell-any.tsv  (+ .sig)   ← gurt on Bell reads these (sync_bell)
+# bootstrap: packages build on the CI runner, whose glibc is older than sys/glibc (so they run on Bell), until
+# Bell's own build root (sys/ + its toolchain) takes over.
+on:
+  push:
+    branches: [main]
+    paths: ["bell/**", ".github/workflows/bell-build.yml", "tools/bell-row.sh"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: { group: bell-build, cancel-in-progress: false }
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: plan
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          rows=()
+          for d in bell/*/; do
+            [ -f "$d/GURTBUILD" ] || continue
+            r=$(basename "$d")
+            info=$(GURT_SRC=bell ./gurt srcinfo "$d")
+            n=$(sed -n 's/^pkgname = //p' <<<"$info"); ver=$(sed -n 's/^pkgver = //p' <<<"$info"); rel=$(sed -n 's/^pkgrel = //p' <<<"$info")
+            [ "$ver" = 0 ] && { echo "bell/$r: not pinned yet, skipping"; continue; }
+            tag="bell-$n-$ver-$rel"
+            have=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[].name' 2>/dev/null || true)
+            arches="x86_64 aarch64"; grep -qx 'arch = any' <<<"$info" && arches=any
+            for a in $arches; do
+              if grep -qxF "$n-$ver-$rel-$a.gurt.row" <<<"$have"; then echo "$tag ($a) is out already"; continue; fi
+              runner=ubuntu-24.04; [ $a = aarch64 ] && runner=ubuntu-24.04-arm
+              rows+=("{\"recipe\":\"$r\",\"name\":\"$n\",\"ver\":\"$ver\",\"rel\":\"$rel\",\"arch\":\"$a\",\"runner\":\"$runner\"}")
+            done
+          done
+          m=$(IFS=,; echo "[${rows[*]}]")
+          echo "to build: $m"
+          echo "matrix={\"include\":$m}" >> "$GITHUB_OUTPUT"
+          echo "any=$([ ${#rows[@]} -gt 0 ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.any == 'yes'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.name }} ${{ matrix.ver }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+      - name: build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential meson ninja-build cmake pkg-config python3 gpgv xz-utils zstd
+      - name: build bell/${{ matrix.recipe }}
+        env: { GURT_SRC: bell, GURT_NO_WIZARD: "1" }
+        run: |
+          mkdir -p out
+          ./gurt build "bell/${{ matrix.recipe }}" out
+          f="out/${{ matrix.name }}-${{ matrix.ver }}-${{ matrix.rel }}-${{ matrix.arch }}.gurt"
+          [ -f "$f" ] || { echo "::error::expected $f"; ls out; exit 1; }
+          tools/bell-row.sh "$f" "https://github.com/$GITHUB_REPOSITORY/releases/download/bell-${{ matrix.name }}-${{ matrix.ver }}-${{ matrix.rel }}" > "$f.row"
+          cat "$f.row"
+      - name: sign it
+        env: { KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
+        run: |
+          [ -n "$KEY" ] || { echo "::warning::no GURT_SIGNING_KEY secret: built, but nothing gets released"; exit 0; }
+          mkdir -p "$HOME/.local/share/gurt" && echo "$KEY" | base64 -d | tar xzf - -C "$HOME/.local/share/gurt"
+          chmod -R go-rwx "$HOME/.local/share/gurt/signing"
+          for f in out/*.gurt; do
+            gpg --homedir "$HOME/.local/share/gurt/signing/gnupg" --batch --pinentry-mode loopback --passphrase '' --detach-sign -o "$f.sig" "$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bell-${{ matrix.name }}-${{ matrix.ver }}-${{ matrix.rel }}-${{ matrix.arch }}
+          path: out/*
+          retention-days: 7
+
+  release:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { path: built, pattern: "bell-*" }
+      - name: release what got built + signed
+        run: |
+          [ -n "$KEY" ] || { echo "::warning::no GURT_SIGNING_KEY secret, so no releases"; exit 0; }
+          for d in built/*/; do
+            ls "$d"/*.sig >/dev/null 2>&1 || continue
+            tag=$(basename "$d"); tag=${tag%-x86_64}; tag=${tag%-aarch64}; tag=${tag%-any}
+            gh release view "$tag" >/dev/null 2>&1 ||
+              gh release create "$tag" --prerelease --latest=false --title "$tag" \
+                --notes "Bell's ${tag#bell-}, built from bell/ and signed with GURT's release key (sys/release-key.gpg). On Bell: gurt install bell/${tag#bell-}"
+            gh release upload "$tag" --clobber "$d"/*
+          done
+
+  # the package lists: every bell-* release's .row lines, newest version of each package, signed
+  index:
+    needs: [plan, release]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
+    steps:
+      - name: bell-<arch>.tsv on the bell-repo release
+        run: |
+          [ -n "$KEY" ] || { echo "::warning::no GURT_SIGNING_KEY secret, so no package lists"; exit 0; }
+          mkdir -p rows lists
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | grep '^bell-' | grep -vx bell-repo |
+            while read -r tag; do gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '*.row' -D "rows/$tag" 2>/dev/null || true; done
+          for a in x86_64 aarch64 any; do
+            cat rows/*/*-"$a".gurt.row 2>/dev/null | sort -t$'\t' -k1,1 -k2,2V | awk -F'\t' '{ last[$1] = $0 } END { for (n in last) print last[n] }' |
+              sort > "lists/bell-$a.tsv"
+            echo "bell-$a.tsv: $(wc -l < "lists/bell-$a.tsv") packages"
+          done
+          mkdir -p "$HOME/.local/share/gurt" && echo "$KEY" | base64 -d | tar xzf - -C "$HOME/.local/share/gurt"
+          chmod -R go-rwx "$HOME/.local/share/gurt/signing"
+          for f in lists/*.tsv; do
+            gpg --homedir "$HOME/.local/share/gurt/signing/gnupg" --batch --pinentry-mode loopback --passphrase '' --detach-sign -o "$f.sig" "$f"
+          done
+          gh release view bell-repo -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create bell-repo -R "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Bell's repo" \
+              --notes "Bell's package lists (signed with GURT's release key). gurt on Bell reads these; the packages are on the bell-* releases."
+          gh release upload bell-repo -R "$GITHUB_REPOSITORY" --clobber lists/*

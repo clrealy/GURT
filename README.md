@@ -357,11 +357,12 @@ Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts 
 
 ### Bell 🔔
 
-Bell has no apt and no dpkg, so gurt is its package manager. Its repo is Debian's archive: the Debian release built on the same glibc as Bell or an older one, so Debian's programs run on it (glibc 2.41+ → trixie, 2.36+ → bookworm, older → bullseye), with Debian's security archive first and Debian's archive key when Bell ships `debian-archive-keyring`. `apt/<name>`, deps, `gurt utils` and desktops all install from there, by gurt. Bell's own repo instead: put `APT_MIRROR`, `APT_SUITE` (several suites, `url|suite` for one on another server) and `APT_KEY` in `/etc/gurt.conf`.
+Bell is its own distro, and gurt is its package manager. Its base is GURT's `sys/` (kernel, glibc, coreutils, bash, systemd, grub …), and everything else comes from **Bell's repo, which GURT hosts**: recipes in [`bell/`](bell/), built by CI, each package signed with GURT's release key (`sys/release-key.gpg`) and released on GitHub (`bell-<name>-<version>-<rel>`), with signed package lists on the `bell-repo` release (`bell-x86_64.tsv`, `bell-aarch64.tsv`, `bell-any.tsv`). gurt checks the list's signature on every sync and every package's sha256 against it; anything off is refused.
 
-- **Desktops:** `gurt de install kde` (gnome, xfce, cinnamon, mate, lxqt, budgie, sway, i3 …) installs Debian's desktop packages, then does what apt's install scripts would have done: login-screen users, systemd sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers sddm, gdm3 or lightdm and turns it on. `gurt de remove kde` takes the desktop out and cleans up what only it needed, keeping your login screen.
-- **Bell's base is safe:** there's no package database, so every file on disk that gurt didn't put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
-- `gurt upgrade` updates what gurt installed. Bell's base comes with Bell's own updates.
+- `gurt install bell/<name>` (or a name a package provides), `gurt search`, `gurt upgrade`: all from Bell's repo. Apps from other distros go into a [Pond](#pond--a-little-linux-for-other-distros-apps), never onto Bell itself.
+- **Desktops:** `gurt de install kde` installs Plasma from Bell's repo (`plasma-desktop konsole dolphin`), then sets it up: login-screen users, sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers one and turns it on. `gurt de remove kde` takes it back out. More desktops land as Bell's repo grows.
+- **Bell's base is safe:** every file on disk that no gurt package put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
+- Another mirror of Bell's repo: `BELL_REPO=https://…` in `/etc/gurt.conf` (it's still checked against GURT's key).
 
 ### Pond 🦆: a little Linux for other distros' apps
 

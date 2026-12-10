@@ -1,0 +1,8 @@
+NAME="Bell"
+PRETTY_NAME="Bell"
+ID=bell
+BUILD_ID=rolling
+HOME_URL="https://gurtproject.org"
+DOCUMENTATION_URL="https://github.com/clrealy/GURT#bell-"
+BUG_REPORT_URL="https://github.com/clrealy/GURT/issues"
+LOGO=bell
