@@ -31,7 +31,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), Windows (in WSL), and natively on macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Bell, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), Windows (in WSL), and natively on macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
 
 ## Sources
 
@@ -354,6 +354,14 @@ Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts 
 - **`gurt upgrade`** runs `nixos-rebuild switch --upgrade` (or `nix flake update` + `nixos-rebuild switch` when `/etc/nixos/flake.nix` is there), then your nix profile and everything gurt installed.
 - **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
 - gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d; the flake's module does it the NixOS way instead). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
+
+### Bell 🔔
+
+Bell is Ubuntu with apt and dpkg taken out, so gurt is its package manager. Ubuntu's own archive (the release Bell is built on, `noble-updates` then `noble`, checked against Ubuntu's archive key when Bell keeps it) is where its packages come from: `apt/<name>`, deps, `gurt utils` and desktops all install from there, by gurt.
+
+- **Desktops:** `gurt de install kde` (gnome, xfce, cinnamon, mate, lxqt, budgie, sway, i3 …) installs Ubuntu's desktop packages, then does what apt's install scripts would have done: login-screen users, systemd sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers sddm, gdm3 or lightdm and turns it on. `gurt de remove kde` takes the desktop out and cleans up what only it needed, keeping your login screen.
+- **Bell's base is safe:** there's no package database, so every file on disk that gurt didn't put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
+- `gurt upgrade` updates what gurt installed. Bell's base comes with Bell's own updates.
 
 ### Pond 🦆: a little Linux for other distros' apps
 

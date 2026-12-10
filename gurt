@@ -91,8 +91,22 @@ GURT_REPO_DIR="${GURT_REPO_DIR:-$GURT_CACHE/repo}"
 
 # ── foreign sources: other distros' repos, usable from ANY distro ──
 AUR_URL="${AUR_URL:-https://aur.archlinux.org}"
+# 🔔 Bell (os-release ID=bell): Ubuntu with apt and dpkg taken out. gurt is its package manager, and Ubuntu's archive
+# (the release Bell is built on) is where its packages come from: apt/ is "your distro's" there
+BELL=false; BELL_OS_RELEASE=${BELL_OS_RELEASE:-/etc/os-release}
+# shellcheck disable=SC1090
+[[ -r $BELL_OS_RELEASE && $(. "$BELL_OS_RELEASE" 2>/dev/null; echo "${ID:-}") == bell ]] && BELL=true
+if $BELL; then
+  # shellcheck disable=SC1090
+  _bc=$(. "$BELL_OS_RELEASE" 2>/dev/null; echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-noble}}")
+  case $(uname -m) in x86_64|i?86) _bm=https://archive.ubuntu.com/ubuntu ;; *) _bm=https://ports.ubuntu.com/ubuntu-ports ;; esac
+  # Ubuntu's own mirror: checked against Ubuntu's archive key when Bell kept ubuntu-keyring (a mirror you pick: APT_KEY)
+  [[ -z ${APT_MIRROR:-} && -z ${APT_KEY:-} && -r /usr/share/keyrings/ubuntu-archive-keyring.gpg ]] && APT_KEY=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+  APT_MIRROR=${APT_MIRROR:-$_bm} APT_SUITE=${APT_SUITE:-"$_bc-updates $_bc"} APT_COMPONENTS=${APT_COMPONENTS:-main restricted universe multiverse}
+fi
 APT_MIRROR="${APT_MIRROR:-https://deb.debian.org/debian}"
-APT_SUITE="${APT_SUITE:-stable}"
+APT_SUITE="${APT_SUITE:-stable}"     # several suites: the first one that has a package wins (noble-updates noble)
+APT_KEY="${APT_KEY:-}"                # a keyring to check the apt mirror's signature with
 APT_COMPONENTS="${APT_COMPONENTS:-main contrib}"
 DNF_MIRROR="${DNF_MIRROR:-https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/\$arch/os}"
 ZYPPER_MIRROR="${ZYPPER_MIRROR:-https://download.opensuse.org/tumbleweed/repo/oss}"
@@ -329,6 +343,7 @@ detect_pm() {
   if is_gobo && command -v InstallPackage >/dev/null; then echo gobo; return; fi                          # GoboLinux
   if $AERYN; then echo moss; return; fi                                                                     # AerynOS
   if $NIXOS; then echo nixos; return; fi                                                                    # ❄️ NixOS
+  if $BELL; then echo bell; return; fi                                                                      # 🔔 Bell: gurt itself
   if [[ -r /etc/os-release ]]; then
     id=$(. /etc/os-release; echo "${ID:-}"); like=$(. /etc/os-release; echo "${ID_LIKE:-}")
   fi
@@ -390,6 +405,7 @@ bsd_avail_ver() { # name → the version OpenBSD's / NetBSD's repo has (nothing:
 
 pm_has() {
   case $PM in
+    bell)           is_installed "apt:$1" ;;
     apt)            dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'ok installed' ;;
     dnf|yum|zypper) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
     pkg)            pkg info -e "$1" >/dev/null 2>&1 ;;
@@ -719,8 +735,10 @@ zypper_names() {   # never fails: a name zypper can't look up (busy, locked, off
 }
 pm_install() {
   (( $# )) || return 0
-  msg "installing distro deps via $PM: $*"
+  if $BELL; then msg "from Ubuntu's archive: $*"; else msg "installing distro deps via $PM: $*"; fi
   case $PM in
+    bell)   local b r=${PM_REASON:-dep}   # 🔔 Ubuntu's archive, by gurt (what they pull in are deps, whatever these are)
+            for b; do ( PM_REASON=""; foreign_install apt "$b" "$r" ) || return 1; done ;;
     apt)    apt_install "$@" ;;
     dnf)    fancy "${1}" asroot dnf install -y "$@" ;;
     yum)    asroot yum install -y "$@" ;;
@@ -755,6 +773,7 @@ pm_install() {
 map_dep() { # dep [pm-key, default: yours]
   local dep=$1 key=${2:-$PM} map val
   [[ $key == yum ]] && key=dnf
+  [[ $key == bell ]] && key=apt   # 🔔 Ubuntu's names
   map=$(depmap_file)
   if [[ -n $map ]]; then
     val=$(awk -v d="$dep" -v k="$key" '
@@ -770,6 +789,7 @@ in_depmap() { local m; m=$(depmap_file); [[ -n $m ]] && awk -v d="$1" '$1==d{f=1
 
 # stdin: absolute paths → stdout: the ones your distro's package manager owns
 # (checks the symlink-resolved path too — /usr/lib64 is /usr/lib on Arch, /lib is /usr/lib on Debian…)
+sys_owned_bell_list() { grep -vxF -f <(sed 's|^|/|' "$DB"/*/files /dev/null 2>/dev/null; echo /dev/null) || true; }
 sys_owned() {
   local p c paths=() line
   declare -A back=()
@@ -796,6 +816,7 @@ sys_owned() {
     gobo)   for p in "${paths[@]}"; do [[ $p == "$GOBO_PROGRAMS"/* || $(readlink -f -- "$p" 2>/dev/null) == "$GOBO_PROGRAMS"/* ]] && echo "$p"; done ;;
     moss)   for p in "${paths[@]}"; do [[ $p == /usr/* || $(readlink -f -- "$p" 2>/dev/null) == /usr/* ]] && echo "$p"; done ;;   # all of /usr is moss's
     pkg|pkg_add|pkgin) bsd_owned "${paths[@]}" ;;
+    bell)   printf '%s\n' "${paths[@]}" | grep -vxF -f <(sed 's|^|/|' "$DB"/*/files /dev/null 2>/dev/null; echo /dev/null) || true ;;   # 🔔 on disk, not gurt's: Bell's base
     nixos)  for p in "${paths[@]}"; do   # /nix, /etc, /run, /usr/bin/env, /bin/sh…: NixOS's. /usr/local and /opt: free
               case $(readlink -f -- "$p" 2>/dev/null || echo "$p") in /usr/local/*|/opt/*|/var/lib/gurt/*) ;; *) echo "$p" ;; esac
             done ;;
@@ -1377,9 +1398,10 @@ install_file() { # file.gurt [reason]
   [[ $reason == dep && -f $dbd/reason ]] && reason=$(cat "$dbd/reason")
 
   # 1) anything your distro owns is off limits — no exceptions, no --force
-  if [[ -z $R ]]; then
+  if [[ -z $R ]] || $BELL; then
     local sysfiles
-    sysfiles=$(sed 's|^|/|' "$tmp/.FILES" | sys_owned)
+    if $BELL && [[ -n $R ]]; then sysfiles=$(sed 's|^|/|' "$tmp/.FILES" | while IFS= read -r x; do [[ -e $R$x || -L $R$x ]] && echo "$x"; done | sys_owned_bell_list)
+    else sysfiles=$(sed 's|^|/|' "$tmp/.FILES" | sys_owned); fi
     if [[ -n $sysfiles && $reason == dep && $src != gurt ]] && ! is_installed "$key"; then
       # a dependency whose files your distro already has: your distro has that thing (under another name). use yours
       rm -rf "$tmp"
@@ -1836,6 +1858,7 @@ native_install() { # recipe-name native-pkg reason → 0 when your distro instal
 }
 pm_remove() { # name → your package manager removes it
   case $PM in
+    bell)    is_installed "apt:$1" && remove_pkg "apt:$1" ;;
     apt)     asroot apt-get remove -y "$1" ;;
     dnf)     asroot dnf remove -y "$1" ;;
     yum)     asroot yum remove -y "$1" ;;
@@ -2720,7 +2743,7 @@ sync_source() {
   mkdir -p "$IDX_DIR"; tmp=$(mktemp -d "${TMPDIR:-/tmp}/gurt-idx.XXXXXX"); out=$(idx_file "$s")
   msg "syncing $s index from $(src_base "$s")"
   case $s in
-    apt)        sync_apt "$tmp" "$APT_MIRROR" "$APT_SUITE" "$APT_COMPONENTS" "" ;;
+    apt)        { local su; for su in $APT_SUITE; do sync_apt "$tmp" "$APT_MIRROR" "$su" "$APT_COMPONENTS" "$APT_KEY"; done; } | awk -F'\t' '!seen[$1]++' ;;
     dnf|zypper) sync_rpm "$s" "$tmp" "" ;;
     pacman)     sync_pacman "$tmp" "$PACMAN_MIRROR/\$repo/os/\$arch" "$PACMAN_REPOS" ;;
     apk)        sync_apk "$tmp" ;;
@@ -3158,6 +3181,7 @@ host_has() {
 # does the host's package manager have a package with this exact name?
 pm_available() {
   case $PM in
+    bell)   ( ensure_idx apt ) >/dev/null 2>&1; [[ -n $(idx_lookup apt "$1") ]] ;;
     apt)    apt-cache show "$1" >/dev/null 2>&1 ;;
     dnf)    dnf -q repoquery "$1" 2>/dev/null | grep -q . ;;
     yum)    yum -q info "$1" >/dev/null 2>&1 ;;
@@ -3292,6 +3316,7 @@ OSPART_RE='^(linux|linux-lts|linux-zen|linux-hardened|linux-image.*|linux-header
 box_reason() { # src name deps files(newline list, may be empty)
   local src=$1 name=$2 deps=$3 files=${4:-} d
   case $src in apt|dnf|zypper|pacman|xbps) ;; *) return 0 ;; esac
+  $BELL && [[ $src == apt ]] && return 0   # 🔔 Ubuntu's archive is Bell's own repo: it goes on the system, services and all
   [[ $name =~ $SYSTOOL_RE ]] && { echo "it's a system utility for its own distro"; return; }
   local IFS=,; for d in $deps; do [[ ${d%%[<>=]*} =~ $PMLIB_RE ]] && { echo "it needs package-manager internals ($d)"; return; }; done
   if [[ -n $files ]] && grep -qE "$SYSFILE_RE" <<<"$files"; then echo "it installs system services/hooks"; return; fi
@@ -3316,6 +3341,7 @@ system_route() { # src name reason why
 WARNED_FOREIGN=false
 foreign_banner() {
   $WARNED_FOREIGN && return 0; WARNED_FOREIGN=true
+  if $BELL && [[ -z $POND ]]; then msg2 "🔔 from Ubuntu's archive, onto Bell. gurt never touches Bell's own files (what's on disk and isn't gurt's)"; return 0; fi
   if [[ -n $POND ]]; then msg2 "everything goes into the Pond ($LX_ROOT) and comes from $(pond_name "$POND"): your system's own files stay untouched 🛡️"; return 0; fi
   if [[ -n $LX_ROOT ]]; then msg2 "Linux packages go into $LX_ROOT, where $BSD_NAME's Linux layer runs them. $BSD_NAME's own files stay untouched 🛡️"; return 0; fi
   msg2 "foreign packages install into /usr like their distro expects. gurt never overwrites files your distro owns, and never touches glibc/systemd/etc 🛡️"
@@ -6132,6 +6158,7 @@ cmd_dirt() {
 # ── --scanrepos: find a package everywhere, then pick ──
 pm_version() { # what version would your distro install?
   case $PM in
+    bell)   idx_lookup apt "$1" | cut -f2 ;;
     apt)    apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ {print $2; exit}' ;;
     pacman) pacman -Si "$1" 2>/dev/null | awk -F': ' '/^Version/ {print $2; exit}' ;;
     dnf|yum) dnf -q info "$1" 2>/dev/null | awk -F': ' '/^Version/ {v=$2} /^Release/ {print v "-" $2; exit}' ;;
@@ -6411,6 +6438,7 @@ de_desc() {
 de_pkgs() { # de → this distro's packages/groups, or nothing if your distro doesn't ship it
   local k="$1:$PM"
   [[ $PM == yum ]] && k="$1:dnf"
+  [[ $PM == bell ]] && k="$1:apt"   # 🔔 Ubuntu's desktops, installed by gurt
   case $k in
     kde:pacman) echo "plasma-meta konsole dolphin" ;;       kde:apt) echo "kde-plasma-desktop konsole dolphin" ;;
     kde:dnf) echo "@kde-desktop-environment konsole dolphin" ;;              kde:zypper) echo "pattern:kde pattern:kde_plasma konsole dolphin" ;;
@@ -6488,6 +6516,7 @@ dm_pkg() { # the package that owns your login screen, so removing a desktop neve
   esac
   [[ -n $bin ]] || return 0
   case $PM in
+    bell) local k; k=$(grep -lxF "${bin#/}" "$DB"/apt:*/files 2>/dev/null | head -n1); [[ -n $k ]] && { k=${k%/files}; echo "${k##*/apt:}"; } ;;
     apt) dpkg -S "$bin" 2>/dev/null | head -n1 | cut -d: -f1 ;;
     pacman) pacman -Qoq "$bin" 2>/dev/null ;;
     dnf|yum|zypper) rpm -qf --qf '%{NAME}\n' "$bin" 2>/dev/null | head -n1 ;;
@@ -6539,9 +6568,44 @@ de_remove() { # name — removes a desktop through your package manager, which s
         if [[ $p == pattern:* ]]; then asroot zypper remove --clean-deps -t pattern "${p#pattern:}" || return 1
         elif pm_has "$p"; then asroot zypper remove --clean-deps "$p" || return 1; fi
       done ;;
+    bell)   # 🔔 gurt's own packages: the desktop's, then what only it needed (gurt shows the list and asks)
+      local was=$FORCE; FORCE=true
+      for p in "${list[@]}"; do [[ $p == "$dm" ]] && continue; is_installed "apt:$p" && { remove_pkg "apt:$p" || { FORCE=$was; return 1; }; }; done
+      FORCE=$was
+      [[ -n $dm ]] && is_installed "apt:$dm" && echo explicit | asroot tee "$DB/apt:$dm/reason" >/dev/null   # your login screen stays
+      msg2 "cleaning up the leftovers $d pulled in"
+      cmd_autoremove || true
+      bell_triggers ;;
     *) warn "gurt can't remove desktops on $PM yet — use your package manager"; return 1 ;;
   esac
   msg "$d removed 🗑️"
+}
+# 🔔 Bell: no apt, so no maintainer scripts. after a desktop comes in (or goes), gurt does what they'd have done
+bell_triggers() {
+  local d u
+  msg2 "🔔 setting it up like apt's scripts would: libraries, users, schemas, icons, menus"
+  asroot ldconfig 2>/dev/null || true
+  command -v systemd-sysusers >/dev/null && { asroot systemd-sysusers 2>/dev/null || true; }
+  # login screens make their own user in Ubuntu's scripts (adduser), not through sysusers.d
+  for u in sddm:/var/lib/sddm gdm:/var/lib/gdm3 lightdm:/var/lib/lightdm; do
+    command -v "${u%%:*}" >/dev/null || [[ ${u%%:*} == gdm && -x /usr/sbin/gdm3 ]] || continue
+    getent passwd "${u%%:*}" >/dev/null && continue
+    asroot useradd --system --home-dir "${u#*:}" --create-home --shell /usr/sbin/nologin --comment "${u%%:*} login screen" "${u%%:*}" 2>/dev/null || true
+    getent group video >/dev/null && { asroot usermod -aG video "${u%%:*}" 2>/dev/null || true; }
+  done
+  command -v systemd-tmpfiles >/dev/null && { asroot systemd-tmpfiles --create 2>/dev/null || true; }
+  command -v glib-compile-schemas >/dev/null && [[ -d /usr/share/glib-2.0/schemas ]] && { asroot glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null || true; }
+  if command -v gtk-update-icon-cache >/dev/null; then
+    for d in /usr/share/icons/*/; do [[ -f $d/index.theme ]] && { asroot gtk-update-icon-cache -qtf "$d" 2>/dev/null || true; }; done
+  fi
+  command -v update-desktop-database >/dev/null && { asroot update-desktop-database -q /usr/share/applications 2>/dev/null || true; }
+  command -v update-mime-database >/dev/null && { asroot update-mime-database /usr/share/mime 2>/dev/null || true; }
+  command -v fc-cache >/dev/null && { asroot fc-cache -s >/dev/null 2>&1 || true; }
+  if command -v systemctl >/dev/null && [[ -d /run/systemd/system ]]; then
+    asroot systemctl daemon-reload 2>/dev/null || true
+    asroot systemctl reload dbus 2>/dev/null || true
+  fi
+  return 0
 }
 cmd_de() {
   local sub=${1:-list} d
@@ -6567,14 +6631,23 @@ cmd_de() {
       local pkgs; read -ra pkgs <<<"$(de_pkgs "$d")"
       (( ${#pkgs[@]} )) && de_available "$d" || die "$d isn't in $PM's repos for your distro 😔 (gurt only installs desktops from your own distro — mixing distros for a desktop breaks stuff)"
       msg "$(de_desc "$d")"
-      msg2 "from your distro ($PM): ${pkgs[*]}"
+      if $BELL; then msg2 "from Ubuntu's archive (Bell's repo), installed by gurt: ${pkgs[*]}"; else msg2 "from your distro ($PM): ${pkgs[*]}"; fi
       [[ $PM == pacman ]] && msg2 "Arch does a full system upgrade with it (no partial upgrades)"
       ask "install the $d desktop?" || die "aborted"
       local was=$NOCONFIRM; NOCONFIRM=true
-      pm_install "${pkgs[@]}" || { NOCONFIRM=$was; die "$PM couldn't install $d"; }
+      PM_REASON=explicit pm_install "${pkgs[@]}" || { NOCONFIRM=$was; die "$PM couldn't install $d"; }
       NOCONFIRM=$was
+      $BELL && bell_triggers
       msg "$d installed ✅"
       local dm; dm=$(de_dm)
+      if [[ -z $dm ]] && $BELL; then   # 🔔 no apt to get a login screen with: gurt brings one
+        local want; case $d in kde|lxqt) want=sddm ;; gnome|cosmic) want=gdm3 ;; *) want="lightdm lightdm-gtk-greeter" ;; esac
+        if ask "you have no login screen: install + turn on ${want%% *} from Ubuntu's archive?"; then
+          # shellcheck disable=SC2086
+          NOCONFIRM=true PM_REASON=explicit pm_install $want && bell_triggers &&
+            asroot systemctl enable "$( [[ $want == gdm3 ]] && echo gdm3 || echo "${want%% *}" )" 2>/dev/null && dm=${want%% *}
+        fi
+      fi
       if [[ -n $dm ]]; then
         msg2 "log out → on the $dm login screen pick the \"$d\" session (usually a menu in a corner) → log in 🖥️"
       else
@@ -8405,6 +8478,8 @@ system_upgrade() {
   fi
   snapshot_before "system upgrade"
   case $PM in
+    bell)
+      msg "🔔 Bell: gurt is your package manager, so gurt upgrade updates what it installed from Ubuntu's archive (your base system comes with Bell's own updates)" ;;
     apt)
       msg "🐧 updating your system (apt full-upgrade)"
       [[ -n $(ls -A /var/lib/dpkg/updates 2>/dev/null) ]] && asroot dpkg --configure -a

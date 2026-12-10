@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - name: shellcheck gurt
-        run: shellcheck -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh
+        run: shellcheck -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh
       - name: BSD, pretend FreeBSD + OpenBSD (Linux packages go into /compat/linux, refused where there's no Linux layer)
         run: tools/bsd-selftest.sh "$PWD/gurt"
       - name: gpm links, good ones parse and odd ones are refused (nothing gets installed)
@@ -25,6 +25,8 @@ jobs:
           done
       - name: NixOS, pretend (a fake nix + appimage-run - the real ones run in the nixos job)
         run: tools/nixos-selftest.sh "$PWD/gurt"
+      - name: Bell (Ubuntu without apt or dpkg, gurt as its package manager)
+        run: tools/bell-selftest.sh "$PWD/gurt"
       - name: bump bot (a pretend GitHub API, real downloads)
         run: tools/bump-selftest.sh
       - name: lint recipes
