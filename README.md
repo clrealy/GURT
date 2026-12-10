@@ -357,9 +357,9 @@ Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts 
 
 ### Bell 🔔
 
-Bell is Ubuntu with apt and dpkg taken out, so gurt is its package manager. Ubuntu's own archive (the release Bell is built on, `noble-updates` then `noble`, checked against Ubuntu's archive key when Bell keeps it) is where its packages come from: `apt/<name>`, deps, `gurt utils` and desktops all install from there, by gurt.
+Bell has no apt and no dpkg, so gurt is its package manager. Its repo is Debian's archive: the Debian release built on the same glibc as Bell or an older one, so Debian's programs run on it (glibc 2.41+ → trixie, 2.36+ → bookworm, older → bullseye), with Debian's security archive first and Debian's archive key when Bell ships `debian-archive-keyring`. `apt/<name>`, deps, `gurt utils` and desktops all install from there, by gurt. Bell's own repo instead: put `APT_MIRROR`, `APT_SUITE` (several suites, `url|suite` for one on another server) and `APT_KEY` in `/etc/gurt.conf`.
 
-- **Desktops:** `gurt de install kde` (gnome, xfce, cinnamon, mate, lxqt, budgie, sway, i3 …) installs Ubuntu's desktop packages, then does what apt's install scripts would have done: login-screen users, systemd sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers sddm, gdm3 or lightdm and turns it on. `gurt de remove kde` takes the desktop out and cleans up what only it needed, keeping your login screen.
+- **Desktops:** `gurt de install kde` (gnome, xfce, cinnamon, mate, lxqt, budgie, sway, i3 …) installs Debian's desktop packages, then does what apt's install scripts would have done: login-screen users, systemd sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers sddm, gdm3 or lightdm and turns it on. `gurt de remove kde` takes the desktop out and cleans up what only it needed, keeping your login screen.
 - **Bell's base is safe:** there's no package database, so every file on disk that gurt didn't put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
 - `gurt upgrade` updates what gurt installed. Bell's base comes with Bell's own updates.
 
