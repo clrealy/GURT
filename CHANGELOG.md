@@ -5,7 +5,10 @@
 ### New
 - **Recipes for an app's own `.flatpak` file** (`via_type=flatpak_bundle`): a download link per CPU (`via_url`, `via_url_aarch64`) with its pinned sha256, for apps that aren't on Flathub. gurt checks the file, installs it with Flatpak, and `gurt upgrade` reinstalls it when the recipe's version goes up.
 
+- **Hotwyr on NixOS ⚡** it backs up nix: `nix profile install nixpkgs#yay`, `nix-env -iA nixpkgs.yay` or `nix shell nixpkgs#yay` that nixpkgs doesn't have → gurt offers `aur/yay` (in a Pond), and `nix search` shows gurt's results too. The flake's module turns it on with `programs.gurt.hotwyr = true;`, and `gurt hotwyr on` tells you the config line when home-manager owns your shell config.
+
 ### Fixed
+- **`gurt hotwyr on` on NixOS** said "gurt didn't find a package manager to hook into" (it only knew apt, dnf, pacman…).
 - **`gurt utils` on NixOS asked nixpkgs for packages that don't exist** ("flake does not provide attribute 7zip"): deps.map has nixpkgs' names now (`_7zz`, `libarchive`, `gnumake` …), and a tool already on your PATH counts as there.
 - **No sound in GURT's app from the flake on NixOS**: the flake's gurt brings its own sound players (pw-cat, aplay), so the app's sounds and music play.
 

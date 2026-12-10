@@ -5483,7 +5483,7 @@ PY
 #    - a command you don't have → gurt offers the package that has it
 #    GURT_HOTWYR=0 turns it off for a moment, `command apt …` skips it once ──
 HOOK_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/gurt"
-HOOK_PMS="apt apt-get dnf yum zypper pacman apk xbps-install xbps-query eopkg emerge pkg pkg_add pkgin"
+HOOK_PMS="apt apt-get dnf yum zypper pacman apk xbps-install xbps-query eopkg emerge pkg pkg_add pkgin nix-env nix"
 HOOK_MARK="# gurt Hotwyr (gurt hotwyr off removes this)"
 HOOK_NOTFOUND=200   # __cnf: nothing found, let the shell's own handler talk
 hook_pms() { local p; for p in $HOOK_PMS; do command -v "$p" >/dev/null && printf '%s ' "$p"; done; return 0; }
@@ -5546,7 +5546,7 @@ hook_script() { # bash | zsh | fish → the snippet
     "  $dflt; return 127" \
     '}'
 }
-hook_on() { local sh rc; for sh in bash zsh fish; do rc=$(hook_rcs "$sh"); [[ -n $rc ]] && grep -qsF "$HOOK_MARK" "$rc" && return 0; done; return 1; }
+hook_on() { local sh rc; [[ -n ${GURT_HOTWYR_MODULE:-} ]] && return 0; for sh in bash zsh fish; do rc=$(hook_rcs "$sh"); [[ -n $rc ]] && grep -qsF "$HOOK_MARK" "$rc" && return 0; done; return 1; }
 hook_rcs() { # shell → its rc file (only shells you have)
   case $1 in
     bash) command -v bash >/dev/null && echo "$HOME/.bashrc" ;;
@@ -5560,15 +5560,34 @@ cmd_hook() { # on | off | status | init <shell>
   case ${1:-status} in
     on)
       [[ -n $(hook_pms) ]] || die "gurt didn't find a package manager to hook into"
+      [[ -n ${GURT_HOTWYR_MODULE:-} ]] && { msg "⚡ Hotwyr is on already: your NixOS config turns it on (programs.gurt.hotwyr)"; return 0; }
       mkdir -p "$HOOK_DIR"
+      local ro=()
       for sh in bash zsh fish; do
         rc=$(hook_rcs "$sh"); [[ -n $rc ]] || continue
+        # home-manager / NixOS write these files: read-only links into /nix/store, so the config has to say it
+        if [[ $(readlink -f "$rc" 2>/dev/null) == /nix/store/* ]] || { [[ -e $rc ]] && [[ ! -w $rc ]]; } || [[ $(readlink -f "${rc%/*}") == /nix/store/* ]]; then
+          ro+=("$sh"); continue
+        fi
         if [[ $sh == fish ]]; then mkdir -p "${rc%/*}"; hook_script fish > "$rc"; msg2 "fish: $rc"; continue; fi
         f="$HOOK_DIR/hotwyr.$sh"; hook_script "$sh" > "$f"
         grep -qsF "$HOOK_MARK" "$rc" || printf '\n%s\n[ -r "%s" ] && . "%s"\n' "$HOOK_MARK" "$f" "$f" >> "$rc"
         msg2 "$sh: $rc"
       done
-      msg "⚡ Hotwyr is on: gurt backs up $(hook_pms | sed 's/ $//; s/ /, /g'). open a new terminal, then try: sudo $(hook_pms | cut -d' ' -f1) install <something your distro doesn't have>"
+      if (( ${#ro[@]} )); then
+        warn "your ${ro[*]} config is read-only (home-manager or NixOS writes it), so gurt can't add Hotwyr there. put it in your config:"
+        if [[ -n ${GURT_NIXOS_MODULE:-} ]]; then printf '     programs.gurt.hotwyr = true;   # configuration.nix, then: sudo nixos-rebuild switch\n' >&2
+        else for sh in "${ro[@]}"; do case $sh in
+          bash) printf '     programs.bash.initExtra = '"''"'eval "$(gurt hotwyr init bash)"'"''"';   # home-manager\n' >&2 ;;
+          zsh)  printf '     programs.zsh.initContent = '"''"'eval "$(gurt hotwyr init zsh)"'"''"';   # home-manager\n' >&2 ;;
+          fish) printf '     programs.fish.interactiveShellInit = '"''"'gurt hotwyr init fish | source'"''"';   # home-manager\n' >&2 ;;
+        esac; done; fi
+      fi
+      local wrote=0; for sh in bash zsh fish; do [[ " ${ro[*]} " == *" $sh "* ]] || { rc=$(hook_rcs "$sh"); [[ -n $rc ]] && wrote=1; }; done
+      (( wrote )) || return 0
+      local try; try="sudo $(hook_pms | cut -d' ' -f1) install <something your distro doesn't have>"
+      [[ $(hook_pms) == nix* ]] && try="nix profile install nixpkgs#yay   (not in nixpkgs: gurt offers aur/yay)"
+      msg "⚡ Hotwyr is on: gurt backs up $(hook_pms | sed 's/ $//; s/ /, /g'). open a new terminal, then try: $try"
       msg2 "GURT_HOTWYR=0 turns it off for a moment, 'command apt …' skips it once, gurt hotwyr off removes it" ;;
     off)
       for sh in bash zsh fish; do
@@ -5580,6 +5599,7 @@ cmd_hook() { # on | off | status | init <shell>
       msg "Hotwyr is off (new terminals get your plain package manager)" ;;
     status)
       local any=false
+      [[ -n ${GURT_HOTWYR_MODULE:-} ]] && { msg2 "⚡ Hotwyr is on (your NixOS config: programs.gurt.hotwyr) for: $(hook_pms)"; return 0; }
       for sh in bash zsh fish; do
         rc=$(hook_rcs "$sh"); [[ -n $rc ]] || continue
         if grep -qsF "$HOOK_MARK" "$rc"; then printf '  %s✓%s %s\n' "$GRN" "$R0" "$sh"; any=true; else printf '  %s·%s %s\n' "$YLW" "$R0" "$sh"; fi
@@ -5609,6 +5629,7 @@ hook_find() { # name
   curl -fsS -m 3 "$AUR_URL/rpc/v5/info?arg%5B%5D=$n" 2>/dev/null | grep -q '"resultcount":1' && { echo "aur/$n"; return 0; }
   return 1
 }
+hook_nix_name() { local n=${1##*legacyPackages.*-*.}; n=${n#packages.*-*.}; n=${n#nixpkgs.}; n=${n#nixos.}; echo "${n%%^*}"; }
 hook_pm_kind() { # pm args… → install | search | upgrade | (nothing)
   local pm=$1 a v=""; shift
   for a; do [[ $a == -* ]] || { v=$a; break; }; done   # the first word that isn't an option
@@ -5628,6 +5649,11 @@ hook_pm_kind() { # pm args… → install | search | upgrade | (nothing)
     pkgin)       case $v in install|in) echo install ;; search|se) echo search ;; upgrade|ug|full-upgrade|fug) echo upgrade ;; esac ;;
     pkg_add)     for a; do [[ $a == -*u* ]] && { echo upgrade; return 0; }; done   # no verb: pkg_add foo installs, -u upgrades
                  [[ -n $v ]] && echo install ;;
+    nix-env)     for a; do case $a in --install|-i*) echo install; return 0 ;; --upgrade|-u*) echo upgrade; return 0 ;; esac; done
+                 local q=0 av=0; for a; do case $a in --query|-q*) q=1; [[ $a == -q*a* ]] && av=1 ;; --available|-a*) av=1 ;; esac; done
+                 (( q && av )) && echo search ;;
+    nix)         local w=(); for a; do [[ $a == -* ]] || w+=("$a"); done   # nix profile install|add · nix shell|run · nix search · nix profile upgrade
+                 case "${w[0]:-} ${w[1]:-}" in "profile install"|"profile add"|shell\ *|run\ *) echo install ;; "profile upgrade") echo upgrade ;; search\ *) echo search ;; esac ;;
     emerge)      local up=0   # no verb: emerge foo installs, -s / --search searches, -u @world upgrades
                  for a; do case $a in --search|--searchdesc) echo search; return 0 ;; --update) up=1 ;; --*) ;;
                                       -*[sS]*) echo search; return 0 ;; -*u*) up=1 ;; esac; done
@@ -5646,7 +5672,12 @@ cmd_pmhook() { # [--sudo | --doas] pm args… — the real package manager first
     install)
       (( rc )) || return 0
       # the names it was asked for (not options, not the verb)
+      case $pm in   # nix: nixpkgs#yay, nixpkgs.yay, legacyPackages.x86_64-linux.yay → yay
+        nix)     for a; do [[ $a == *#* ]] && names+=("$(hook_nix_name "${a#*#}")"); done ;;
+        nix-env) for a; do [[ $a == -* || $a == *'<'* || $a == */* ]] || names+=("$(hook_nix_name "$a")"); done ;;
+      esac
       for a; do
+        [[ $pm == nix || $pm == nix-env ]] && break
         [[ $a == -* ]] && continue
         if (( skip )) && [[ $pm != pacman && $pm != xbps-install && $pm != emerge && $pm != pkg_add ]]; then skip=0; continue; fi
         [[ $pm == emerge ]] && { a=${a#[<>=~]}; a=${a#=}; a=${a##*/}; }   # emerge: =cat/name-1.0 → name-1.0
@@ -5663,11 +5694,15 @@ cmd_pmhook() { # [--sudo | --doas] pm args… — the real package manager first
       for s in "${specs[@]}"; do install_any "$s" explicit || return 1; done
       # anything else you asked for that your distro DOES have: now without the ones gurt got
       for a in "${run[@]}"; do [[ " ${miss[*]} " == *" $a "* ]] || keep+=("$a"); done
-      if (( ${#names[@]} > ${#miss[@]} )); then msg "⚡ and the rest with $pm"; "${keep[@]}" || return $?; fi
+      if (( ${#names[@]} > ${#miss[@]} )); then
+        if [[ $pm == nix || $pm == nix-env ]]; then msg2 "the rest: run your $pm command again without ${miss[*]}"
+        else msg "⚡ and the rest with $pm"; "${keep[@]}" || return $?; fi
+      fi
       return 0 ;;
     search)
       local t=(); skip=1
-      for a; do [[ $a == -* ]] && continue; if (( skip )) && [[ $pm != pacman && $pm != xbps-query && $pm != emerge ]]; then skip=0; continue; fi; t+=("$a"); done
+      for a; do [[ $a == -* ]] && continue; if (( skip )) && [[ $pm != pacman && $pm != xbps-query && $pm != emerge && $pm != nix-env ]]; then skip=0; continue; fi; t+=("$a"); done
+      [[ $pm == nix && ${#t[@]} -gt 0 ]] && t=("${t[@]:1}")   # nix search <flake> <words>: not the flake
       (( ${#t[@]} )) || return "$rc"
       printf '\n%s── ⚡ Hotwyr: also with gurt (gurt install <name>) ──%s\n' "$B" "$R0"
       { search_main "${t[*]}" 2>/dev/null || true; } | head -n 12
