@@ -53,6 +53,7 @@ recipe konsole 24.0 "x86_64 aarch64" "" "terminal-emulator" usr/bin/konsole=kons
 recipe dolphin 24.0 "x86_64 aarch64" "" "" usr/bin/dolphin=dolphin
 recipe sddm 0.21 "x86_64 aarch64" "" "" usr/bin/sddm=sddm
 recipe bell-wallpapers 1 any "" "" usr/share/wallpapers/bell/bell.png=png
+recipe libfoo 1.2 "x86_64 aarch64" "" "" usr/lib/libfoo.so.1=foo-from-bell       # Debian's libfoo1 is this one on Bell
 grep -qx 'gurtsource = bell' <(tar -xzOf "$pool/konsole-24.0-1-$arch.gurt" .PKGINFO) || fail "a bell/ build isn't gurtsource = bell"
 lists() {
   rm -f "$repo"/*
@@ -108,6 +109,32 @@ grep -q 'failed its signature check' "$t/out/sig" || { cat "$t/out/sig"; fail "n
 rm "$repo/bell-$arch.tsv.sig"
 if "$gurt" sync bell > "$t/out/sig" 2>&1; then fail "an unsigned package list passed"; fi
 lists; "$gurt" sync bell >/dev/null 2>&1 || fail "sync after re-signing failed"
+
+# another distro's package goes straight on Bell, like on any distro: Bell's own libraries first, the rest from its distro
+if command -v dpkg-deb >/dev/null; then
+  m=$t/debian; da=$(dpkg --print-architecture 2>/dev/null || echo amd64); mkdir -p "$m/pool" "$m/dists/trixie/main/binary-$da"
+  deb() { # name depends files… (path=content)
+    local n=$1 dep=$2 d="$t/debbuild/$1" f; shift 2; mkdir -p "$d/DEBIAN"
+    printf 'Package: %s\nVersion: 1.0-1\nArchitecture: %s\nMaintainer: t <t@t>\nDescription: test %s\n' "$n" "$da" "$n" > "$d/DEBIAN/control"
+    [[ -n $dep ]] && printf 'Depends: %s\n' "$dep" >> "$d/DEBIAN/control"
+    for f; do mkdir -p "$d/$(dirname "${f%%=*}")"; printf '%s\n' "${f#*=}" > "$d/${f%%=*}"; done
+    dpkg-deb -Zgzip --root-owner-group -b "$d" "$m/pool/${n}_1.0-1_$da.deb" >/dev/null
+  }
+  deb hello-deb "libfoo1, libbar1" usr/bin/hello-deb=hello
+  deb libfoo1 "" usr/lib/libfoo.so.1=foo-from-debian
+  deb libbar1 "" usr/lib/libbar.so.1=bar
+  ( cd "$m" && for f in pool/*.deb; do
+      dpkg-deb -f "$f"; printf 'Filename: %s\nSize: %s\nSHA256: %s\n\n' "$f" "$(stat -c %s "$f")" "$(sha256sum "$f" | cut -d' ' -f1)"
+    done ) > "$m/dists/trixie/main/binary-$da/Packages"
+  gzip -kf "$m/dists/trixie/main/binary-$da/Packages"
+  APT_MIRROR="file://$m" APT_SUITE=trixie APT_COMPONENTS=main "$gurt" -y install apt/hello-deb > "$t/out/deb" 2>&1 ||
+    { cat "$t/out/deb"; fail "apt/hello-deb didn't install on Bell"; }
+  [[ -d $db/apt:hello-deb && $(cat "$root/usr/bin/hello-deb") == hello ]] || { cat "$t/out/deb"; fail "apt/hello-deb isn't on Bell itself"; }
+  grep -q '^pond' "$db/apt:hello-deb/info" && fail "apt/hello-deb went into a Pond (Bell takes it directly now)"
+  [[ -d $db/bell:libfoo && $(cat "$root/usr/lib/libfoo.so.1") == foo-from-bell ]] || { cat "$t/out/deb"; fail "libfoo1 didn't come from Bell's repo"; }
+  [[ ! -d $db/apt:libfoo1 ]] || fail "Debian's libfoo1 went in next to Bell's libfoo"
+  [[ -d $db/apt:libbar1 ]] || { cat "$t/out/deb"; fail "libbar1 (not in Bell's repo) didn't come from Debian"; }
+else echo "bell-selftest: no dpkg-deb, skipping the .deb on Bell"; fi
 
 # deleting a desktop always asks on the terminal (never -y): script gives it one
 command -v script >/dev/null || { echo "bell-selftest: no script(1), skipping de remove"; rm -rf "${t:?}"; exit 0; }

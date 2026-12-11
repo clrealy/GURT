@@ -1,7 +1,7 @@
 # deps.map — translates GENERIC dependency names into each distro's real package names
 #
 # format:  <generic>  <pm>=<pkg>[,<pkg>...]  ...
-#   pm keys: apt dnf pacman zypper apk xbps emerge eopkg gobo moss pkg pkg_add pkgin nixos   (yum uses the dnf column; nixos = nixpkgs attribute names; gobo = GoboLinux, names are its /Programs names; moss = AerynOS, providers like binary(gcc) work; pkg = FreeBSD/GhostBSD/DragonFly, pkg_add = OpenBSD, pkgin = NetBSD)
+#   pm keys: apt dnf pacman zypper apk xbps emerge eopkg gobo moss pkg pkg_add pkgin nixos bell   (yum uses the dnf column; bell = Bell, no bell= entry → the pacman column; nixos = nixpkgs attribute names; gobo = GoboLinux, names are its /Programs names; moss = AerynOS, providers like binary(gcc) work; pkg = FreeBSD/GhostBSD/DragonFly, pkg_add = OpenBSD, pkgin = NetBSD)
 #   <pm>=-   means "nothing to install on this distro"
 #   missing pm key → gurt just tries the generic name as-is
 #

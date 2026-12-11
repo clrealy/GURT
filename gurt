@@ -767,13 +767,15 @@ pm_install() {
 # generic dep name -> native package name(s) for this distro ("-" = not needed)
 map_dep() { # dep [pm-key, default: yours]
   local dep=$1 key=${2:-$PM} map val
-  [[ $key == yum ]] && key=dnf
+  local k2=$key
+  [[ $key == yum ]] && key=dnf k2=dnf
+  [[ $key == bell ]] && k2=pacman   # 🔔 Bell's packages use upstream's names, like Arch's: no bell= column, Arch's name
   map=$(depmap_file)
   if [[ -n $map ]]; then
-    val=$(awk -v d="$dep" -v k="$key" '
+    val=$(awk -v d="$dep" -v k="$key" -v k2="$k2" '
       /^[[:space:]]*#/ {next}
-      $1==d { for (i=2;i<=NF;i++) { n=index($i,"="); if (substr($i,1,n-1)==k) { print substr($i,n+1); f=1 } }
-              if (!f) print d; exit }' "$map")
+      $1==d { for (i=2;i<=NF;i++) { n=index($i,"="); if (substr($i,1,n-1)==k) { v=substr($i,n+1); f=1 } else if (substr($i,1,n-1)==k2 && !f) { v=substr($i,n+1) } }
+              print (v != "" ? v : d); exit }' "$map")
   fi
   [[ -z ${val:-} ]] && val=$dep
   [[ $val == "-" ]] && return 0
@@ -2303,7 +2305,7 @@ pond_seed() { # src → what every Pond of that distro gets once: a shell + the 
 }
 pond_wanted() { # pond-src key-src name → should this one go in a Pond? (key-src: apt, or aur / file for what lands in one)
   pond_src_ok "$1" || return 1
-  $POND_WANT || $NIXOS || $BELL && return 0   # (🔔 Bell: other distros' libraries never mix with Bell's)
+  $POND_WANT || $NIXOS && return 0   # (🔔 Bell: like any distro, its own libraries first, from Bell's repo)
   [[ -n $(info_get "$DB/$(pkey "$2" "$3")/info" pond 2>/dev/null) ]]   # already in one: it stays there
 }
 pond_keep() { # root src names… → these stay in the Pond when gurt cleans up leftover deps (its base, the build tools)
@@ -3314,7 +3316,7 @@ foreign_dep() { # src dep
   g=""; $nat_ok && g=$(rev_map "$(src_pm "$src")" "$dep")
   if [[ -n $g ]]; then
     nat=$(map_dep "$g")
-    if [[ -n $nat ]] && { [[ $(src_pm "$src") == "$PM" ]] || [[ $g != "$dep" ]] || pm_available "$nat"; }; then
+    if [[ -n $nat ]] && { [[ $(src_pm "$src") == "$PM" ]] || { [[ $g != "$dep" ]] && ! $BELL; } || pm_available "${nat%% *}"; }; then   # 🔔 Bell's repo is still growing: only what it has
       # shellcheck disable=SC2206
       NATIVE_Q+=($nat); return 0
     fi
