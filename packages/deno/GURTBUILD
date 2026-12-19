@@ -1,6 +1,6 @@
 # Modern JavaScript and TypeScript runtime with tools built in
 pkgname=deno
-pkgver=2.9.7
+pkgver=2.9.9
 pkgrel=1
 pkgdesc="Modern JavaScript and TypeScript runtime with tools built in"
 url="https://github.com/denoland/deno"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/denoland/deno/releases/download/${_tag}/deno-x86_64-unknown-linux-gnu.zip")
 source_aarch64=("https://github.com/denoland/deno/releases/download/${_tag}/deno-aarch64-unknown-linux-gnu.zip")
-sha256sums_x86_64=(c6527f24f4b16031d3ae4fa9f658d5f11534c8d84ce7dc8502420280919c3490)
-sha256sums_aarch64=(c832298b1ad4422481334855f6003e0f54145762c5a134f20a489511d2f65bbf)
+sha256sums_x86_64=('96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909')
+sha256sums_aarch64=('038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1')
 
 package() {
   local f
