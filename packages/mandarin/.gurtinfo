@@ -1,0 +1,23 @@
+pkgname = mandarin
+pkgver = 0.5.0
+pkgrel = 1
+pkgdesc = Make the USB stick that boots and installs macOS on a PC, from a terminal or a window
+url = https://github.com/clrealy/Mandarin
+license = GPL-3.0-or-later
+maintainer = clrealy
+category = system
+arch = x86_64
+makedepends = cc
+makedepends = cmake
+makedepends = ninja
+makedepends = git
+makedepends = python3
+makedepends = pkg-config
+makedepends = clang
+makedepends = lld
+makedepends = llvm-dev
+makedepends = glslang
+source = Mandarin::git+https://github.com/clrealy/Mandarin.git#commit=32c1510de013b7a5208ea5aa86b08b0a8b996b82
+source = rustup-init::https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
+alias = mandarin-gui
+alias = mandarin-usb-writer
