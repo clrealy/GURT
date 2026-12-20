@@ -601,7 +601,7 @@ nix_search() { # term → nixpkgs packages, gurt style
 # a repo's own package list only has its newest build, so older ones come from the archives that keep them all:
 # Arch's (archive.archlinux.org) and Debian's (snapshot.debian.org). the AUR walks the PKGBUILD's git history,
 # gh/ takes that release's tag, pip / npm / cargo ask for that version. it's held after (gurt unhold lets it update)
-PIN_VER="" PIN_FILE="" PIN_DEPS="" PIN_GOT=""
+PIN_VER="" PIN_FILE="" PIN_DEPS="" PIN_GOT="" PIN_WHY=""
 ARCH_ARCHIVE=${GURT_ARCH_ARCHIVE:-https://archive.archlinux.org/packages}
 DEB_SNAPSHOT=${GURT_DEB_SNAPSHOT:-https://snapshot.debian.org}
 pin_match() { # have want → same version? (want can skip the epoch, the -release and a leading v)
@@ -625,10 +625,11 @@ pin_why() { # src → why it can't pick a version
 pin_installed() { # key reason → is the pinned version the one you have? (then nothing to do)
   pin_on "$2" && is_installed "$1" && pin_match "$(inst_ver "$1")" "$PIN_VER" && ! $FORCE
 }
-pin_recipe() { # name → Main GURT's recipe has to build that version
-  is_gurt_pkg "$1" || die "Main GURT has no $1 to pin: name a source, like gurt install aur/$1 --version $PIN_VER (gurt search $1 shows where it is)"
+pin_recipe() { # name → Main GURT's recipe builds that version (else: false, and PIN_WHY says what it builds)
+  PIN_WHY=""
+  is_gurt_pkg "$1" || { PIN_WHY="Main GURT has no $1"; return 1; }
   local v; v=$(repo_ver "$1")
-  pin_match "$v" "$PIN_VER" || die "Main GURT's $1 recipe builds $v, not $PIN_VER (other sources keep old versions: gurt install aur/$1 --version $PIN_VER, or pacman/ apt/ gh/ …)"
+  pin_match "$v" "$PIN_VER" || { PIN_WHY="Main GURT's $1 recipe builds $v"; return 1; }
   export GURT_NATIVE=0
 }
 pin_old() { # src name → an older build, downloaded + checked: PIN_FILE, PIN_GOT (its version), PIN_DEPS
@@ -636,6 +637,7 @@ pin_old() { # src name → an older build, downloaded + checked: PIN_FILE, PIN_G
   PIN_FILE="" PIN_GOT="" PIN_DEPS=""
   case $src in
     pacman) pin_arch_archive "$name" ;;
+    dnf)    pin_koji "$name" ;;
     apt)    [[ $APT_MIRROR == *ubuntu* ]] && die "apt/ points at Ubuntu here, which keeps only its newest: Debian's archive of every version is snapshot.debian.org (APT_MIRROR=https://deb.debian.org/debian in /etc/gurt.conf)"
             pin_deb_snapshot "$name" ;;
     *)      die "$src/ only keeps $name's newest build, so there's no $PIN_VER to get (aur/ pacman/ and apt/ keep old versions)" ;;
@@ -697,6 +699,180 @@ for want in (da, "all"):
   fi
   verify "$PIN_FILE" "$hash" sha1 || { rm -f "$PIN_FILE"; die "🚩 $fname doesn't match snapshot.debian.org's checksum"; }
 }
+# 📌 sources that don't keep old versions in their own list: gurt finds the version where it does live, by itself
+KOJI=${GURT_KOJI:-https://kojipkgs.fedoraproject.org/packages}
+NIXHUB=${GURT_NIXHUB:-https://search.devbox.sh}
+PIN_SPEC=""   # what got installed, for pin_hold (a fallback lands under another source)
+pin_links() { grep -o 'href="[^"?]*"' "$1" | sed 's/^href="//; s/"$//; s|/$||; s|.*/||' | sed 's/%3A/:/g; s/%2B/+/g'; }
+pin_arch_find() { # name → "version<TAB>file" of the newest matching build in the Arch Archive (nothing: none)
+  local name=$1 t f v pick=""
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  fetch_quiet "$(pin_dir_url "$ARCH_ARCHIVE/${name:0:1}/$name")" "$t" 2>/dev/null || { rm -f "$t"; return 1; }
+  while IFS= read -r f; do
+    [[ $f =~ ^${name//+/\\+}-([^-]+-[^-]+)-($CARCH|any)\.pkg\.tar\.(zst|xz)$ ]] || continue
+    v=${BASH_REMATCH[1]}; pin_match "$v" "$PIN_VER" || continue
+    [[ -z $pick ]] || vnewer "${pick%%$'\t'*}" "$v" && pick="$v"$'\t'"$f"
+  done < <(pin_links "$t")
+  rm -f "$t"; [[ -n $pick ]] && echo "$pick"
+}
+pin_deb_find() { # name → the Debian version snapshot.debian.org has for it (nothing: none)
+  [[ $APT_MIRROR == *ubuntu* ]] && return 1
+  command -v python3 >/dev/null || return 1
+  curl -fsSL "$(pin_dir_url "$DEB_SNAPSHOT/mr/binary/$1")" 2>/dev/null | python3 -c 'import json, sys
+want = sys.argv[1]
+def same(h):
+    h = h.lstrip("v"); w = want.lstrip("v")
+    if ":" in h and ":" not in w: h = h.split(":", 1)[1]
+    return h == w or h.rsplit("-", 1)[0] == w
+vs = [r["binary_version"] for r in json.load(sys.stdin).get("result", []) if same(r.get("binary_version", ""))]
+vs and print(vs[0])' "$PIN_VER" 2>/dev/null | grep .
+}
+pin_koji_find() { # name → "version-release<TAB>url" of Fedora's build (Koji keeps every one), newest release first, yours preferred
+  local name=$1 t v r a fc="" vers=() rels=() want_rel=""
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  fetch_quiet "$(pin_dir_url "$KOJI/$name")" "$t" 2>/dev/null || { rm -f "$t"; return 1; }
+  mapfile -t vers < <(pin_links "$t" | grep -xF -e "$PIN_VER" -e "${PIN_VER%-*}" | sort -u)
+  (( ${#vers[@]} )) || { rm -f "$t"; return 1; }
+  v=${vers[0]}; [[ $PIN_VER == "$v"-* ]] && want_rel=${PIN_VER#"$v"-}
+  [[ -r /etc/os-release ]] && fc=$(. /etc/os-release 2>/dev/null; [[ ${ID:-} == fedora ]] && echo ".fc${VERSION_ID:-}")
+  fetch_quiet "$(pin_dir_url "$KOJI/$name/$v")" "$t" 2>/dev/null || { rm -f "$t"; return 1; }
+  mapfile -t rels < <(pin_links "$t" | grep -E '^[0-9][^/]*$' | sort -rV)
+  rm -f "$t"
+  for r in $( { printf '%s\n' "${rels[@]}" | grep -F -- "$fc"; printf '%s\n' "${rels[@]}"; } | awk '!s[$0]++'); do
+    [[ -z $want_rel || $r == "$want_rel" ]] || continue
+    for a in "$CARCH" noarch; do
+      if fetch_quiet "$KOJI/$name/$v/$r/$a/$name-$v-$r.$a.rpm" /dev/null 2>/dev/null; then
+        printf '%s\t%s\n' "$v-$r" "$KOJI/$name/$v/$r/$a/$name-$v-$r.$a.rpm"; return 0
+      fi
+    done
+  done
+  return 1
+}
+pin_koji() { # name → PIN_FILE from Koji
+  local row f
+  msg2 "looking for $1 $PIN_VER in Fedora's build archive (Koji)"
+  row=$(pin_koji_find "$1") || die "Fedora's build archive (Koji) has no $1 $PIN_VER for $CARCH"
+  PIN_GOT=${row%%$'\t'*}; f=${row#*$'\t'}
+  mkdir -p "$GURT_CACHE/foreign/dnf"; PIN_FILE="$GURT_CACHE/foreign/dnf/${f##*/}"
+  [[ -s $PIN_FILE ]] || { msg2 "downloading ${f##*/}"; download "$f" "$PIN_FILE.part" && mv "$PIN_FILE.part" "$PIN_FILE" || die "couldn't download ${f##*/}"; }
+  if command -v rpm >/dev/null && rpm -K "$PIN_FILE" 2>/dev/null | grep -qi 'signatures ok\|pgp.*ok\|digests signatures OK'; then msg2 "signature ok 🔏 (Fedora's key)"
+  else warn "couldn't check ${f##*/}'s signature here (no Fedora key in rpm): it came over https from kojipkgs.fedoraproject.org"; fi
+}
+pin_aur_has() { # name → does the AUR package's history have that version?
+  local dir h t v
+  dir=$(aur_clone "$1" 2>/dev/null) || return 1
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  while IFS= read -r h; do
+    git -C "$dir" show "$h:.SRCINFO" > "$t" 2>/dev/null || continue
+    v=$(aur_srcinfo_ver "$t"); pin_match "$v" "$PIN_VER" && { rm -f "$t"; return 0; }
+  done < <(git -C "$dir" log --format=%H -- .SRCINFO 2>/dev/null)
+  rm -f "$t"; return 1
+}
+pin_idx_has() { # src name → does the source's own list have that version?
+  local row F; ( ensure_idx "$1" ) >/dev/null 2>&1 || return 1
+  row=$(idx_lookup "$1" "$2"); [[ -n $row ]] || return 1
+  tsv "$row"; pin_match "${F[1]:-}" "$PIN_VER"
+}
+pin_fallback() { # name why → the version from a source that keeps old ones (yours first)
+  local n=$1 why=$2 s order=()
+  case $PM in
+    pacman) order=(pacman aur dnf apt) ;; apt) order=(apt pacman aur dnf) ;; dnf|yum) order=(dnf pacman aur apt) ;;
+    *) order=(pacman aur dnf apt) ;;
+  esac
+  msg2 "$why: looking for $n $PIN_VER where old versions are kept (${order[*]})"
+  for s in "${order[@]}"; do
+    case $s in
+      pacman) pin_arch_find "$n" >/dev/null || continue ;;
+      apt)    pin_deb_find "$n" >/dev/null || continue ;;
+      dnf)    pin_koji_find "$n" >/dev/null || continue ;;
+      aur)    pin_aur_has "$n" || continue ;;
+    esac
+    msg "$why, so gurt gets $n $PIN_VER from $s/ instead 🔁"
+    PIN_SPEC="$s/$n"; install_any "$s/$n" explicit; return 0
+  done
+  die "$why, and none of the archives that keep old versions have $n $PIN_VER either (looked in: ${order[*]})"
+}
+snap_pin_install() { # name reason → the Snap Store channel that has that version
+  local name=$1 reason=$2 ch="" out
+  ensure_snap
+  ch=$(snap info "$name" 2>/dev/null | awk -v w="$PIN_VER" '
+    /^channels:/ { c = 1; next } c && /^[^ ]/ { c = 0 }
+    c && $1 ~ /:$/ { n = $1; sub(/:$/, "", n); v = $2; sub(/^v/, "", v); ww = w; sub(/^v/, "", ww)
+      if (v == ww || index(v, ww "-") == 1 || index(v, ww "+") == 1) { print n; exit } }')
+  [[ -n $ch ]] || die "no channel of snap/$name has $PIN_VER right now (the Snap Store only serves what its channels point at: snap info $name)"
+  PIN_SPEC="snap/$name"
+  [[ $reason == explicit ]] && { ask "install $name $PIN_VER from the Snap Store (channel $ch)?" || die "aborted, no cap"; }
+  msg "installing $name from the Snap Store's $ch channel 📦"
+  if ! out=$(asroot snap install --channel="$ch" "$name" 2>&1); then
+    grep -qi classic <<<"$out" || { printf '%s\n' "$out" >&2; die "snap couldn't install $name"; }
+    warn "$name needs 'classic' mode — that means it runs WITHOUT snap's sandbox (full access, like a normal app)"
+    ask "install $name in classic mode?" || die "aborted"
+    asroot snap install --classic --channel="$ch" "$name" || die "snap couldn't install $name"
+  fi
+  asroot snap refresh --hold=forever "$name" >/dev/null 2>&1 || warn "this snapd can't hold $name: it may update itself"
+  record_meta "snap:$name" "$name" "$(snap list "$name" 2>/dev/null | awk 'NR == 2 {print $2}')" "Snap Store app ($ch)" "$reason" snap
+  log_hist install "snap:$name"
+}
+flatpak_pin_install() { # name reason → Flathub's commit of that version
+  local id c v found="" n=0
+  ensure_flatpak; id=$(flatpak_resolve "$1")
+  msg2 "looking through Flathub's builds of $id for $PIN_VER"
+  while IFS= read -r c; do
+    (( n++ < 60 )) || break
+    v=$(flatpak remote-info "$FP_SCOPE" --commit="$c" flathub "$id" 2>/dev/null | awk -F': *' '/^ *Version:/ { print $2; exit }')
+    [[ -n $v ]] && pin_match "$v" "$PIN_VER" && { found=$c; break; }
+  done < <(flatpak remote-info "$FP_SCOPE" --log flathub "$id" 2>/dev/null | awk '/^ *Commit:/ { print $2 }')
+  [[ -n $found ]] || die "Flathub's last $n builds of $id don't have $PIN_VER"
+  PIN_SPEC="flatpak/$id"
+  [[ $2 == explicit ]] && { ask "install $id $PIN_VER from Flathub (build ${found:0:12})?" || die "aborted, no cap"; }
+  msg "installing $id $PIN_VER from Flathub 📦"
+  flatpak install "$FP_SCOPE" -y --noninteractive flathub "$id" || die "flatpak couldn't install $id"
+  flatpak update "$FP_SCOPE" -y --noninteractive --commit="$found" "$id" || die "flatpak couldn't go to $id's $PIN_VER build"
+  flatpak mask "$FP_SCOPE" "$id" >/dev/null 2>&1 || warn "this flatpak can't mask $id: flatpak update may move it"
+  record_meta "flatpak:$id" "$id" "$PIN_VER" "Flathub app" "$2" flatpak
+  log_hist install "flatpak:$id"
+}
+brew_pin_install() { # name reason → Homebrew's versioned formula (name@version)
+  local c b
+  b=$(brew_find) || die "brew/ needs Homebrew first: gurt install brew/$1 sets it up (then --version $PIN_VER)"
+  for c in "$1@$PIN_VER" "$1@${PIN_VER%.*}" "$1@${PIN_VER%%.*}"; do
+    "$b" info "$c" >/dev/null 2>&1 || continue
+    msg2 "Homebrew keeps $PIN_VER as its own formula: $c"
+    PIN_SPEC="brew/$c"; brew_install "$c" "$2"
+    "$b" pin "$c" >/dev/null 2>&1 || true
+    return 0
+  done
+  die "Homebrew has no $1@$PIN_VER (or @${PIN_VER%.*}): its versioned formulas are the only old ones it keeps (brew search '/^$1@/')"
+}
+nix_pin_install() { # attr reason → the nixpkgs revision that had that version (nixhub's list)
+  local a=$1 reason=$2 j row rev ap sys ref out
+  nur_nix; need_tool python3 "finding old nixpkgs versions"
+  sys=$(nix_system)
+  msg2 "looking for $a $PIN_VER in nixpkgs' history (nixhub)"
+  if [[ $NIXHUB == file://* ]]; then j=$(curl -fsSL "$NIXHUB/v2/pkg/$a.json" 2>/dev/null); else j=$(curl -fsSL "$NIXHUB/v2/pkg?name=$(urlenc "$a")" 2>/dev/null); fi ||
+    die "couldn't ask nixhub about $a"
+  row=$(python3 -c 'import json, sys
+want, sysn = sys.argv[1].lstrip("v"), sys.argv[2]
+for r in json.load(sys.stdin).get("releases", []):
+    v = str(r.get("version", "")).lstrip("v")
+    if v != want and not v.startswith(want + "-"): continue
+    ps = r.get("platforms") or []
+    p = next((p for p in ps if p.get("system") == sysn), ps[0] if ps else None)
+    if p and p.get("commit_hash"): print(p["commit_hash"] + "\t" + (p.get("attribute_path") or "") + "\t" + v); break' "$PIN_VER" "$sys" <<<"$j" 2>/dev/null) || true
+  [[ -n $row ]] || die "nixpkgs never had $a $PIN_VER (as far as nixhub knows)"
+  IFS=$'\t' read -r rev ap _ <<<"$row"; ap=${ap:-$a}
+  [[ $rev =~ ^[0-9a-f]{7,40}$ ]] && nix_attr_ok "$ap" || die "nixhub's answer for $a looks off — not using it 🚩"
+  ref="github:NixOS/nixpkgs/$rev#$ap"; PIN_SPEC="nix/$a"
+  [[ $reason == explicit ]] && { ask "install nix/$a $PIN_VER (nixpkgs at ${rev:0:12})?" || die "aborted, no cap"; }
+  msg "installing $a $PIN_VER from nixpkgs ${rev:0:12} ❄️"
+  if nix_newstyle || { [[ ! -e $HOME/.nix-profile ]] && ! nix_channels; }; then
+    "${NIXF[@]}" profile add "${NIXP[@]}" "$ref" 2>/dev/null || "${NIXF[@]}" profile install "${NIXP[@]}" "$ref" || die "nix couldn't install $ref"
+  else out=$("${NIXF[@]}" build --no-link --print-out-paths "$ref") && nix-env -i "${out%%$'\n'*}" || die "nix couldn't install $ref"; fi
+  record_meta "nix:$a" "$a" "$PIN_VER" "nixpkgs package (at ${rev:0:12})" "$reason" nix
+  printf 'nixpkgs_rev = %s\n' "$rev" | asroot tee -a "$DB/nix:$a/info" >/dev/null
+  log_hist install "nix:$a"
+}
+
 aur_pin() { # dir → check out the PKGBUILD from when it was that version
   local dir=$1 h t v
   t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
@@ -708,7 +884,7 @@ aur_pin() { # dir → check out the PKGBUILD from when it was that version
   rm -f "$t"; return 1
 }
 pin_hold() { # spec → held at what it just installed
-  local k; k=$(resolve_key "$1" 2>/dev/null) || return 0
+  local k; k=$(resolve_key "${PIN_SPEC:-$1}" 2>/dev/null) || return 0
   echo held | asroot tee "$DB/$k/held" >/dev/null
   msg "$(pretty "$k") stays at $(inst_ver "$k") 📌 (held: gurt upgrade skips it. gurt unhold $(pretty "$k") lets it update)"
 }
@@ -2628,16 +2804,24 @@ install_any() { # spec reason
       eopkg) die "--box doesn't do Solus: there's no Solus container image for distrobox. eopkg/ installs straight onto your system" ;;
       *) die "--box works with apt/ dnf/ zypper/ pacman/ xbps/ (gurt, aur, flatpak and snap already run fine without it)" ;; esac
   fi
-  if pin_on "$reason"; then
+  if pin_on "$reason"; then   # 📌 a chosen version: wherever it lives
     case $src in
-      gurt|dirt|bell|aur|gh|pip|npm|cargo) ;;
-      *) is_binary_src "$src" || die "$src/ can't install a chosen version: $(pin_why "$src") (without --version: the newest)" ;;
+      gurt|dirt|bell|aur|gh|pip|npm|cargo|pacman|apt|dnf) ;;
+      flatpak) flatpak_pin_install "$name" "$reason"; return ;;
+      snap)    snap_pin_install "$name" "$reason"; return ;;
+      brew)    brew_pin_install "$name" "$reason"; return ;;
+      nix)     nix_pin_install "$name" "$reason"; return ;;
+      nur|sys|android|crew|git|file) die "$src/ can't install a chosen version: $(pin_why "$src") (without --version: the newest)" ;;
+      obs)     pin_fallback "${name##*/}" "an OBS project only keeps its newest build"; return ;;
+      *) if ! { is_binary_src "$src" && pin_idx_has "$src" "$name"; }; then pin_fallback "$name" "$src/ only keeps $name's newest"; return; fi ;;
     esac
   fi
   case $src in
-    gurt) ensure_repo; pin_on "$reason" && PKG_TREE=packages pin_recipe "$name"
+    gurt) ensure_repo
+          if pin_on "$reason" && ! PKG_TREE=packages pin_recipe "$name"; then pin_fallback "$name" "$PIN_WHY"; return; fi
           PKG_TREE=packages TREE_SRC=gurt resolve_and_install "$name" "$reason" ;;
-    dirt) pin_on "$reason" && PKG_TREE=dirt pin_recipe "$name"; dirt_install "$name" "$reason" ;;
+    dirt) if pin_on "$reason" && ! PKG_TREE=dirt pin_recipe "$name"; then die "$PIN_WHY, not $PIN_VER (DIRT doesn't fall back to other sources)"; fi
+          dirt_install "$name" "$reason" ;;
     sys)  sys_install "$name" "$reason" ;;
     bell) bell_install "$name" "$reason" ;;
     git)  local u; u=$(info_get "$DB/git:$name/info" outsource_url 2>/dev/null)
@@ -3037,7 +3221,7 @@ bell_install() { # name reason → from Bell's repo, with what it needs (sys/ pa
     bell_install "$p" "$reason"; return
   fi
   tsv "$row"; ver=${F[1]}; url=${F[2]}; sum=${F[3]#sha256:}; deps=${F[4]:-}
-  if pin_on "$reason" && ! pin_match "$ver" "$PIN_VER"; then die "Bell's repo has bell/$name $ver, not $PIN_VER (it keeps the newest)"; fi
+  if pin_on "$reason" && ! pin_match "$ver" "$PIN_VER"; then pin_fallback "$name" "Bell's repo has $name $ver"; return; fi
   if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
     [[ $reason == explicit ]] && msg "bell/$name $(inst_ver "$key") is already installed and up to date 👍"
     return 0
@@ -10031,7 +10215,8 @@ ${B}using packages${R0}
   search [src/]term    find packages   (-a searches every source · "like photoshop" finds apps like it)
   info [src/]pkg       show package details
   install [src/]pkg…   install (deps come from your distro first, then the source)
-                       --version <ver> (-v): that version, held there 📌 (pacman/ apt/ from their archives, aur/ gh/ pip/ npm/ cargo/)
+                       --version <ver> (-v): that version, held there 📌 (from wherever it still lives: the Arch Archive,
+                       snapshot.debian.org, Koji, the AUR's history, a Flathub build, a snap channel, an old nixpkgs, brew's @…)
   update               refresh package lists + show what's outdated (installs nothing)
   upgrade              update EVERYTHING: your system (pacman -Syu / zypper dup / apt full-upgrade / dnf upgrade…),
                        then everything gurt installed, flatpaks + snaps (--no-system: skip the system part)

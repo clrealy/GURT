@@ -75,13 +75,86 @@ AUR_URL="file://$t/aur" "$gurt" -y --no-box install aur/pinme --version 1.0 > "$
 if AUR_URL="file://$t/aur" "$gurt" -y --no-box install aur/pinme --version 3.0 > "$t/out/u2" 2>&1; then fail "aur/pinme 3.0 (never existed) installed"; fi
 grep -q 'was never 3.0' "$t/out/u2" || { cat "$t/out/u2"; fail "no 'aur/pinme was never 3.0'"; }
 
-# ── the ones that can't, and how they say it ──
-if "$gurt" -y install flatpak/org.gimp.GIMP --version 2.10 > "$t/out/f" 2>&1; then fail "flatpak/ took a version"; fi
-grep -q "flatpak/ can't install a chosen version: Flathub keeps one build" "$t/out/f" || { cat "$t/out/f"; fail "flatpak/ didn't say why"; }
+# ── the ones whose own list only has the newest: gurt goes where the version lives ──
+bin=$t/bin; mkdir -p "$bin"; export PATH="$bin:$PATH" T_LOG=$t/log; : > "$T_LOG"
+# zypper/: openSUSE's mirror only has 2.12 → another source that keeps old versions (yours first)
+printf 'hello\t2.12-1\tx/hello-2.12-1.rpm\tsha256:00\t\tsays hello\t\n' > "$t/cache/index/zypper.v2.tsv"
+if command -v dpkg-deb >/dev/null; then rm -rf "$t/cache/foreign/apt"; cp "$t/hello.deb" "$s/file/$h"; fi   # (the junk one above is gone)
+GURT_DEB_SNAPSHOT="file://${s:-$t/nosnap}" APT_MIRROR=https://deb.debian.org/debian "$gurt" -y --no-box install zypper/hello --version 2.10 > "$t/out/z" 2>&1 ||
+  { cat "$t/out/z"; fail "zypper/hello --version 2.10 didn't fall back"; }
+grep -q 'instead 🔁' "$t/out/z" || { cat "$t/out/z"; fail "it didn't say where it got 2.10 instead"; }
+k=$(sed -n 's/.*gets hello 2.10 from \([a-z]*\)\/ instead.*/\1/p' "$t/out/z" | head -n1)
+[[ -n $k && -f $db/$k:hello/held ]] || { cat "$t/out/z"; ls "$db"; fail "the fallback ($k/hello) isn't installed + held"; }
+"$gurt" -y remove "$k/hello" >/dev/null 2>&1 || true
+
+# dnf/: Fedora's build archive (Koji)
+if command -v dpkg-deb >/dev/null; then
+  kj=$t/koji/htop; mkdir -p "$kj/3.2.2/2.fc41/$arch" "$kj/3.2.2/1.fc40/$arch"
+  d=$t/deb/htop; mkdir -p "$d/DEBIAN" "$d/usr/bin"; echo "htop 3.2.2" > "$d/usr/bin/htop"
+  printf 'Package: htop\nVersion: 3.2.2-2.fc41\nArchitecture: %s\nMaintainer: t <t@t>\nDescription: top\n' "$da" > "$d/DEBIAN/control"
+  dpkg-deb -Zgzip --root-owner-group -b "$d" "$t/htop.deb" >/dev/null
+  ( cd "$t" && "$gurt" convert htop.deb rpm ) > "$t/out/cv" 2>&1 || { cat "$t/out/cv"; fail "couldn't make the test .rpm"; }
+  mv "$t"/htop*.rpm "$kj/3.2.2/2.fc41/$arch/htop-3.2.2-2.fc41.$arch.rpm"
+  echo '<a href="3.2.2/">3.2.2/</a> <a href="3.3.0/">3.3.0/</a>' > "$kj/index.html"
+  echo '<a href="1.fc40/">1.fc40/</a> <a href="2.fc41/">2.fc41/</a>' > "$kj/3.2.2/index.html"
+  printf 'htop\t3.3.0-1.fc42\tx/htop-3.3.0.rpm\tsha256:00\t\ttop\t\n' > "$t/cache/index/dnf.v2.tsv"
+  GURT_KOJI="file://$t/koji" "$gurt" -y --no-box install dnf/htop -v 3.2.2 > "$t/out/k" 2>&1 || { cat "$t/out/k"; fail "dnf/htop -v 3.2.2 (Koji) failed"; }
+  [[ $(cat "$root/usr/bin/htop") == "htop 3.2.2" && -f $db/dnf:htop/held ]] || { cat "$t/out/k"; fail "dnf/htop isn't Koji's 3.2.2, held"; }
+fi
+
+# flatpak/: the Flathub build that was that version
+cat > "$bin/flatpak" <<'S'
+#!/bin/sh
+echo "flatpak $*" >> "$T_LOG"
+case "$*" in
+  *remotes*) echo flathub ;;
+  *"remote-info"*--log*) printf '        ID: org.test.App\n    Commit: c3\n   History:\n\n    Commit: c2\n\n    Commit: c1\n' ;;
+  *"remote-info"*--commit=c3*) echo '   Version: 3.0' ;;
+  *"remote-info"*--commit=c2*) echo '   Version: 2.10.4' ;;
+  *"remote-info"*--commit=c1*) echo '   Version: 2.10.2' ;;
+esac
+exit 0
+S
+# snap/: the channel that has it
+cat > "$bin/snap" <<'S'
+#!/bin/sh
+echo "snap $*" >> "$T_LOG"
+case $1 in
+  info) printf 'name: tool\nchannels:\n  latest/stable:    3.1   2025-01-01 (30) 10MB -\n  2.x/stable:       2.9.1 2024-01-01 (20) 9MB -\n  2.x/edge:         ↑\ninstalled: -\n' ;;
+  list) printf 'Name Version Rev\ntool 2.9.1 20\n' ;;
+esac
+exit 0
+S
+# nix/: the nixpkgs revision that had it
+cat > "$bin/nix" <<'S'
+#!/bin/sh
+echo "nix $*" >> "$T_LOG"
+case " $* " in
+  *" eval "*currentSystem*) printf '%s-linux' "$(uname -m)" ;;
+  *" profile add "*) mkdir -p "$HOME/.nix-profile"; echo '{}' > "$HOME/.nix-profile/manifest.json" ;;
+  *) exit 1 ;;
+esac
+S
+printf '#!/bin/sh\nexit 1\n' > "$bin/nix-instantiate"; chmod +x "$bin"/*
+mkdir -p "$t/nixhub/v2/pkg"
+printf '{"name":"hello","releases":[{"version":"2.12.1","platforms":[{"system":"%s-linux","attribute_path":"hello","commit_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},{"version":"2.10","platforms":[{"system":"%s-linux","attribute_path":"hello","commit_hash":"0123456789abcdef0123456789abcdef01234567"}]}]}' "$arch" "$arch" > "$t/nixhub/v2/pkg/hello.json"
+"$gurt" -y install flatpak/org.test.App --version 2.10.4 > "$t/out/fp" 2>&1 || { cat "$t/out/fp"; fail "flatpak/ --version failed"; }
+grep -q 'flatpak update.*--commit=c2 org.test.App' "$T_LOG" && grep -q 'flatpak mask.*org.test.App' "$T_LOG" || { cat "$T_LOG"; fail "flatpak didn't go to the 2.10.4 build (c2) + mask it"; }
+[[ -f $db/flatpak:org.test.App/held ]] || fail "the pinned flatpak isn't held"
+"$gurt" -y install snap/tool -v 2.9.1 > "$t/out/sn" 2>&1 || { cat "$t/out/sn"; fail "snap/ --version failed"; }
+grep -q 'snap install --channel=2.x/stable tool' "$T_LOG" && grep -q 'snap refresh --hold=forever tool' "$T_LOG" || { cat "$T_LOG"; fail "snap didn't take the 2.x/stable channel + hold it"; }
+GURT_NIXHUB="file://$t/nixhub" "$gurt" -y install nix/hello -v 2.10 > "$t/out/nx" 2>&1 || { cat "$t/out/nx"; fail "nix/ --version failed"; }
+grep -q 'profile add github:NixOS/nixpkgs/0123456789abcdef0123456789abcdef01234567#hello' "$T_LOG" || { cat "$T_LOG"; fail "nix didn't install hello from the revision that had 2.10"; }
+[[ -f $db/nix:hello/held ]] || fail "the pinned nix/hello isn't held"
+if GURT_NIXHUB="file://$t/nixhub" "$gurt" -y install nix/hello -v 9.9 > "$t/out/n9" 2>&1; then fail "nix/hello 9.9 (never existed) installed"; fi
+
+# ── what's left says why ──
+if "$gurt" -y install sys/glibc --version 2.30 > "$t/out/f" 2>&1; then fail "sys/ took a version"; fi
+grep -q "sys/ can't install a chosen version" "$t/out/f" || { cat "$t/out/f"; fail "sys/ didn't say why"; }
 if "$gurt" -y install a b --version 1 > "$t/out/m" 2>&1; then fail "--version took two apps"; fi
 grep -q 'one app at a time' "$t/out/m" || { cat "$t/out/m"; fail "no 'one app at a time'"; }
 if "$gurt" -y install pacman/hello --version > "$t/out/e" 2>&1; then fail "--version with no version went on"; fi
 grep -q 'needs a version' "$t/out/e" || { cat "$t/out/e"; fail "no 'needs a version'"; }
 "$gurt" --version 2>&1 | grep -qi 'gurt' || fail "gurt --version stopped printing gurt's version"
 rm -rf "${t:?}"
-echo "--version: the Arch Archive, snapshot.debian.org, the AUR's history, held after; the rest say why ✅"
+echo "--version: the Arch Archive, snapshot.debian.org, Koji, the AUR's history, Flathub builds, snap channels, nixpkgs revisions, the fallback chain, all held ✅"

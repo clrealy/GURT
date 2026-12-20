@@ -30,9 +30,15 @@ gurt install apt/htop -v 3.2.2                # from snapshot.debian.org (every 
 gurt install aur/yay -v 12.3.5                # the PKGBUILD from back then, built from source
 gurt install gh/neovim/neovim -v 0.10.0       # that release
 gurt install pip/black -v 24.1.0              # pip / npm / cargo: any published version
+gurt install dnf/htop -v 3.2.2                # from Koji, Fedora's archive of every build
+gurt install flatpak/gimp -v 2.10.38          # the Flathub build that was 2.10.38 (then masked)
+gurt install snap/node -v 20.11.1             # the channel that has it (then held in snapd)
+gurt install nix/nodejs -v 18.19.0            # nixpkgs from back when it was 18.19.0 (nixhub finds the revision)
+gurt install brew/python -v 3.11              # Homebrew's own versioned formula, python@3.11
+gurt install firefox -v 128.0                 # Main GURT's recipe is newer? gurt finds 128.0 elsewhere
 ```
 
-Main GURT recipes only build their own version. Fedora, openSUSE, Alpine, Void, Solus and Gentoo's mirrors only keep the newest, and Flathub, Snap, nixpkgs and Homebrew don't pick versions this way: gurt says so, and what to do instead.
+When a source's own list only has the newest (Main GURT recipes, openSUSE, Alpine, Void, Solus, Gentoo, Bell, OBS), gurt looks where old versions are kept, your distro's archive first (the Arch Archive, snapshot.debian.org, Koji, the AUR's history), and says where it got it.
 
 Prefer flags? `--repo` works too, and `aur/yay` and `yay --repo aur` do the exact same thing:
 
