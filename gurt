@@ -597,6 +597,268 @@ nix_search() { # term → nixpkgs packages, gurt style
   awk -F'\t' -v m="$MAG" -v b="$B" -v g="$GRN" -v z="$R0" '{ printf "%snix/%s%s%s%s %s%s%s\n", m, z, b, $2, z, g, $3, z; if ($4 != "") print "    " $4 }' <<<"$rows"
 }
 
+# ── 🧊 NUR: the Nix User Repository (nix-community/NUR): people's own nix packages, into your nix profile ──
+# nur/<user>/<package> (or nur/<user>.<package>) → nix profile install github:nix-community/NUR#repos.<user>.<package>.
+# no Nix yet? gurt offers to install it (nixos.org's installer). the search list is NUR's own (nur-search's packages.json)
+NUR_FLAKE=${GURT_NUR_FLAKE:-github:nix-community/NUR}
+NUR_INDEX_URL=${GURT_NUR_INDEX:-https://raw.githubusercontent.com/nix-community/nur-search/master/data/packages.json}
+nur_name() { # user/pkg | user.pkg → user.pkg (nothing: not a NUR name)
+  local n=${1/\//.}
+  [[ $n =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_+-][A-Za-z0-9_.+-]*$ && $n != *..* && $n != *. ]] && echo "$n"
+}
+nur_nix() { # nix on PATH, or offer to install it
+  command -v nix >/dev/null && return 0
+  if [[ -x /nix/var/nix/profiles/default/bin/nix ]]; then PATH="/nix/var/nix/profiles/default/bin:$PATH"; return 0; fi
+  cros_native_no "nur/ (it needs Nix)"
+  warn "nur/ packages are Nix packages, and this computer doesn't have Nix yet"
+  ask "install Nix now? (nixos.org's official installer, multi-user: it makes /nix and asks for your password)" ||
+    die "no Nix, no NUR 🤷 (get it yourself: https://nixos.org/download)"
+  local t; t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-nix.XXXXXX")
+  fetch_quiet https://nixos.org/nix/install "$t/install" || { rm -rf "$t"; die "couldn't download Nix's installer"; }
+  msg "installing Nix ❄️"
+  sh "$t/install" --daemon --yes || { rm -rf "$t"; die "Nix's installer failed ^"; }
+  rm -rf "$t"
+  # shellcheck disable=SC1091
+  [[ -r /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]] && . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+  PATH="/nix/var/nix/profiles/default/bin:$PATH"
+  command -v nix >/dev/null || die "Nix went in, but there's no nix command yet: open a new terminal, then again"
+  msg "Nix installed ✅ (new terminals have it on PATH)"
+}
+nur_index() { # → NUR's package list as a TSV (user.pkg \t version \t free|closed \t description \t homepage), a day old at most
+  local f="$GURT_CACHE/nur/packages.tsv" t
+  [[ -s $f && -n $(find "$f" -mmin -1440 2>/dev/null) && -z ${GURT_NUR_FRESH:-} ]] && { echo "$f"; return 0; }
+  need_tool jq "reading NUR's package list"
+  mkdir -p "${f%/*}"; t=$(mktemp "$f.XXXXXX")
+  msg2 "getting NUR's package list" >&2
+  if fetch_quiet "$NUR_INDEX_URL" "$t.json" && jq -r 'to_entries[] | .value as $v | select(($v._repo // "") != "" and ($v._attr // "") != "") |
+      [ ($v._repo + "." + $v._attr), ($v.version // ""),
+        (if ($v.meta.unfree // false) or ([$v.meta.license // empty | if type == "array" then .[] else . end | objects | select(.free == false)] | length > 0)
+         then "closed" else "free" end),
+        (($v.meta.description // "") | gsub("[\t\n\r]"; " ")), ($v.meta.homepage // "" | if type == "array" then .[0] else . end | tostring) ] | @tsv' "$t.json" > "$t"; then
+    mv "$t" "$f"; rm -f "$t.json"
+  else rm -f "$t" "$t.json"; [[ -s $f ]] || return 1; warn "couldn't refresh NUR's package list, using the one from before" >&2; fi
+  echo "$f"
+}
+nur_row() { local f; f=$(nur_index) || return 1; awk -F'\t' -v n="$1" '$1 == n { print; exit }' "$f"; }
+nur_search() { # term → NUR packages, gurt style
+  local f rows; f=$(nur_index) || { warn "couldn't get NUR's package list"; return 1; }
+  rows=$(awk -F'\t' -v t="${1,,}" '{ n = tolower($1); b = n; sub(/^[^.]*\./, "", b); d = tolower($4)
+      r = (b == t ? 0 : index(b, t) == 1 ? 1 : index(n, t) ? 2 : index(d, t) ? 3 : -1)
+      if (r >= 0) print r "\t" $1 "\t" ($2 == "" ? "?" : $2) "\t" $4 }' "$f" | sort -t$'\t' -k1,1n -k2,2 | head -n 40)
+  [[ -n $rows ]] || return 1
+  awk -F'\t' -v m="$MAG" -v b="$B" -v g="$GRN" -v z="$R0" '{ printf "%snur/%s%s%s%s %s%s%s\n", m, z, b, $2, z, g, $3, z; if ($4 != "") print "    " $4 }' <<<"$rows"
+}
+nur_install() { # user.pkg [--impure] → into your nix profile
+  local ref="$NUR_FLAKE#repos.$1" out; shift
+  if nix_newstyle || { [[ ! -e $HOME/.nix-profile ]] && ! nix_channels; }; then
+    "${NIXF[@]}" profile add "$@" "${NIXP[@]}" "$ref" 2>/dev/null || "${NIXF[@]}" profile install "$@" "${NIXP[@]}" "$ref"
+  else   # a nix-env profile (nix profile can't touch it): build it, then nix-env takes the result
+    out=$("${NIXF[@]}" build "$@" --no-link --print-out-paths "$ref") || return 1
+    nix-env -i "${out%%$'\n'*}"
+  fi
+}
+nur_remove() { # user.pkg
+  local p=${1#*.}
+  if nix_newstyle; then
+    "${NIXF[@]}" profile remove "${NIXP[@]}" "$p" 2>/dev/null || "${NIXF[@]}" profile remove "${NIXP[@]}" "legacyPackages.$(nix_system).repos.$1"
+  else nix-env -e "$(info_get "$DB/nur:$1/info" nixname 2>/dev/null || echo "$p")"; fi
+}
+nur_meta() { # user.pkg → "version<TAB>free|closed<TAB>description<TAB>homepage": NUR's list first, then nix itself
+  local row; row=$(nur_row "$1" 2>/dev/null || true)
+  if [[ -n $row ]]; then cut -f2- <<<"$row"; return 0; fi
+  "${NIXF[@]}" eval --raw "$NUR_FLAKE#repos.$1" --apply 'd: "${d.version or ""}\t${if d.meta.unfree or false then "closed" else "free"}\t${
+    builtins.replaceStrings ["\n" "\t"] [" " " "] (d.meta.description or "")}\t${toString (d.meta.homepage or "")}"' 2>/dev/null
+}
+nur_pkg_install() { # name reason
+  local n reason=${2:-explicit} key meta ver lic desc home extra=()
+  n=$(nur_name "$1") || die "nur/ packages are nur/<user>/<package> (like nur/mic92/hello-nur): gurt search nur/<name> finds them"
+  key="nur:$n"
+  if is_installed "$key" && ! $FORCE; then
+    [[ $reason == explicit ]] && msg "$(pretty "$key") is already installed (gurt upgrade updates your nix profile) 👍"; return 0
+  fi
+  nur_nix
+  msg2 "asking NUR about $n"
+  meta=$(nur_meta "$n") || meta=""
+  [[ -n $meta ]] || die "NUR has no ${n%%.*}/${n#*.} (try: gurt search nur/${n#*.})"
+  IFS=$'\t' read -r ver lic desc home <<<"$meta"
+  if [[ $lic == closed && $reason == explicit ]]; then
+    foss_strict && die "nur/$n is closed source, and FOSS-only mode is on 🔒 (gurt foss off allows it)"
+    warn "nur/$n is closed source 🔒"
+  fi
+  local who=${n%%.*}; [[ -n $desc ]] || desc="$who's NUR package"
+  if [[ $reason == explicit ]]; then
+    msg2 "NUR is people's own package sets: $who wrote this one, nixpkgs didn't review it"
+    ask "install nur/$n ${ver:-} ($desc)?" || die "aborted, no cap"
+  fi
+  msg "installing $n from NUR ❄️ (into your nix profile, no sudo)"
+  [[ $lic == closed ]] && { export NIXPKGS_ALLOW_UNFREE=1; extra=(--impure); }
+  nur_install "$n" "${extra[@]}" || nur_install "$n" --impure || die "nix couldn't install nur/$n ^"   # some repos fetch without a hash: --impure
+  record_meta "$key" "$n" "${ver:-latest}" "$desc" "$reason" nur
+  [[ -n $home ]] && printf 'url = %s\n' "$home" | asroot tee -a "$DB/$key/info" >/dev/null
+  log_hist install "$key"
+  msg "$(pretty "$key") installed ✅"
+}
+
+# ── 🏗️ OBS: the Open Build Service (build.opensuse.org): projects build packages for many distros ──
+# obs/<project>/<package>: gurt finds the project's build for your distro, adds it to YOUR package manager (zypper, dnf,
+# apt or pacman: a repo file + its signing key, after you say you trust it), then that installs the package. updates come
+# with your system updates. removing the last package from a project takes its repo and key back out
+OBS_MIRROR=${GURT_OBS_MIRROR:-https://download.opensuse.org/repositories}
+OBS_ETC=${GURT_OBS_ETC:-$R/etc}
+OBS_OS_RELEASE=${GURT_OBS_OS_RELEASE:-/etc/os-release}
+obs_path() { echo "${1//:/:\/}"; }   # home:foo:bar → home:/foo:/bar (how the mirror lays them out)
+obs_alias() { local a=${1//:/_}; echo "gurt-obs-${a//[^A-Za-z0-9_.-]/_}"; }
+obs_kind() { case $PM in zypper) echo zypp ;; dnf|yum) echo yum ;; apt) echo apt ;; pacman) echo pacman ;; *) return 1 ;; esac; }
+obs_targets() { # → the OBS repo names that fit this distro, best first
+  local ID="" VERSION_ID="" ID_LIKE="" UBUNTU_CODENAME="" v m
+  # shellcheck disable=SC1090
+  [[ -r $OBS_OS_RELEASE ]] && . "$OBS_OS_RELEASE"
+  v=$VERSION_ID; m=${v%%.*}
+  case $ID in
+    opensuse-tumbleweed) echo openSUSE_Tumbleweed openSUSE_Factory ;;
+    opensuse-slowroll)   echo openSUSE_Slowroll openSUSE_Tumbleweed ;;
+    opensuse-leap*)      echo "$v" "openSUSE_Leap_$v" ;;
+    sles|sled|sle-micro) echo "SLE_${m}_SP${v#*.}" "$v" "openSUSE_Leap_$v" "SLE_$m" ;;
+    fedora)              [[ $v =~ ^[0-9]+$ ]] && echo "Fedora_$v"; echo Fedora_Rawhide ;;
+    debian)              if [[ $m =~ ^[0-9]+$ ]]; then echo "Debian_$m"; else echo Debian_Testing Debian_Unstable; fi ;;
+    ubuntu)              echo "xUbuntu_$v" ;;
+    arch|manjaro*|endeavouros|garuda|cachyos|artix|archarm|icontd) echo Arch ;;
+    almalinux)           echo "AlmaLinux_$m" "RHEL_$m" "CentOS_$m" "EPEL_$m" ;;
+    rocky)               echo "Rocky_$m" "RHEL_$m" "AlmaLinux_$m" "CentOS_$m" "EPEL_$m" ;;
+    rhel|centos|ol)      echo "RHEL_$m" "CentOS_$m" "CentOS_${m}_Stream" "AlmaLinux_$m" "EPEL_$m" ;;
+    *) local u
+       case $UBUNTU_CODENAME in   # Mint, Pop!_OS, Zorin, elementary… are Ubuntu underneath
+         focal) u=20.04 ;; jammy) u=22.04 ;; noble) u=24.04 ;; oracular) u=24.10 ;; plucky) u=25.04 ;; questing) u=25.10 ;; resolute) u=26.04 ;; *) u="" ;;
+       esac
+       if [[ -n $u ]]; then echo "xUbuntu_$u"
+       elif [[ " $ID_LIKE " == *" debian "* ]]; then m=$(cut -d. -f1 "$R/etc/debian_version" 2>/dev/null || true)
+         if [[ $m =~ ^[0-9]+$ ]]; then echo "Debian_$m"; else echo Debian_Testing; fi
+       elif [[ " $ID_LIKE " == *" suse "* ]]; then echo openSUSE_Tumbleweed
+       elif [[ " $ID_LIKE " == *" fedora "* || " $ID_LIKE " == *" rhel "* ]]; then echo "RHEL_$m" "CentOS_$m" "Fedora_$m"
+       elif [[ " $ID_LIKE " == *" arch "* ]]; then echo Arch; fi ;;
+  esac
+}
+obs_probe() { # base kind db → is there a repo of that kind?
+  local t; t=$(mktemp "${TMPDIR:-/tmp}/gurt-obs.XXXXXX")
+  case $2 in
+    zypp|yum) fetch_quiet "$1/repodata/repomd.xml" "$t" 2>/dev/null ;;
+    apt)      fetch_quiet "$1/Release" "$t" 2>/dev/null || fetch_quiet "$1/Packages.gz" "$t" 2>/dev/null ;;
+    pacman)   fetch_quiet "$1/$CARCH/$3.db" "$t" 2>/dev/null ;;
+  esac; local rc=$?
+  rm -f "$t"; return $rc
+}
+obs_keyurl() { case $2 in zypp|yum) echo "$1/repodata/repomd.xml.key" ;; apt) echo "$1/Release.key" ;; pacman) echo "$1/$CARCH/$3.key" ;; esac; }
+obs_trust() { # project keyfile → you say you trust whoever runs the project (-y never says it for you)
+  local uid fpr
+  need_tool gpg "checking the project's signing key"
+  fpr=$(gpg --batch --show-keys --with-colons "$2" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+  uid=$(gpg --batch --show-keys --with-colons "$2" 2>/dev/null | awk -F: '$1 == "uid" { print $10; exit }' | sed 's/\\x3a/:/g')
+  [[ -n $fpr ]] || die "🚩 $1's signing key doesn't read as a key — not adding it"
+  msg "🔑 $1 signs its builds with this key:" >&2
+  msg2 "${uid:-(no name)}  ${fpr}" >&2
+  warn "anyone can make an OBS project. trusting this key means your package manager installs whatever $1 builds, as root"
+  [[ ${GURT_OBS_TRUST:-} == 1 ]] && return 0
+  if ! [[ -t 0 ]] && ! [[ -r /dev/tty ]]; then die "trusting $1's key needs you at a terminal: gurt install obs/$1/… there"; fi
+  ask_really "trust $1's key and add its repo to $PM?" || die "not trusting it, nothing changed 👍"
+}
+OBS_FPR=""
+obs_add() { # project base kind db → its repo in your package manager (key included); OBS_FPR = the key it trusted
+  local p=$1 base=$2 kind=$3 db=$4 a t f fpr
+  OBS_FPR=""
+  a=$(obs_alias "$p")
+  case $kind in
+    zypp)   f="$OBS_ETC/zypp/repos.d/$a.repo" ;;   yum) f="$OBS_ETC/yum.repos.d/$a.repo" ;;
+    apt)    f="$OBS_ETC/apt/sources.list.d/$a.list" ;;   pacman) f="$OBS_ETC/pacman.conf" ;;
+  esac
+  if { [[ $kind == pacman ]] && grep -qxF "# >>> $a (gurt obs)" "$f" 2>/dev/null; } || { [[ $kind != pacman && -f $f ]]; }; then
+    local o; for o in "$DB"/obs:*/info; do [[ $(info_get "$o" project) == "$p" ]] && { OBS_FPR=$(info_get "$o" obs_key); break; }; done
+    return 0   # already there (and trusted)
+  fi
+  t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-obs.XXXXXX")
+  fetch_quiet "$(obs_keyurl "$base" "$kind" "$db")" "$t/key" || { rm -rf "$t"; die "$p has no signing key next to its repo — not adding an unsigned repo 🚩"; }
+  ( obs_trust "$p" "$t/key" ) || { rm -rf "$t"; exit 1; }
+  fpr=$(gpg --batch --show-keys --with-colons "$t/key" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+  msg "adding $p's repo to $PM 🏗️"
+  case $kind in
+    zypp|yum)
+      asroot rpm ${R:+--root "$R"} --import "$t/key" || { rm -rf "$t"; die "rpm couldn't import $p's key"; }
+      asroot mkdir -p "${f%/*}"
+      printf '[%s]\nname=%s (OBS, added by gurt)\nenabled=1\nautorefresh=1\nbaseurl=%s/\ntype=rpm-md\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s\n' \
+        "$a" "$p" "$base" "$(obs_keyurl "$base" "$kind")" | asroot tee "$f" >/dev/null
+      [[ $kind == zypp ]] && { asroot zypper --non-interactive refresh "$a" || warn "zypper couldn't refresh $p's repo yet"; } ;;
+    apt)
+      asroot mkdir -p "$OBS_ETC/apt/keyrings" "${f%/*}"
+      gpg --batch --dearmor < "$t/key" > "$t/key.gpg" 2>/dev/null || cp "$t/key" "$t/key.gpg"
+      asroot install -m644 "$t/key.gpg" "$OBS_ETC/apt/keyrings/$a.gpg"
+      printf '# %s on the Open Build Service (added by gurt: gurt remove takes it back out)\ndeb [signed-by=%s] %s/ /\n' \
+        "$p" "/etc/apt/keyrings/$a.gpg" "$base" | asroot tee "$f" >/dev/null
+      asroot apt-get update -o "Dir::Etc::sourcelist=sources.list.d/$a.list" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 ||
+        warn "apt couldn't read $p's repo yet" ;;
+    pacman)
+      asroot pacman-key --add "$t/key" && asroot pacman-key --lsign-key "$fpr" || { rm -rf "$t"; die "pacman-key couldn't take $p's key"; }
+      printf '\n# >>> %s (gurt obs)\n[%s]\nServer = %s/$arch\n# <<< %s (gurt obs)\n' "$a" "$db" "$base" "$a" | asroot tee -a "$f" >/dev/null ;;
+  esac
+  rm -rf "$t"
+  OBS_FPR=$fpr
+}
+obs_drop() { # info-file → its project's repo + key back out (when no other obs/ package uses it)
+  local i=$1 p kind a fpr o
+  p=$(info_get "$i" project); kind=$(info_get "$i" obs_kind); fpr=$(info_get "$i" obs_key); a=$(obs_alias "$p")
+  for o in "$DB"/obs:*/info; do [[ $o != "$i" && $(info_get "$o" project) == "$p" ]] && return 0; done
+  msg2 "taking $p's repo + key back out of $PM"
+  case $kind in
+    zypp)   asroot rm -f "$OBS_ETC/zypp/repos.d/$a.repo" ;;
+    yum)    asroot rm -f "$OBS_ETC/yum.repos.d/$a.repo" ;;
+    apt)    asroot rm -f "$OBS_ETC/apt/sources.list.d/$a.list" "$OBS_ETC/apt/keyrings/$a.gpg" ;;
+    pacman) asroot sed -i "/^# >>> $a (gurt obs)\$/,/^# <<< $a (gurt obs)\$/d" "$OBS_ETC/pacman.conf"
+            [[ -n $fpr ]] && { asroot pacman-key --delete "$fpr" >/dev/null 2>&1 || true; } ;;
+  esac
+  if [[ $kind == zypp || $kind == yum ]] && [[ -n $fpr ]]; then
+    local k; k=$(rpm ${R:+--root "$R"} -q gpg-pubkey --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' 2>/dev/null | grep -i -- "-${fpr: -8}-" || true)
+    [[ -n $k ]] && { asroot rpm ${R:+--root "$R"} -e "$k" >/dev/null 2>&1 || true; }
+  fi
+}
+obs_install() { # project/pkg reason
+  local spec=$1 reason=${2:-explicit} p n key kind base="" repo="" t db="" tried=() fpr
+  p=${spec%/*}; n=${spec##*/}
+  [[ $spec == */* && $p =~ ^[A-Za-z0-9][A-Za-z0-9_.:+-]*$ && $p != *..* && $n =~ ^[A-Za-z0-9][A-Za-z0-9_.+-]*$ ]] ||
+    die "obs/ packages are obs/<project>/<package>, like obs/home:someone/coolapp (the project's name is on build.opensuse.org)"
+  key="obs:$n"
+  if is_installed "$key" && ! $FORCE; then [[ $reason == explicit ]] && msg "$(pretty "$key") is already installed (your system updates keep it fresh) 👍"; return 0; fi
+  kind=$(obs_kind) || die "OBS builds for zypper, dnf, apt and pacman distros: $PM isn't one of them (try: gurt install --pond obs's .rpm, or look for the app elsewhere: gurt search $n)"
+  for t in $(obs_targets); do
+    tried+=("$t"); db="${p//:/_}_$t"
+    if obs_probe "$OBS_MIRROR/$(obs_path "$p")/$t" "$kind" "$db"; then repo=$t; base="$OBS_MIRROR/$(obs_path "$p")/$t"; break; fi
+  done
+  [[ -n $base ]] || die "$p has no build for your distro (looked for: ${tried[*]:-nothing that fits $PM}) — what it has: $OBS_MIRROR/$(obs_path "$p")/"
+  [[ $kind == pacman ]] || db=""
+  if [[ $reason == explicit ]]; then ask "install obs/$p/$n (from $p's $repo build)?" || die "aborted, no cap"; fi
+  obs_add "$p" "$base" "$kind" "$db"; fpr=$OBS_FPR
+  PM_REASON=$reason pm_install "$n" || die "$PM couldn't install $n from $p ^"
+  pm_has "$n" || die "$PM says it installed $n, but it isn't there 🤔"
+  record_meta "$key" "$n" "$(pm_version "$n" 2>/dev/null || echo latest)" "$n from $p (Open Build Service)" "$reason" obs
+  { printf 'project = %s\nobs_repo = %s\nobs_kind = %s\nurl = https://build.opensuse.org/package/show/%s/%s\n' "$p" "$base" "$kind" "$p" "$n"
+    [[ -n $fpr ]] && printf 'obs_key = %s\n' "$fpr"; } | asroot tee -a "$DB/$key/info" >/dev/null
+  log_hist install "$key"
+  msg "$(pretty "$key") installed ✅ (from $p, updates come with your system updates)"
+}
+obs_remove() { # key
+  local key=$1 n=${1#obs:} v; v=$(inst_ver "$key")
+  msg "removing $(pretty "$key") ($PM removes it)"
+  pm_remove "$n" || { pm_has "$n" && die "$PM couldn't remove $n"; }
+  obs_drop "$DB/$key/info"
+  asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"
+}
+cmd_obs() { # list | drop <project>
+  local i p
+  case ${1:-list} in
+    list|ls)
+      for i in "$DB"/obs:*/info; do printf '%s\t%s\n' "$(info_get "$i" project)" "$(info_get "$i" obs_repo)"; done | sort -u |
+        awk -F'\t' -v m="$MAG" -v z="$R0" 'BEGIN { n = 0 } { n++; printf "%s%s%s  %s\n", m, $1, z, $2 } END { if (!n) print "no OBS projects added (gurt install obs/<project>/<package> adds one)" }' ;;
+    *) die "gurt obs [list] — OBS projects come and go with their packages: gurt install obs/<project>/<package>, gurt remove obs/<package>" ;;
+  esac
+}
+
 
 # ── 🐧 Linux From Scratch: no package manager, so "is it installed?" means "is it on the system?" ──
 LFS_BLFS="https://www.linuxfromscratch.org/blfs/view/stable"
@@ -1705,6 +1967,9 @@ remove_pkg_files() { # key → remove_pkg, minus the Pond part
                asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"; return ;;
     nix:*)     msg "removing $(pretty "$key") from your nix profile"; nix_remove "$name" || warn "nix couldn't remove it (already gone?)"
                asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"; return ;;
+    nur:*)     msg "removing $(pretty "$key") from your nix profile"; nur_remove "$name" || warn "nix couldn't remove it (already gone?)"
+               asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"; return ;;
+    obs:*)     obs_remove "$key"; return ;;
   esac
   local kr=""
   if [[ $(info_get "$DB/$key/info" core) == yes ]]; then
@@ -2268,6 +2533,8 @@ install_any() { # spec reason
              pm_has "$name" && { msg "$name is already installed (crew)"; return 0; }
              pm_install "$name" || die "crew couldn't install $name" ;;
     nix)     nix_pkg_install "$name" "$reason" ;;
+    nur)     nur_pkg_install "$name" "$reason" ;;
+    obs)     obs_install "$name" "$reason" ;;
     *) is_binary_src "$src" || die "unknown source '$src' — pick one of: gurt $(all_sources) nix (or add one: gurt repo add)"
        if [[ -z $POND ]] && pond_wanted "$src" "$src" "$name"; then pond_install "$src" "$name" "$reason"   # 🦆
        else foreign_install "$src" "$name" "$reason"; fi ;;
@@ -2706,6 +2973,8 @@ norm_src() {
     android|waydroid|fdroid|f-droid) echo android ;;
     crew|chromebrew)                echo crew ;;
     nix|nixpkgs)                    echo nix ;;
+    nur)                            echo nur ;;
+    obs|build-service|buildservice) echo obs ;;
     *)                              echo "$1" ;;
   esac
 }
@@ -6754,7 +7023,7 @@ stash_pkg() { # key file → prints the stashed path
 cmd_rollback() {
   local k cur d f pick="" list=()
   k=$(resolve_key "${1:?usage: gurt rollback <pkg>}") || die "$1 isn't installed"
-  case $k in flatpak:*|snap:*|nix:*|gh:*|brew:*|box-*|distro:*) die "$(pretty "$k") is managed by ${k%%:*} — roll it back there" ;; esac
+  case $k in flatpak:*|snap:*|nix:*|nur:*|obs:*|gh:*|brew:*|box-*|distro:*) die "$(pretty "$k") is managed by ${k%%:*} — roll it back there" ;; esac
   d="$GURT_CACHE/rollback/${k//\//_}"
   cur=$(cat "$DB/$k/pkgfile" 2>/dev/null || true)
   # shellcheck disable=SC2012
@@ -7809,7 +8078,7 @@ cmd_complete() {
     commands)  printf '%s\n' sync search info install update upgrade self-update uninstall remove autoremove list files owns lottery sysup \
                  build add srcinfo checksum new repo dirt gui grape de outsource undo rollback hold unhold export import completions doctor version help yo \
                  convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack open link pond ;;
-    sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew dirt sys ;;
+    sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix nur obs gh pip npm cargo appimage brew dirt sys ;;
   esac
   return 0
 }
@@ -8259,6 +8528,10 @@ search_foreign() { # src term
     crew search "$term"; return
   elif [[ $src == nix ]]; then
     nix_search "$term"; return
+  elif [[ $src == nur ]]; then
+    nur_search "$term"; return
+  elif [[ $src == obs ]]; then
+    warn "OBS has no public search: find the project on https://build.opensuse.org (search there), then gurt install obs/<project>/<package>"; return 1
   elif is_lang_src "$src"; then
     rows=$(lang_search "$src" "$term") || { warn "couldn't search $src"; return 1; }
   elif [[ $src == appimage ]]; then
@@ -8355,6 +8628,21 @@ cmd_info() {
       printf '%-14s: %s\n' source "$src" pkgname "$n" version "$v" pkgdesc "$d" license "${l:-?}"
       is_installed "$src:${n,,}" && printf '%-14s: %s\n' installed "$(inst_ver "$src:${n,,}")"
       return 0 ;;
+    nur)
+      local m v l d h n; n=$(nur_name "$name") || die "nur/ packages are nur/<user>/<package>"
+      command -v nix >/dev/null || [[ -n $(nur_row "$n" 2>/dev/null) ]] || die "nur/ needs Nix (gurt install nur/… offers to install it)"
+      m=$(nur_meta "$n") || m=""; [[ -n $m ]] || die "NUR has no ${n%%.*}/${n#*.} (try: gurt search nur/${n#*.})"
+      IFS=$'\t' read -r v l d h <<<"$m"
+      printf '%-14s: %s\n' source "nur (Nix User Repository, ${n%%.*}'s)" pkgname "$n" version "${v:-?}" pkgdesc "$d" \
+        license "$([[ $l == closed ]] && echo "closed source" || echo "free software")" url "${h:-https://github.com/nix-community/NUR}"
+      is_installed "nur:$n" && printf '%-14s: %s\n' installed "$(inst_ver "nur:$n")"
+      return 0 ;;
+    obs)
+      if is_installed "obs:${name##*/}"; then awk -F' = ' '{ printf "%-14s: %s\n", $1, substr($0, length($1)+4) }' "$DB/obs:${name##*/}/info"; return 0; fi
+      [[ $name == */* ]] || die "obs/ packages are obs/<project>/<package>"
+      printf '%-14s: %s\n' source "obs (Open Build Service)" project "${name%/*}" pkgname "${name##*/}" \
+        url "https://build.opensuse.org/package/show/${name%/*}/${name##*/}" builds "$OBS_MIRROR/$(obs_path "${name%/*}")/"
+      return 0 ;;
     nix)
       local m v l d; m=$(nix_meta "$name") || m=""; [[ -n $m ]] || die "nixpkgs has no package called $name (try: gurt search nix/$name)"
       IFS=$'\t' read -r v l d <<<"$m"
@@ -8442,7 +8730,7 @@ find_outdated() {
       dirt) if PKG_TREE=dirt is_gurt_pkg "$name"; then new=$(PKG_TREE=dirt repo_ver "$name"); fi ;;
       aur)  dir=$(aur_clone "$name" 2>/dev/null) && new=$(aur_srcinfo_ver "$dir/.SRCINFO") ;;
       flatpak) if [[ $(info_get "$d/info" bundle) == yes ]] && is_gurt_pkg "$(recipe_of "$k")"; then new=$(repo_ver "$(recipe_of "$k")"); fi ;;   # a .flatpak file: its recipe updates it
-      snap|nix|brew|box-*|distro) ;;   # they update themselves (distro: with your system updates) (see upgrade_containers, system_upgrade)
+      snap|nix|nur|obs|brew|box-*|distro) ;;   # they update themselves (distro: with your system updates) (see upgrade_containers, system_upgrade)
       pip|npm|cargo) new=$(lang_newer "$k") ;;
       gh)   new=$(gh_newer "$k"); [[ -n $new ]] && { msg2 "gh/$name  $(inst_ver "$k") -> $new"; TODO+=("$k"); }; continue ;;
       file) ;;                 # came from a file you had — install a newer file to update it
@@ -8695,7 +8983,7 @@ upgrade_containers() {   # flatpak + snap update their own apps
   local d
   d=("$DB"/flatpak:*/); if (( ${#d[@]} )) && command -v flatpak >/dev/null; then msg "updating flatpaks"; flatpak update "$FP_SCOPE" -y --noninteractive || soft_fail "flatpak update had problems"; fi
   d=("$DB"/snap:*/);    if (( ${#d[@]} )) && command -v snap >/dev/null;    then msg "updating snaps";    asroot snap refresh || soft_fail "snap refresh had problems"; fi
-  d=("$DB"/nix:*/);     if (( ${#d[@]} )) && command -v nix >/dev/null; then msg "updating your nix profile ❄️"; nix_upgrade_profile || soft_fail "your nix profile update had problems"; fi
+  d=("$DB"/nix:*/ "$DB"/nur:*/); if (( ${#d[@]} )) && command -v nix >/dev/null; then msg "updating your nix profile ❄️"; nix_upgrade_profile || soft_fail "your nix profile update had problems"; fi
   d=("$DB"/brew:*/);    if (( ${#d[@]} )) && b=$(brew_find); then msg "updating Homebrew's apps"; "$b" update && "$b" upgrade || soft_fail "brew upgrade had problems"; fi
   [[ -d $POND_DIR ]] && pond_upgrade
   if [[ -s $DECLARED && -n ${GURT_NIXOS_MODULE:-} ]]; then   # ❄️ programs.gurt.apps' apps are system-wide
@@ -9543,7 +9831,7 @@ cmd_version() {
     "${c3}arch${r}     $CARCH"
     "${c4}packages${r} $n installed${breakdown:+ ($breakdown)}"
     "${c2}recipes${r}  $recipes"
-    "${c3}sources${r}  gurt aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew"
+    "${c3}sources${r}  gurt aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix nur obs gh pip npm cargo appimage brew"
     "${c4}DIRT${r}     $dirt"
     "${c2}site${r}     https://gurtproject.org"
     ""
@@ -9587,6 +9875,8 @@ ${B}sources${R0}   (no prefix = main GURT · write it as aur/yay OR  yay --repo 
   cargo/ripgrep        Rust apps from crates.io, built on your PC            (aliases: crates/)
   gh/neovim/neovim     GitHub releases: the newest one, the right file for your system  (alias: github/)
   nix/hello            nixpkgs, into your own nix profile (anywhere nix is)  (alias: nixpkgs/)
+  nur/mic92/hello-nur  NUR, people's own nix packages (no Nix? gurt offers to install it)
+  obs/home:x/app       an Open Build Service project's build for your distro, through zypper / dnf / apt / pacman
 
 ${B}DIRT${R0}   (the mature section — off by default, 18+, never on the website)
   dirt on | off | status | list        then: gurt install dirt/<name>
@@ -9665,6 +9955,7 @@ ${B}misc${R0}
   pond [list|shell|run|remove] <distro>   Ponds: a distro's own Linux in /var/lib/pond for its apps (install --pond dnf/<app>) 🦆
   hotwyr on|off        Hotwyr: gurt backs up your package manager. sudo apt install yay → apt can't, gurt offers aur/yay ⚡
   native on|off        apps your distro has come from your distro, not Flathub / Snap (on by default) 🐧
+  obs [list]           the Open Build Service projects gurt added to your package manager (obs/<project>/<pkg>) 🏗️
   root sudo|doas|auto  what gurt uses for root when you have both (auto: sudo, else doas) 🔐
   srcpack [dir]        pack a folder with a GURTBUILD into <name>-<ver>.gurtsrc: double-click it and it builds from source 🧱
   foss on|off          FOSS-only mode: no closed-source apps at all (off: they install with a heads-up) 🔓
@@ -10851,6 +11142,7 @@ main() {
     android|waydroid)  cmd_android "$@" ;;
     foss)              cmd_foss "$@" ;;
     native)            cmd_native "$@" ;;
+    obs)               cmd_obs "$@" ;;
     root)              cmd_root "$@" ;;
     hotwyr|hook)       cmd_hook "$@" ;;
     __pmhook)          cmd_pmhook "$@" ;;

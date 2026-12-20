@@ -261,7 +261,7 @@ impl State {
         if self.bsd.is_empty() {
             return true;
         }
-        if matches!(src, "flatpak" | "snap" | "brew" | "nix" | "appimage") {
+        if matches!(src, "flatpak" | "snap" | "brew" | "nix" | "nur" | "appimage") {
             return false;
         }
         let linux = matches!(src, "aur" | "apt" | "dnf" | "zypper" | "pacman" | "xbps" | "eopkg" | "apk" | "gentoo");

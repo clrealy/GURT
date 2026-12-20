@@ -3,6 +3,7 @@
 ## Not released yet
 
 ### New
+- **`nur/` and `obs/`**: two new sources. `nur/<user>/<package>` installs from NUR, the Nix User Repository, into your nix profile (`gurt search nur/…` searches it; no Nix yet? gurt offers to install it). `obs/<project>/<package>` finds an Open Build Service project's build for your distro and adds it to your own package manager (zypper, dnf, apt or pacman), but only after showing you the project's signing key and you saying you trust it (`-y` never says it for you). Updates come with your system updates, and removing the project's last package takes its repo and key back out. `gurt obs list` shows what's added.
 - **Bell 🔔**: Bell is its own distro and gurt is its package manager. Its base is GURT's `sys/`, everything else comes from Bell's repo, which GURT hosts: `bell/` recipes built by CI, signed with GURT's release key, signed package lists checked on every sync, every package checked against them. `gurt de install kde` puts Plasma on it and sets it up (users, schemas, icon caches, sysusers, a login screen if you have none), `gurt de remove` cleans it back out, and nothing on disk that gurt didn't put there is ever overwritten. Other distros' apps install on Bell like on any distro, with Bell's own libraries first.
 - **Recipes for an app's own `.flatpak` file** (`via_type=flatpak_bundle`): a download link per CPU (`via_url`, `via_url_aarch64`) with its pinned sha256, for apps that aren't on Flathub. gurt checks the file, installs it with Flatpak, and `gurt upgrade` reinstalls it when the recipe's version goes up.
 
