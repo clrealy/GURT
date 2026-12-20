@@ -597,6 +597,122 @@ nix_search() { # term → nixpkgs packages, gurt style
   awk -F'\t' -v m="$MAG" -v b="$B" -v g="$GRN" -v z="$R0" '{ printf "%snix/%s%s%s%s %s%s%s\n", m, z, b, $2, z, g, $3, z; if ($4 != "") print "    " $4 }' <<<"$rows"
 }
 
+# ── 📌 gurt install <app> --version <ver> (-v): that version, held there ──
+# a repo's own package list only has its newest build, so older ones come from the archives that keep them all:
+# Arch's (archive.archlinux.org) and Debian's (snapshot.debian.org). the AUR walks the PKGBUILD's git history,
+# gh/ takes that release's tag, pip / npm / cargo ask for that version. it's held after (gurt unhold lets it update)
+PIN_VER="" PIN_FILE="" PIN_DEPS="" PIN_GOT=""
+ARCH_ARCHIVE=${GURT_ARCH_ARCHIVE:-https://archive.archlinux.org/packages}
+DEB_SNAPSHOT=${GURT_DEB_SNAPSHOT:-https://snapshot.debian.org}
+pin_match() { # have want → same version? (want can skip the epoch, the -release and a leading v)
+  local h=${1#v} w=${2#v}; [[ $h == *:* && $w != *:* ]] && h=${h#*:}
+  [[ $h == "$w" || ${h%-*} == "$w" ]]
+}
+pin_on() { [[ -n $PIN_VER && ${1:-} == explicit ]]; }
+pin_dir_url() { if [[ $1 == file://* ]]; then echo "$1/index.html"; else echo "$1/"; fi; }   # (tests serve folders as files)
+pin_why() { # src → why it can't pick a version
+  case $1 in
+    flatpak) echo "Flathub keeps one build per branch: flatpak update --commit=<hash> goes back, by hand" ;;
+    snap)    echo "the Snap Store has channels, not versions: snap install <app> --channel=<channel>" ;;
+    nix|nur) echo "nixpkgs has one version per revision: install it from an older revision, like nix profile install nixpkgs/<rev>#<app>" ;;
+    brew)    echo "Homebrew has versioned names for some apps instead: brew/<app>@<version>" ;;
+    obs)     echo "it goes through $PM, which installs the project's newest" ;;
+    appimage) echo "use gh/ with the app's GitHub repo instead" ;;
+    sys)     echo "sys/ versions are pinned by GURT's recipes (gurt rollback goes back one)" ;;
+    *)       echo "it only has the newest" ;;
+  esac
+}
+pin_installed() { # key reason → is the pinned version the one you have? (then nothing to do)
+  pin_on "$2" && is_installed "$1" && pin_match "$(inst_ver "$1")" "$PIN_VER" && ! $FORCE
+}
+pin_recipe() { # name → Main GURT's recipe has to build that version
+  is_gurt_pkg "$1" || die "Main GURT has no $1 to pin: name a source, like gurt install aur/$1 --version $PIN_VER (gurt search $1 shows where it is)"
+  local v; v=$(repo_ver "$1")
+  pin_match "$v" "$PIN_VER" || die "Main GURT's $1 recipe builds $v, not $PIN_VER (other sources keep old versions: gurt install aur/$1 --version $PIN_VER, or pacman/ apt/ gh/ …)"
+  export GURT_NATIVE=0
+}
+pin_old() { # src name → an older build, downloaded + checked: PIN_FILE, PIN_GOT (its version), PIN_DEPS
+  local src=$1 name=$2
+  PIN_FILE="" PIN_GOT="" PIN_DEPS=""
+  case $src in
+    pacman) pin_arch_archive "$name" ;;
+    apt)    [[ $APT_MIRROR == *ubuntu* ]] && die "apt/ points at Ubuntu here, which keeps only its newest: Debian's archive of every version is snapshot.debian.org (APT_MIRROR=https://deb.debian.org/debian in /etc/gurt.conf)"
+            pin_deb_snapshot "$name" ;;
+    *)      die "$src/ only keeps $name's newest build, so there's no $PIN_VER to get (aur/ pacman/ and apt/ keep old versions)" ;;
+  esac
+  local row F; row=$(pkgfile_meta "$PIN_FILE"); tsv "$row"
+  [[ ${F[0]:-} == "$name" ]] || die "🚩 the archive's file for $name says it's ${F[0]:-nothing}"
+  PIN_GOT=${F[1]:-$PIN_GOT}; PIN_DEPS=${F[2]:-}
+}
+pin_arch_archive() { # name → Arch's archive keeps every build
+  local name=$1 base="$ARCH_ARCHIVE/${1:0:1}/$1" t f pick="" v
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  msg2 "looking for $name $PIN_VER in the Arch Archive"
+  fetch_quiet "$(pin_dir_url "$base")" "$t" || { rm -f "$t"; die "the Arch Archive has no $name (or it's unreachable)"; }
+  while IFS= read -r f; do
+    f=${f//%3A/:}; f=${f//%2B/+}
+    [[ $f =~ ^${name//+/\\+}-([^-]+-[^-]+)-($CARCH|any)\.pkg\.tar\.(zst|xz)$ ]] || continue
+    v=${BASH_REMATCH[1]}; pin_match "$v" "$PIN_VER" || continue
+    [[ -z $pick ]] || vnewer "${pick%%$'\t'*}" "$v" && pick="$v"$'\t'"$f"
+  done < <(grep -o 'href="[^"]*\.pkg\.tar\.\(zst\|xz\)"' "$t" | sed 's/^href="//; s/"$//; s|.*/||')
+  rm -f "$t"
+  [[ -n $pick ]] || die "the Arch Archive has no $name $PIN_VER for $CARCH (what it has: $base/)"
+  PIN_GOT=${pick%%$'\t'*}; f=${pick#*$'\t'}
+  mkdir -p "$GURT_CACHE/foreign/pacman"; PIN_FILE="$GURT_CACHE/foreign/pacman/$f"
+  [[ -s $PIN_FILE ]] || { msg2 "downloading $f"; download "$base/$f" "$PIN_FILE.part" && mv "$PIN_FILE.part" "$PIN_FILE" || die "couldn't download $f"; }
+  if command -v pacman-key >/dev/null && [[ -d /etc/pacman.d/gnupg ]] && fetch_quiet "$base/$f.sig" "$PIN_FILE.sig" 2>/dev/null; then
+    pacman-key --verify "$PIN_FILE.sig" "$PIN_FILE" >/dev/null 2>&1 || { rm -f "$PIN_FILE" "$PIN_FILE.sig"; die "🚩 $f's signature doesn't check out with Arch's keyring"; }
+    msg2 "signature ok 🔏 (Arch's keyring)"
+  else warn "no Arch keyring here to check $f's signature: it came over https from archive.archlinux.org"; fi
+}
+pin_deb_snapshot() { # name → snapshot.debian.org keeps every Debian upload
+  local name=$1 j v da hash fname
+  need_tool python3 "reading snapshot.debian.org"
+  da=$(debarch)
+  msg2 "looking for $name $PIN_VER on snapshot.debian.org"
+  local api="$DEB_SNAPSHOT/mr/binary/$name"
+  j=$(curl -fsSL "$(pin_dir_url "$api")" 2>/dev/null) || die "snapshot.debian.org has no $name (or it's unreachable)"
+  v=$(python3 -c 'import json, sys
+want = sys.argv[1]
+def same(h):
+    h = h.lstrip("v"); w = want.lstrip("v")
+    if ":" in h and ":" not in w: h = h.split(":", 1)[1]
+    return h == w or h.rsplit("-", 1)[0] == w
+vs = [r["binary_version"] for r in json.load(sys.stdin).get("result", []) if same(r.get("binary_version", ""))]
+print(vs[0] if vs else "")' "$PIN_VER" <<<"$j")   # the newest first, like snapshot lists them
+  [[ -n $v ]] || die "Debian never had $name $PIN_VER (snapshot.debian.org/binary/$name/ lists what it had)"
+  if [[ $DEB_SNAPSHOT == file://* ]]; then j=$(curl -fsSL "$api/$v/binfiles.json"); else j=$(curl -fsSL "$api/$v/binfiles?fileinfo=1"); fi || die "couldn't ask snapshot.debian.org about $name $v"
+  IFS=$'\t' read -r hash fname < <(python3 -c 'import json, sys
+d = json.load(sys.stdin); da = sys.argv[1]
+for want in (da, "all"):
+    for r in d.get("result", []):
+        if r.get("architecture") == want:
+            fi = (d.get("fileinfo", {}).get(r["hash"]) or [{}])[0]
+            print(r["hash"] + "\t" + fi.get("name", "")); sys.exit()' "$da" <<<"$j") || true
+  [[ -n ${hash:-} && ${fname:-} == *.deb && $fname != */* ]] || die "snapshot.debian.org has no $name $v for $da"
+  PIN_GOT=$v
+  mkdir -p "$GURT_CACHE/foreign/apt"; PIN_FILE="$GURT_CACHE/foreign/apt/$fname"
+  if [[ ! -s $PIN_FILE ]] || ! verify "$PIN_FILE" "$hash" sha1; then
+    msg2 "downloading $fname"; download "$DEB_SNAPSHOT/file/$hash" "$PIN_FILE.part" && mv "$PIN_FILE.part" "$PIN_FILE" || die "couldn't download $fname"
+  fi
+  verify "$PIN_FILE" "$hash" sha1 || { rm -f "$PIN_FILE"; die "🚩 $fname doesn't match snapshot.debian.org's checksum"; }
+}
+aur_pin() { # dir → check out the PKGBUILD from when it was that version
+  local dir=$1 h t v
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  while IFS= read -r h; do
+    git -C "$dir" show "$h:.SRCINFO" > "$t" 2>/dev/null || continue
+    v=$(aur_srcinfo_ver "$t")
+    if pin_match "$v" "$PIN_VER"; then rm -f "$t"; git -C "$dir" checkout -q "$h" 2>/dev/null; msg2 "using the PKGBUILD from when it was $v (${h:0:10})"; return 0; fi
+  done < <(git -C "$dir" log --format=%H -- .SRCINFO 2>/dev/null)
+  rm -f "$t"; return 1
+}
+pin_hold() { # spec → held at what it just installed
+  local k; k=$(resolve_key "$1" 2>/dev/null) || return 0
+  echo held | asroot tee "$DB/$k/held" >/dev/null
+  msg "$(pretty "$k") stays at $(inst_ver "$k") 📌 (held: gurt upgrade skips it. gurt unhold $(pretty "$k") lets it update)"
+}
+
 # ── 🧊 NUR: the Nix User Repository (nix-community/NUR): people's own nix packages, into your nix profile ──
 # nur/<user>/<package> (or nur/<user>.<package>) → nix profile install github:nix-community/NUR#repos.<user>.<package>.
 # no Nix yet? gurt offers to install it (nixos.org's installer). the search list is NUR's own (nur-search's packages.json)
@@ -2512,9 +2628,16 @@ install_any() { # spec reason
       eopkg) die "--box doesn't do Solus: there's no Solus container image for distrobox. eopkg/ installs straight onto your system" ;;
       *) die "--box works with apt/ dnf/ zypper/ pacman/ xbps/ (gurt, aur, flatpak and snap already run fine without it)" ;; esac
   fi
+  if pin_on "$reason"; then
+    case $src in
+      gurt|dirt|bell|aur|gh|pip|npm|cargo) ;;
+      *) is_binary_src "$src" || die "$src/ can't install a chosen version: $(pin_why "$src") (without --version: the newest)" ;;
+    esac
+  fi
   case $src in
-    gurt) ensure_repo; PKG_TREE=packages TREE_SRC=gurt resolve_and_install "$name" "$reason" ;;
-    dirt) dirt_install "$name" "$reason" ;;
+    gurt) ensure_repo; pin_on "$reason" && PKG_TREE=packages pin_recipe "$name"
+          PKG_TREE=packages TREE_SRC=gurt resolve_and_install "$name" "$reason" ;;
+    dirt) pin_on "$reason" && PKG_TREE=dirt pin_recipe "$name"; dirt_install "$name" "$reason" ;;
     sys)  sys_install "$name" "$reason" ;;
     bell) bell_install "$name" "$reason" ;;
     git)  local u; u=$(info_get "$DB/git:$name/info" outsource_url 2>/dev/null)
@@ -2914,6 +3037,7 @@ bell_install() { # name reason → from Bell's repo, with what it needs (sys/ pa
     bell_install "$p" "$reason"; return
   fi
   tsv "$row"; ver=${F[1]}; url=${F[2]}; sum=${F[3]#sha256:}; deps=${F[4]:-}
+  if pin_on "$reason" && ! pin_match "$ver" "$PIN_VER"; then die "Bell's repo has bell/$name $ver, not $PIN_VER (it keeps the newest)"; fi
   if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
     [[ $reason == explicit ]] && msg "bell/$name $(inst_ver "$key") is already installed and up to date 👍"
     return 0
@@ -3777,7 +3901,11 @@ foreign_install() { # src name reason
   row=$(idx_lookup "$src" "$name")
   [[ -n $row ]] || die "no package '$name' in $src (try: gurt search $src/$name)"
   local F; tsv "$row"; ver=${F[1]:-}; path=${F[2]:-}; sum=${F[3]:-}; deps=${F[4]:-}; desc=${F[5]:-}; prov=${F[6]:-}
-  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+  PIN_FILE=""
+  if pin_on "$reason"; then   # 📌 a chosen version: the repo's own when it's that one, else the archive's
+    if pin_installed "$key" "$reason"; then msg "$(pretty "$key") $(inst_ver "$key") is already installed 👍"; return 0; fi
+    if ! pin_match "$ver" "$PIN_VER"; then pin_old "$src" "$name"; ver=$PIN_GOT; deps=$PIN_DEPS; fi
+  elif is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
     [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
@@ -3800,7 +3928,8 @@ foreign_install() { # src name reason
     ask "install $src/$name $ver ($desc)?" || die "aborted, no cap"
   fi
   # unpack first so we can look inside before touching anything
-  repack_foreign "$src" "$name" "$ver" "$path" "$sum" "$deps" "$desc" "$prov"
+  if [[ -n $PIN_FILE ]]; then repack_file "$src" "$name" "$ver" "$PIN_FILE" "$deps" "$desc" "$prov"
+  else repack_foreign "$src" "$name" "$ver" "$path" "$sum" "$deps" "$desc" "$prov"; fi
   local built=$BUILT_PKG
   if [[ $src == apk ]] && [[ -z $POND ]] && ! host_musl && ! $FORCE && gurt_has_elf "$built"; then
     die "apk/$name's programs are built for musl (Alpine's C library) and won't run on your glibc system 💀 look for it in apt/ dnf/ pacman/ or xbps/ instead (--force if you know better)"
@@ -5460,6 +5589,9 @@ gh_api() { # path → JSON on stdout
 }
 gh_repo_ok() { [[ $1 =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; }
 gh_latest() { # owner/repo → the newest release's JSON (the latest one, or the newest pre-release when there's no other)
+  if [[ -n ${GH_TAG:-} ]]; then   # 📌 that release: its tag as given, or with/without a v
+    local t; for t in "$GH_TAG" "v${GH_TAG#v}" "${GH_TAG#v}"; do gh_api "repos/$1/releases/tags/$t" 2>/dev/null && return 0; done; return 1
+  fi
   gh_api "repos/$1/releases/latest" 2>/dev/null && return 0
   gh_api "repos/$1/releases?per_page=10" 2>/dev/null | python3 -c 'import json, sys
 r = [x for x in json.load(sys.stdin) if not x.get("draft")]
@@ -5504,7 +5636,7 @@ dg = (best.get("digest") or "").removeprefix("sha256:")
 print("\t".join([rel.get("tag_name", ""), best["name"], best["browser_download_url"], dg, own or sums, re.sub(r"\s+", " ", rel.get("name") or "").strip()]))'
 gh_pick() { # owner/repo → the pick row (see GH_PICK_PY)
   local j; need_tool python3 "gh/"
-  j=$(gh_latest "$1") && [[ -n $j ]] || die "no releases on github.com/$1 (or GitHub didn't answer: it allows 60 lookups an hour without a GITHUB_TOKEN)"
+  j=$(gh_latest "$1") && [[ -n $j ]] || { [[ -n ${GH_TAG:-} ]] && die "github.com/$1 has no release $GH_TAG (its releases: https://github.com/$1/releases)"; die "no releases on github.com/$1 (or GitHub didn't answer: it allows 60 lookups an hour without a GITHUB_TOKEN)"; }
   python3 -c "$GH_PICK_PY" "$CARCH" "$PM" "$(host_musl && echo 1 || echo 0)" "${GH_PREFER:-$($NIXOS && echo appimage)}" <<<"$j" ||   # NixOS: AppImages run there
     die "github.com/$1's newest release has no file for Linux on $CARCH (only source code? try: gurt outsource https://github.com/$1)"
 }
@@ -5547,11 +5679,12 @@ cmd_ghonly() { # [category | --check]
 gh_install() { # owner/repo reason
   local repo reason=${2:-explicit} key row tag asset url dg sums rname f got was="" before after k inner=() old
   repo=$(gh_repo_of "$1"); key=$(gh_key "$repo")
-  msg2 "asking GitHub about $repo's newest release"
+  local GH_TAG=""; pin_on "$reason" && GH_TAG=$PIN_VER   # 📌
+  msg2 "asking GitHub about $repo's ${GH_TAG:+release $GH_TAG}${GH_TAG:-newest release}"
   row=$(gh_pick "$repo"); IFS=$'\t' read -r tag asset url dg sums rname <<<"$row"
   if is_installed "$key" && ! $FORCE; then
     was=$(info_get "$DB/$key/info" pkgver)
-    [[ $was == "$tag" ]] && { [[ $reason == explicit ]] && msg "$(pretty "$key") $tag is the newest release already 👍"; return 0; }
+    [[ $was == "$tag" ]] && { [[ $reason == explicit ]] && msg "$(pretty "$key") $tag is $([[ -n $GH_TAG ]] && echo "already installed" || echo "the newest release already") 👍"; return 0; }
   fi
   [[ $reason == explicit || -n $was ]] && msg "github.com/$repo $tag → $asset"
   if [[ $reason == explicit && -z $was ]]; then ask "install $repo $tag from GitHub ($asset)?" || die "aborted, no cap"; fi
@@ -5651,8 +5784,10 @@ lang_install() { # src name reason
   meta=$(lang_meta "$src" "$want") || meta=""
   [[ -n $meta ]] || die "no $src package called $want (try: gurt search $src/$want)"
   IFS=$'\t' read -r name ver lic desc <<<"$meta"
+  pin_on "$reason" && ver=$PIN_VER   # 📌 (pip / npm / cargo say so when there's no such version)
   key="$src:${name,,}"
-  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+  if pin_on "$reason"; then pin_installed "$key" "$reason" && { msg "$(pretty "$key") $ver is already installed 👍"; return 0; }
+  elif is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
     [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"; return 0
   fi
   if [[ $reason == explicit ]]; then
@@ -6710,8 +6845,10 @@ aur_install() { # name reason
   msg "fetching aur/$name"
   dir=$(aur_clone "$name") || die "no AUR package called '$name' (try: gurt search aur/$name)"
   [[ -f $dir/.SRCINFO ]] || die "aur/$name has no .SRCINFO (broken AUR package?)"
+  if pin_on "$reason"; then aur_pin "$dir" || die "aur/$name was never $PIN_VER (its PKGBUILD's history: $AUR_URL/cgit/aur.git/log/?h=$name)"; fi   # 📌
   ver=$(aur_srcinfo_ver "$dir/.SRCINFO")
-  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+  if pin_on "$reason"; then pin_installed "$key" "$reason" && { msg "aur/$name $ver is already installed 👍"; return 0; }
+  elif is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
     [[ $reason == explicit ]] && msg "aur/$name $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
@@ -9894,6 +10031,7 @@ ${B}using packages${R0}
   search [src/]term    find packages   (-a searches every source · "like photoshop" finds apps like it)
   info [src/]pkg       show package details
   install [src/]pkg…   install (deps come from your distro first, then the source)
+                       --version <ver> (-v): that version, held there 📌 (pacman/ apt/ from their archives, aur/ gh/ pip/ npm/ cargo/)
   update               refresh package lists + show what's outdated (installs nothing)
   upgrade              update EVERYTHING: your system (pacman -Syu / zypper dup / apt full-upgrade / dnf upgrade…),
                        then everything gurt installed, flatpaks + snaps (--no-system: skip the system part)
@@ -11072,7 +11210,11 @@ main() {
       --root)         shift; GURT_ROOT=${1:?--root needs a dir}; R="${GURT_ROOT%/}"; DB="$R/var/lib/gurt/local" ;;
       --root=*)       GURT_ROOT=${1#*=}; R="${GURT_ROOT%/}"; DB="$R/var/lib/gurt/local" ;;
       -h|--help)      args=(help "${args[@]}") ;;
-      -V|--version)   args=(version) ;;
+      -v|--version)   if [[ ${args[0]:-} =~ ^(install|i|get)$ ]]; then   # 📌 gurt install <app> --version <ver>
+                        [[ -n ${2:-} && $2 != -* ]] || die "$1 needs a version: gurt install <app> $1 1.2.3"; shift; PIN_VER=$1
+                      else args=(version); fi ;;
+      --version=*)    PIN_VER=${1#*=} ;;
+      -V)             args=(version) ;;
       *)              args+=("$1") ;;
     esac
     shift
@@ -11112,7 +11254,12 @@ main() {
                                        elif [[ ${1,,} == *.pkg && -f $1 ]]; then outsource_file "$1" explicit   # (a Mac installer: says so)
                                        elif [[ -f $1 && ${1,,} =~ $OS_FILE_RE ]]; then outsource_file "$1" explicit   # an AppImage, a .zip… you have
                                        elif $SCAN && [[ $1 != */* ]]; then scan_install "$1"; else install_any "$1" explicit; fi; }
-                       if (( $# == 1 )); then install_one "$1"
+                       if [[ -n $PIN_VER ]]; then   # 📌 one app, that version, held there
+                         (( $# == 1 )) || die "--version is for one app at a time (gurt install <app> --version $PIN_VER)"
+                         [[ -f $1 || $1 == *://* ]] && die "--version picks a version from a source: a file is already the version it is"
+                         [[ $PIN_VER =~ ^[A-Za-z0-9][A-Za-z0-9.:~+_-]*$ ]] || die "'$PIN_VER' doesn't look like a version"
+                         install_one "$1"; pin_hold "$1"
+                       elif (( $# == 1 )); then install_one "$1"
                        else   # a few at once: each on its own, so one that fails doesn't stop the rest
                          local failed=() p
                          for p; do ( install_one "$p" ) || failed+=("$p"); done

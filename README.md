@@ -22,6 +22,18 @@ gurt install flatpak/gimp   # Flathub, flatpak set up for you
 gurt install snap/spotify   # you're a weirdo if you do this
 ```
 
+A specific version? `--version` (or `-v`) installs that one and holds it there, so `gurt upgrade` leaves it alone (`gurt unhold <app>` lets it update again):
+
+```sh
+gurt install pacman/firefox --version 128.0   # from the Arch Archive (every build Arch ever made)
+gurt install apt/htop -v 3.2.2                # from snapshot.debian.org (every Debian upload)
+gurt install aur/yay -v 12.3.5                # the PKGBUILD from back then, built from source
+gurt install gh/neovim/neovim -v 0.10.0       # that release
+gurt install pip/black -v 24.1.0              # pip / npm / cargo: any published version
+```
+
+Main GURT recipes only build their own version. Fedora, openSUSE, Alpine, Void, Solus and Gentoo's mirrors only keep the newest, and Flathub, Snap, nixpkgs and Homebrew don't pick versions this way: gurt says so, and what to do instead.
+
 Prefer flags? `--repo` works too, and `aur/yay` and `yay --repo aur` do the exact same thing:
 
 ```sh
