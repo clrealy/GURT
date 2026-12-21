@@ -91,8 +91,17 @@ GURT_REPO_DIR="${GURT_REPO_DIR:-$GURT_CACHE/repo}"
 
 # ── foreign sources: other distros' repos, usable from ANY distro ──
 AUR_URL="${AUR_URL:-https://aur.archlinux.org}"
+# 🔔 Bell (os-release ID=bell): GURT's own distro. its base is sys/ (gurt builds it from upstream), and the rest comes
+# from Bell's repo: bell/ recipes GURT's CI builds against sys/, signs with GURT's release key and hosts on GitHub
+# Releases (a signed package list per CPU, bell-<arch>.tsv). gurt is its package manager. other distros' apps: Ponds
+BELL=false; BELL_OS_RELEASE=${BELL_OS_RELEASE:-/etc/os-release}
+# shellcheck disable=SC1090
+[[ -r $BELL_OS_RELEASE && $(. "$BELL_OS_RELEASE" 2>/dev/null; echo "${ID:-}") == bell ]] && BELL=true
+BELL_REPO=${BELL_REPO:-https://github.com/clrealy/GURT/releases/download/bell-repo}
+BELL_KEYRING=${BELL_KEYRING:-}   # empty: sys/release-key.gpg from Main GURT (GURT's release key)
 APT_MIRROR="${APT_MIRROR:-https://deb.debian.org/debian}"
-APT_SUITE="${APT_SUITE:-stable}"
+APT_SUITE="${APT_SUITE:-stable}"     # several suites, the first that has a package wins; url|suite takes it from another mirror
+APT_KEY="${APT_KEY:-}"                # a keyring to check the apt mirror's signature with
 APT_COMPONENTS="${APT_COMPONENTS:-main contrib}"
 DNF_MIRROR="${DNF_MIRROR:-https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/\$arch/os}"
 ZYPPER_MIRROR="${ZYPPER_MIRROR:-https://download.opensuse.org/tumbleweed/repo/oss}"
@@ -329,6 +338,7 @@ detect_pm() {
   if is_gobo && command -v InstallPackage >/dev/null; then echo gobo; return; fi                          # GoboLinux
   if $AERYN; then echo moss; return; fi                                                                     # AerynOS
   if $NIXOS; then echo nixos; return; fi                                                                    # ❄️ NixOS
+  if $BELL; then echo bell; return; fi                                                                      # 🔔 Bell: gurt itself
   if [[ -r /etc/os-release ]]; then
     id=$(. /etc/os-release; echo "${ID:-}"); like=$(. /etc/os-release; echo "${ID_LIKE:-}")
   fi
@@ -390,6 +400,7 @@ bsd_avail_ver() { # name → the version OpenBSD's / NetBSD's repo has (nothing:
 
 pm_has() {
   case $PM in
+    bell)           is_installed "bell:$1" ;;
     apt)            dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'ok installed' ;;
     dnf|yum|zypper) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
     pkg)            pkg info -e "$1" >/dev/null 2>&1 ;;
@@ -586,6 +597,560 @@ nix_search() { # term → nixpkgs packages, gurt style
   awk -F'\t' -v m="$MAG" -v b="$B" -v g="$GRN" -v z="$R0" '{ printf "%snix/%s%s%s%s %s%s%s\n", m, z, b, $2, z, g, $3, z; if ($4 != "") print "    " $4 }' <<<"$rows"
 }
 
+# ── 📌 gurt install <app> --version <ver> (-v): that version, held there ──
+# a repo's own package list only has its newest build, so older ones come from the archives that keep them all:
+# Arch's (archive.archlinux.org) and Debian's (snapshot.debian.org). the AUR walks the PKGBUILD's git history,
+# gh/ takes that release's tag, pip / npm / cargo ask for that version. it's held after (gurt unhold lets it update)
+PIN_VER="" PIN_FILE="" PIN_DEPS="" PIN_GOT="" PIN_WHY=""
+ARCH_ARCHIVE=${GURT_ARCH_ARCHIVE:-https://archive.archlinux.org/packages}
+DEB_SNAPSHOT=${GURT_DEB_SNAPSHOT:-https://snapshot.debian.org}
+pin_match() { # have want → same version? (want can skip the epoch, the -release and a leading v)
+  local h=${1#v} w=${2#v}; [[ $h == *:* && $w != *:* ]] && h=${h#*:}
+  [[ $h == "$w" || ${h%-*} == "$w" ]]
+}
+pin_on() { [[ -n $PIN_VER && ${1:-} == explicit ]]; }
+pin_dir_url() { if [[ $1 == file://* ]]; then echo "$1/index.html"; else echo "$1/"; fi; }   # (tests serve folders as files)
+pin_why() { # src → why it can't pick a version
+  case $1 in
+    flatpak) echo "Flathub keeps one build per branch: flatpak update --commit=<hash> goes back, by hand" ;;
+    snap)    echo "the Snap Store has channels, not versions: snap install <app> --channel=<channel>" ;;
+    nix|nur) echo "nixpkgs has one version per revision: install it from an older revision, like nix profile install nixpkgs/<rev>#<app>" ;;
+    brew)    echo "Homebrew has versioned names for some apps instead: brew/<app>@<version>" ;;
+    obs)     echo "it goes through $PM, which installs the project's newest" ;;
+    appimage) echo "use gh/ with the app's GitHub repo instead" ;;
+    sys)     echo "sys/ versions are pinned by GURT's recipes (gurt rollback goes back one)" ;;
+    *)       echo "it only has the newest" ;;
+  esac
+}
+pin_installed() { # key reason → is the pinned version the one you have? (then nothing to do)
+  pin_on "$2" && is_installed "$1" && pin_match "$(inst_ver "$1")" "$PIN_VER" && ! $FORCE
+}
+pin_recipe() { # name → Main GURT's recipe builds that version (else: false, and PIN_WHY says what it builds)
+  PIN_WHY=""
+  is_gurt_pkg "$1" || { PIN_WHY="Main GURT has no $1"; return 1; }
+  local v; v=$(repo_ver "$1")
+  pin_match "$v" "$PIN_VER" || { PIN_WHY="Main GURT's $1 recipe builds $v"; return 1; }
+  export GURT_NATIVE=0
+}
+pin_old() { # src name → an older build, downloaded + checked: PIN_FILE, PIN_GOT (its version), PIN_DEPS
+  local src=$1 name=$2
+  PIN_FILE="" PIN_GOT="" PIN_DEPS=""
+  case $src in
+    pacman) pin_arch_archive "$name" ;;
+    dnf)    pin_koji "$name" ;;
+    apt)    [[ $APT_MIRROR == *ubuntu* ]] && die "apt/ points at Ubuntu here, which keeps only its newest: Debian's archive of every version is snapshot.debian.org (APT_MIRROR=https://deb.debian.org/debian in /etc/gurt.conf)"
+            pin_deb_snapshot "$name" ;;
+    *)      die "$src/ only keeps $name's newest build, so there's no $PIN_VER to get (aur/ pacman/ and apt/ keep old versions)" ;;
+  esac
+  local row F; row=$(pkgfile_meta "$PIN_FILE"); tsv "$row"
+  [[ ${F[0]:-} == "$name" ]] || die "🚩 the archive's file for $name says it's ${F[0]:-nothing}"
+  PIN_GOT=${F[1]:-$PIN_GOT}; PIN_DEPS=${F[2]:-}
+}
+pin_arch_archive() { # name → Arch's archive keeps every build
+  local name=$1 base="$ARCH_ARCHIVE/${1:0:1}/$1" t f pick="" v
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  msg2 "looking for $name $PIN_VER in the Arch Archive"
+  fetch_quiet "$(pin_dir_url "$base")" "$t" || { rm -f "$t"; die "the Arch Archive has no $name (or it's unreachable)"; }
+  while IFS= read -r f; do
+    f=${f//%3A/:}; f=${f//%2B/+}
+    [[ $f =~ ^${name//+/\\+}-([^-]+-[^-]+)-($CARCH|any)\.pkg\.tar\.(zst|xz)$ ]] || continue
+    v=${BASH_REMATCH[1]}; pin_match "$v" "$PIN_VER" || continue
+    [[ -z $pick ]] || vnewer "${pick%%$'\t'*}" "$v" && pick="$v"$'\t'"$f"
+  done < <(grep -o 'href="[^"]*\.pkg\.tar\.\(zst\|xz\)"' "$t" | sed 's/^href="//; s/"$//; s|.*/||')
+  rm -f "$t"
+  [[ -n $pick ]] || die "the Arch Archive has no $name $PIN_VER for $CARCH (what it has: $base/)"
+  PIN_GOT=${pick%%$'\t'*}; f=${pick#*$'\t'}
+  mkdir -p "$GURT_CACHE/foreign/pacman"; PIN_FILE="$GURT_CACHE/foreign/pacman/$f"
+  [[ -s $PIN_FILE ]] || { msg2 "downloading $f"; download "$base/$f" "$PIN_FILE.part" && mv "$PIN_FILE.part" "$PIN_FILE" || die "couldn't download $f"; }
+  if command -v pacman-key >/dev/null && [[ -d /etc/pacman.d/gnupg ]] && fetch_quiet "$base/$f.sig" "$PIN_FILE.sig" 2>/dev/null; then
+    pacman-key --verify "$PIN_FILE.sig" "$PIN_FILE" >/dev/null 2>&1 || { rm -f "$PIN_FILE" "$PIN_FILE.sig"; die "🚩 $f's signature doesn't check out with Arch's keyring"; }
+    msg2 "signature ok 🔏 (Arch's keyring)"
+  else warn "no Arch keyring here to check $f's signature: it came over https from archive.archlinux.org"; fi
+}
+pin_deb_snapshot() { # name → snapshot.debian.org keeps every Debian upload
+  local name=$1 j v da hash fname
+  need_tool python3 "reading snapshot.debian.org"
+  da=$(debarch)
+  msg2 "looking for $name $PIN_VER on snapshot.debian.org"
+  local api="$DEB_SNAPSHOT/mr/binary/$name"
+  j=$(curl -fsSL "$(pin_dir_url "$api")" 2>/dev/null) || die "snapshot.debian.org has no $name (or it's unreachable)"
+  v=$(python3 -c 'import json, sys
+want = sys.argv[1]
+def same(h):
+    h = h.lstrip("v"); w = want.lstrip("v")
+    if ":" in h and ":" not in w: h = h.split(":", 1)[1]
+    return h == w or h.rsplit("-", 1)[0] == w
+vs = [r["binary_version"] for r in json.load(sys.stdin).get("result", []) if same(r.get("binary_version", ""))]
+print(vs[0] if vs else "")' "$PIN_VER" <<<"$j")   # the newest first, like snapshot lists them
+  [[ -n $v ]] || die "Debian never had $name $PIN_VER (snapshot.debian.org/binary/$name/ lists what it had)"
+  if [[ $DEB_SNAPSHOT == file://* ]]; then j=$(curl -fsSL "$api/$v/binfiles.json"); else j=$(curl -fsSL "$api/$v/binfiles?fileinfo=1"); fi || die "couldn't ask snapshot.debian.org about $name $v"
+  IFS=$'\t' read -r hash fname < <(python3 -c 'import json, sys
+d = json.load(sys.stdin); da = sys.argv[1]
+for want in (da, "all"):
+    for r in d.get("result", []):
+        if r.get("architecture") == want:
+            fi = (d.get("fileinfo", {}).get(r["hash"]) or [{}])[0]
+            print(r["hash"] + "\t" + fi.get("name", "")); sys.exit()' "$da" <<<"$j") || true
+  [[ -n ${hash:-} && ${fname:-} == *.deb && $fname != */* ]] || die "snapshot.debian.org has no $name $v for $da"
+  PIN_GOT=$v
+  mkdir -p "$GURT_CACHE/foreign/apt"; PIN_FILE="$GURT_CACHE/foreign/apt/$fname"
+  if [[ ! -s $PIN_FILE ]] || ! verify "$PIN_FILE" "$hash" sha1; then
+    msg2 "downloading $fname"; download "$DEB_SNAPSHOT/file/$hash" "$PIN_FILE.part" && mv "$PIN_FILE.part" "$PIN_FILE" || die "couldn't download $fname"
+  fi
+  verify "$PIN_FILE" "$hash" sha1 || { rm -f "$PIN_FILE"; die "🚩 $fname doesn't match snapshot.debian.org's checksum"; }
+}
+# 📌 sources that don't keep old versions in their own list: gurt finds the version where it does live, by itself
+KOJI=${GURT_KOJI:-https://kojipkgs.fedoraproject.org/packages}
+NIXHUB=${GURT_NIXHUB:-https://search.devbox.sh}
+PIN_SPEC=""   # what got installed, for pin_hold (a fallback lands under another source)
+pin_links() { grep -o 'href="[^"?]*"' "$1" | sed 's/^href="//; s/"$//; s|/$||; s|.*/||' | sed 's/%3A/:/g; s/%2B/+/g'; }
+pin_arch_find() { # name → "version<TAB>file" of the newest matching build in the Arch Archive (nothing: none)
+  local name=$1 t f v pick=""
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  fetch_quiet "$(pin_dir_url "$ARCH_ARCHIVE/${name:0:1}/$name")" "$t" 2>/dev/null || { rm -f "$t"; return 1; }
+  while IFS= read -r f; do
+    [[ $f =~ ^${name//+/\\+}-([^-]+-[^-]+)-($CARCH|any)\.pkg\.tar\.(zst|xz)$ ]] || continue
+    v=${BASH_REMATCH[1]}; pin_match "$v" "$PIN_VER" || continue
+    [[ -z $pick ]] || vnewer "${pick%%$'\t'*}" "$v" && pick="$v"$'\t'"$f"
+  done < <(pin_links "$t")
+  rm -f "$t"; [[ -n $pick ]] && echo "$pick"
+}
+pin_deb_find() { # name → the Debian version snapshot.debian.org has for it (nothing: none)
+  [[ $APT_MIRROR == *ubuntu* ]] && return 1
+  command -v python3 >/dev/null || return 1
+  curl -fsSL "$(pin_dir_url "$DEB_SNAPSHOT/mr/binary/$1")" 2>/dev/null | python3 -c 'import json, sys
+want = sys.argv[1]
+def same(h):
+    h = h.lstrip("v"); w = want.lstrip("v")
+    if ":" in h and ":" not in w: h = h.split(":", 1)[1]
+    return h == w or h.rsplit("-", 1)[0] == w
+vs = [r["binary_version"] for r in json.load(sys.stdin).get("result", []) if same(r.get("binary_version", ""))]
+vs and print(vs[0])' "$PIN_VER" 2>/dev/null | grep .
+}
+pin_koji_find() { # name → "version-release<TAB>url" of Fedora's build (Koji keeps every one), newest release first, yours preferred
+  local name=$1 t v r a fc="" vers=() rels=() want_rel=""
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  fetch_quiet "$(pin_dir_url "$KOJI/$name")" "$t" 2>/dev/null || { rm -f "$t"; return 1; }
+  mapfile -t vers < <(pin_links "$t" | grep -xF -e "$PIN_VER" -e "${PIN_VER%-*}" | sort -u)
+  (( ${#vers[@]} )) || { rm -f "$t"; return 1; }
+  v=${vers[0]}; [[ $PIN_VER == "$v"-* ]] && want_rel=${PIN_VER#"$v"-}
+  [[ -r /etc/os-release ]] && fc=$(. /etc/os-release 2>/dev/null; [[ ${ID:-} == fedora ]] && echo ".fc${VERSION_ID:-}")
+  fetch_quiet "$(pin_dir_url "$KOJI/$name/$v")" "$t" 2>/dev/null || { rm -f "$t"; return 1; }
+  mapfile -t rels < <(pin_links "$t" | grep -E '^[0-9][^/]*$' | sort -rV)
+  rm -f "$t"
+  for r in $( { printf '%s\n' "${rels[@]}" | grep -F -- "$fc"; printf '%s\n' "${rels[@]}"; } | awk '!s[$0]++'); do
+    [[ -z $want_rel || $r == "$want_rel" ]] || continue
+    for a in "$CARCH" noarch; do
+      if fetch_quiet "$KOJI/$name/$v/$r/$a/$name-$v-$r.$a.rpm" /dev/null 2>/dev/null; then
+        printf '%s\t%s\n' "$v-$r" "$KOJI/$name/$v/$r/$a/$name-$v-$r.$a.rpm"; return 0
+      fi
+    done
+  done
+  return 1
+}
+pin_koji() { # name → PIN_FILE from Koji
+  local row f
+  msg2 "looking for $1 $PIN_VER in Fedora's build archive (Koji)"
+  row=$(pin_koji_find "$1") || die "Fedora's build archive (Koji) has no $1 $PIN_VER for $CARCH"
+  PIN_GOT=${row%%$'\t'*}; f=${row#*$'\t'}
+  mkdir -p "$GURT_CACHE/foreign/dnf"; PIN_FILE="$GURT_CACHE/foreign/dnf/${f##*/}"
+  [[ -s $PIN_FILE ]] || { msg2 "downloading ${f##*/}"; download "$f" "$PIN_FILE.part" && mv "$PIN_FILE.part" "$PIN_FILE" || die "couldn't download ${f##*/}"; }
+  if command -v rpm >/dev/null && rpm -K "$PIN_FILE" 2>/dev/null | grep -qi 'signatures ok\|pgp.*ok\|digests signatures OK'; then msg2 "signature ok 🔏 (Fedora's key)"
+  else warn "couldn't check ${f##*/}'s signature here (no Fedora key in rpm): it came over https from kojipkgs.fedoraproject.org"; fi
+}
+pin_aur_has() { # name → does the AUR package's history have that version?
+  local dir h t v
+  dir=$(aur_clone "$1" 2>/dev/null) || return 1
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  while IFS= read -r h; do
+    git -C "$dir" show "$h:.SRCINFO" > "$t" 2>/dev/null || continue
+    v=$(aur_srcinfo_ver "$t"); pin_match "$v" "$PIN_VER" && { rm -f "$t"; return 0; }
+  done < <(git -C "$dir" log --format=%H -- .SRCINFO 2>/dev/null)
+  rm -f "$t"; return 1
+}
+pin_idx_has() { # src name → does the source's own list have that version?
+  local row F; ( ensure_idx "$1" ) >/dev/null 2>&1 || return 1
+  row=$(idx_lookup "$1" "$2"); [[ -n $row ]] || return 1
+  tsv "$row"; pin_match "${F[1]:-}" "$PIN_VER"
+}
+pin_fallback() { # name why → the version from a source that keeps old ones (yours first)
+  local n=$1 why=$2 s order=()
+  case $PM in
+    pacman) order=(pacman aur dnf apt) ;; apt) order=(apt pacman aur dnf) ;; dnf|yum) order=(dnf pacman aur apt) ;;
+    *) order=(pacman aur dnf apt) ;;
+  esac
+  msg2 "$why: looking for $n $PIN_VER where old versions are kept (${order[*]})"
+  for s in "${order[@]}"; do
+    case $s in
+      pacman) pin_arch_find "$n" >/dev/null || continue ;;
+      apt)    pin_deb_find "$n" >/dev/null || continue ;;
+      dnf)    pin_koji_find "$n" >/dev/null || continue ;;
+      aur)    pin_aur_has "$n" || continue ;;
+    esac
+    msg "$why, so gurt gets $n $PIN_VER from $s/ instead 🔁"
+    PIN_SPEC="$s/$n"; install_any "$s/$n" explicit; return 0
+  done
+  die "$why, and none of the archives that keep old versions have $n $PIN_VER either (looked in: ${order[*]})"
+}
+snap_pin_install() { # name reason → the Snap Store channel that has that version
+  local name=$1 reason=$2 ch="" out
+  ensure_snap
+  ch=$(snap info "$name" 2>/dev/null | awk -v w="$PIN_VER" '
+    /^channels:/ { c = 1; next } c && /^[^ ]/ { c = 0 }
+    c && $1 ~ /:$/ { n = $1; sub(/:$/, "", n); v = $2; sub(/^v/, "", v); ww = w; sub(/^v/, "", ww)
+      if (v == ww || index(v, ww "-") == 1 || index(v, ww "+") == 1) { print n; exit } }')
+  [[ -n $ch ]] || die "no channel of snap/$name has $PIN_VER right now (the Snap Store only serves what its channels point at: snap info $name)"
+  PIN_SPEC="snap/$name"
+  [[ $reason == explicit ]] && { ask "install $name $PIN_VER from the Snap Store (channel $ch)?" || die "aborted, no cap"; }
+  msg "installing $name from the Snap Store's $ch channel 📦"
+  if ! out=$(asroot snap install --channel="$ch" "$name" 2>&1); then
+    grep -qi classic <<<"$out" || { printf '%s\n' "$out" >&2; die "snap couldn't install $name"; }
+    warn "$name needs 'classic' mode — that means it runs WITHOUT snap's sandbox (full access, like a normal app)"
+    ask "install $name in classic mode?" || die "aborted"
+    asroot snap install --classic --channel="$ch" "$name" || die "snap couldn't install $name"
+  fi
+  asroot snap refresh --hold=forever "$name" >/dev/null 2>&1 || warn "this snapd can't hold $name: it may update itself"
+  record_meta "snap:$name" "$name" "$(snap list "$name" 2>/dev/null | awk 'NR == 2 {print $2}')" "Snap Store app ($ch)" "$reason" snap
+  log_hist install "snap:$name"
+}
+flatpak_pin_install() { # name reason → Flathub's commit of that version
+  local id c v found="" n=0
+  ensure_flatpak; id=$(flatpak_resolve "$1")
+  msg2 "looking through Flathub's builds of $id for $PIN_VER"
+  while IFS= read -r c; do
+    (( n++ < 60 )) || break
+    v=$(flatpak remote-info "$FP_SCOPE" --commit="$c" flathub "$id" 2>/dev/null | awk -F': *' '/^ *Version:/ { print $2; exit }')
+    [[ -n $v ]] && pin_match "$v" "$PIN_VER" && { found=$c; break; }
+  done < <(flatpak remote-info "$FP_SCOPE" --log flathub "$id" 2>/dev/null | awk '/^ *Commit:/ { print $2 }')
+  [[ -n $found ]] || die "Flathub's last $n builds of $id don't have $PIN_VER"
+  PIN_SPEC="flatpak/$id"
+  [[ $2 == explicit ]] && { ask "install $id $PIN_VER from Flathub (build ${found:0:12})?" || die "aborted, no cap"; }
+  msg "installing $id $PIN_VER from Flathub 📦"
+  flatpak install "$FP_SCOPE" -y --noninteractive flathub "$id" || die "flatpak couldn't install $id"
+  flatpak update "$FP_SCOPE" -y --noninteractive --commit="$found" "$id" || die "flatpak couldn't go to $id's $PIN_VER build"
+  flatpak mask "$FP_SCOPE" "$id" >/dev/null 2>&1 || warn "this flatpak can't mask $id: flatpak update may move it"
+  record_meta "flatpak:$id" "$id" "$PIN_VER" "Flathub app" "$2" flatpak
+  log_hist install "flatpak:$id"
+}
+brew_pin_install() { # name reason → Homebrew's versioned formula (name@version)
+  local c b
+  b=$(brew_find) || die "brew/ needs Homebrew first: gurt install brew/$1 sets it up (then --version $PIN_VER)"
+  for c in "$1@$PIN_VER" "$1@${PIN_VER%.*}" "$1@${PIN_VER%%.*}"; do
+    "$b" info "$c" >/dev/null 2>&1 || continue
+    msg2 "Homebrew keeps $PIN_VER as its own formula: $c"
+    PIN_SPEC="brew/$c"; brew_install "$c" "$2"
+    "$b" pin "$c" >/dev/null 2>&1 || true
+    return 0
+  done
+  die "Homebrew has no $1@$PIN_VER (or @${PIN_VER%.*}): its versioned formulas are the only old ones it keeps (brew search '/^$1@/')"
+}
+nix_pin_install() { # attr reason → the nixpkgs revision that had that version (nixhub's list)
+  local a=$1 reason=$2 j row rev ap sys ref out
+  nur_nix; need_tool python3 "finding old nixpkgs versions"
+  sys=$(nix_system)
+  msg2 "looking for $a $PIN_VER in nixpkgs' history (nixhub)"
+  if [[ $NIXHUB == file://* ]]; then j=$(curl -fsSL "$NIXHUB/v2/pkg/$a.json" 2>/dev/null); else j=$(curl -fsSL "$NIXHUB/v2/pkg?name=$(urlenc "$a")" 2>/dev/null); fi ||
+    die "couldn't ask nixhub about $a"
+  row=$(python3 -c 'import json, sys
+want, sysn = sys.argv[1].lstrip("v"), sys.argv[2]
+for r in json.load(sys.stdin).get("releases", []):
+    v = str(r.get("version", "")).lstrip("v")
+    if v != want and not v.startswith(want + "-"): continue
+    ps = r.get("platforms") or []
+    p = next((p for p in ps if p.get("system") == sysn), ps[0] if ps else None)
+    if p and p.get("commit_hash"): print(p["commit_hash"] + "\t" + (p.get("attribute_path") or "") + "\t" + v); break' "$PIN_VER" "$sys" <<<"$j" 2>/dev/null) || true
+  [[ -n $row ]] || die "nixpkgs never had $a $PIN_VER (as far as nixhub knows)"
+  IFS=$'\t' read -r rev ap _ <<<"$row"; ap=${ap:-$a}
+  [[ $rev =~ ^[0-9a-f]{7,40}$ ]] && nix_attr_ok "$ap" || die "nixhub's answer for $a looks off — not using it 🚩"
+  ref="github:NixOS/nixpkgs/$rev#$ap"; PIN_SPEC="nix/$a"
+  [[ $reason == explicit ]] && { ask "install nix/$a $PIN_VER (nixpkgs at ${rev:0:12})?" || die "aborted, no cap"; }
+  msg "installing $a $PIN_VER from nixpkgs ${rev:0:12} ❄️"
+  if nix_newstyle || { [[ ! -e $HOME/.nix-profile ]] && ! nix_channels; }; then
+    "${NIXF[@]}" profile add "${NIXP[@]}" "$ref" 2>/dev/null || "${NIXF[@]}" profile install "${NIXP[@]}" "$ref" || die "nix couldn't install $ref"
+  else out=$("${NIXF[@]}" build --no-link --print-out-paths "$ref") && nix-env -i "${out%%$'\n'*}" || die "nix couldn't install $ref"; fi
+  record_meta "nix:$a" "$a" "$PIN_VER" "nixpkgs package (at ${rev:0:12})" "$reason" nix
+  printf 'nixpkgs_rev = %s\n' "$rev" | asroot tee -a "$DB/nix:$a/info" >/dev/null
+  log_hist install "nix:$a"
+}
+
+aur_pin() { # dir → check out the PKGBUILD from when it was that version
+  local dir=$1 h t v
+  t=$(mktemp "${TMPDIR:-/tmp}/gurt-pin.XXXXXX")
+  while IFS= read -r h; do
+    git -C "$dir" show "$h:.SRCINFO" > "$t" 2>/dev/null || continue
+    v=$(aur_srcinfo_ver "$t")
+    if pin_match "$v" "$PIN_VER"; then rm -f "$t"; git -C "$dir" checkout -q "$h" 2>/dev/null; msg2 "using the PKGBUILD from when it was $v (${h:0:10})"; return 0; fi
+  done < <(git -C "$dir" log --format=%H -- .SRCINFO 2>/dev/null)
+  rm -f "$t"; return 1
+}
+pin_hold() { # spec → held at what it just installed
+  local k; k=$(resolve_key "${PIN_SPEC:-$1}" 2>/dev/null) || return 0
+  echo held | asroot tee "$DB/$k/held" >/dev/null
+  msg "$(pretty "$k") stays at $(inst_ver "$k") 📌 (held: gurt upgrade skips it. gurt unhold $(pretty "$k") lets it update)"
+}
+
+# ── 🧊 NUR: the Nix User Repository (nix-community/NUR): people's own nix packages, into your nix profile ──
+# nur/<user>/<package> (or nur/<user>.<package>) → nix profile install github:nix-community/NUR#repos.<user>.<package>.
+# no Nix yet? gurt offers to install it (nixos.org's installer). the search list is NUR's own (nur-search's packages.json)
+NUR_FLAKE=${GURT_NUR_FLAKE:-github:nix-community/NUR}
+NUR_INDEX_URL=${GURT_NUR_INDEX:-https://raw.githubusercontent.com/nix-community/nur-search/master/data/packages.json}
+nur_name() { # user/pkg | user.pkg → user.pkg (nothing: not a NUR name)
+  local n=${1/\//.}
+  [[ $n =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_+-][A-Za-z0-9_.+-]*$ && $n != *..* && $n != *. ]] && echo "$n"
+}
+nur_nix() { # nix on PATH, or offer to install it
+  command -v nix >/dev/null && return 0
+  if [[ -x /nix/var/nix/profiles/default/bin/nix ]]; then PATH="/nix/var/nix/profiles/default/bin:$PATH"; return 0; fi
+  cros_native_no "nur/ (it needs Nix)"
+  warn "nur/ packages are Nix packages, and this computer doesn't have Nix yet"
+  ask "install Nix now? (nixos.org's official installer, multi-user: it makes /nix and asks for your password)" ||
+    die "no Nix, no NUR 🤷 (get it yourself: https://nixos.org/download)"
+  local t; t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-nix.XXXXXX")
+  fetch_quiet https://nixos.org/nix/install "$t/install" || { rm -rf "$t"; die "couldn't download Nix's installer"; }
+  msg "installing Nix ❄️"
+  sh "$t/install" --daemon --yes || { rm -rf "$t"; die "Nix's installer failed ^"; }
+  rm -rf "$t"
+  # shellcheck disable=SC1091
+  [[ -r /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]] && . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+  PATH="/nix/var/nix/profiles/default/bin:$PATH"
+  command -v nix >/dev/null || die "Nix went in, but there's no nix command yet: open a new terminal, then again"
+  msg "Nix installed ✅ (new terminals have it on PATH)"
+}
+nur_index() { # → NUR's package list as a TSV (user.pkg \t version \t free|closed \t description \t homepage), a day old at most
+  local f="$GURT_CACHE/nur/packages.tsv" t
+  [[ -s $f && -n $(find "$f" -mmin -1440 2>/dev/null) && -z ${GURT_NUR_FRESH:-} ]] && { echo "$f"; return 0; }
+  need_tool jq "reading NUR's package list"
+  mkdir -p "${f%/*}"; t=$(mktemp "$f.XXXXXX")
+  msg2 "getting NUR's package list" >&2
+  if fetch_quiet "$NUR_INDEX_URL" "$t.json" && jq -r 'to_entries[] | .value as $v | select(($v._repo // "") != "" and ($v._attr // "") != "") |
+      [ ($v._repo + "." + $v._attr), ($v.version // ""),
+        (if ($v.meta.unfree // false) or ([$v.meta.license // empty | if type == "array" then .[] else . end | objects | select(.free == false)] | length > 0)
+         then "closed" else "free" end),
+        (($v.meta.description // "") | gsub("[\t\n\r]"; " ")), ($v.meta.homepage // "" | if type == "array" then .[0] else . end | tostring) ] | @tsv' "$t.json" > "$t"; then
+    mv "$t" "$f"; rm -f "$t.json"
+  else rm -f "$t" "$t.json"; [[ -s $f ]] || return 1; warn "couldn't refresh NUR's package list, using the one from before" >&2; fi
+  echo "$f"
+}
+nur_row() { local f; f=$(nur_index) || return 1; awk -F'\t' -v n="$1" '$1 == n { print; exit }' "$f"; }
+nur_search() { # term → NUR packages, gurt style
+  local f rows; f=$(nur_index) || { warn "couldn't get NUR's package list"; return 1; }
+  rows=$(awk -F'\t' -v t="${1,,}" '{ n = tolower($1); b = n; sub(/^[^.]*\./, "", b); d = tolower($4)
+      r = (b == t ? 0 : index(b, t) == 1 ? 1 : index(n, t) ? 2 : index(d, t) ? 3 : -1)
+      if (r >= 0) print r "\t" $1 "\t" ($2 == "" ? "?" : $2) "\t" $4 }' "$f" | sort -t$'\t' -k1,1n -k2,2 | head -n 40)
+  [[ -n $rows ]] || return 1
+  awk -F'\t' -v m="$MAG" -v b="$B" -v g="$GRN" -v z="$R0" '{ printf "%snur/%s%s%s%s %s%s%s\n", m, z, b, $2, z, g, $3, z; if ($4 != "") print "    " $4 }' <<<"$rows"
+}
+nur_install() { # user.pkg [--impure] → into your nix profile
+  local ref="$NUR_FLAKE#repos.$1" out; shift
+  if nix_newstyle || { [[ ! -e $HOME/.nix-profile ]] && ! nix_channels; }; then
+    "${NIXF[@]}" profile add "$@" "${NIXP[@]}" "$ref" 2>/dev/null || "${NIXF[@]}" profile install "$@" "${NIXP[@]}" "$ref"
+  else   # a nix-env profile (nix profile can't touch it): build it, then nix-env takes the result
+    out=$("${NIXF[@]}" build "$@" --no-link --print-out-paths "$ref") || return 1
+    nix-env -i "${out%%$'\n'*}"
+  fi
+}
+nur_remove() { # user.pkg
+  local p=${1#*.}
+  if nix_newstyle; then
+    "${NIXF[@]}" profile remove "${NIXP[@]}" "$p" 2>/dev/null || "${NIXF[@]}" profile remove "${NIXP[@]}" "legacyPackages.$(nix_system).repos.$1"
+  else nix-env -e "$(info_get "$DB/nur:$1/info" nixname 2>/dev/null || echo "$p")"; fi
+}
+nur_meta() { # user.pkg → "version<TAB>free|closed<TAB>description<TAB>homepage": NUR's list first, then nix itself
+  local row; row=$(nur_row "$1" 2>/dev/null || true)
+  if [[ -n $row ]]; then cut -f2- <<<"$row"; return 0; fi
+  "${NIXF[@]}" eval --raw "$NUR_FLAKE#repos.$1" --apply 'd: "${d.version or ""}\t${if d.meta.unfree or false then "closed" else "free"}\t${
+    builtins.replaceStrings ["\n" "\t"] [" " " "] (d.meta.description or "")}\t${toString (d.meta.homepage or "")}"' 2>/dev/null
+}
+nur_pkg_install() { # name reason
+  local n reason=${2:-explicit} key meta ver lic desc home extra=()
+  n=$(nur_name "$1") || die "nur/ packages are nur/<user>/<package> (like nur/mic92/hello-nur): gurt search nur/<name> finds them"
+  key="nur:$n"
+  if is_installed "$key" && ! $FORCE; then
+    [[ $reason == explicit ]] && msg "$(pretty "$key") is already installed (gurt upgrade updates your nix profile) 👍"; return 0
+  fi
+  nur_nix
+  msg2 "asking NUR about $n"
+  meta=$(nur_meta "$n") || meta=""
+  [[ -n $meta ]] || die "NUR has no ${n%%.*}/${n#*.} (try: gurt search nur/${n#*.})"
+  IFS=$'\t' read -r ver lic desc home <<<"$meta"
+  if [[ $lic == closed && $reason == explicit ]]; then
+    foss_strict && die "nur/$n is closed source, and FOSS-only mode is on 🔒 (gurt foss off allows it)"
+    warn "nur/$n is closed source 🔒"
+  fi
+  local who=${n%%.*}; [[ -n $desc ]] || desc="$who's NUR package"
+  if [[ $reason == explicit ]]; then
+    msg2 "NUR is people's own package sets: $who wrote this one, nixpkgs didn't review it"
+    ask "install nur/$n ${ver:-} ($desc)?" || die "aborted, no cap"
+  fi
+  msg "installing $n from NUR ❄️ (into your nix profile, no sudo)"
+  [[ $lic == closed ]] && { export NIXPKGS_ALLOW_UNFREE=1; extra=(--impure); }
+  nur_install "$n" "${extra[@]}" || nur_install "$n" --impure || die "nix couldn't install nur/$n ^"   # some repos fetch without a hash: --impure
+  record_meta "$key" "$n" "${ver:-latest}" "$desc" "$reason" nur
+  [[ -n $home ]] && printf 'url = %s\n' "$home" | asroot tee -a "$DB/$key/info" >/dev/null
+  log_hist install "$key"
+  msg "$(pretty "$key") installed ✅"
+}
+
+# ── 🏗️ OBS: the Open Build Service (build.opensuse.org): projects build packages for many distros ──
+# obs/<project>/<package>: gurt finds the project's build for your distro, adds it to YOUR package manager (zypper, dnf,
+# apt or pacman: a repo file + its signing key, after you say you trust it), then that installs the package. updates come
+# with your system updates. removing the last package from a project takes its repo and key back out
+OBS_MIRROR=${GURT_OBS_MIRROR:-https://download.opensuse.org/repositories}
+OBS_ETC=${GURT_OBS_ETC:-$R/etc}
+OBS_OS_RELEASE=${GURT_OBS_OS_RELEASE:-/etc/os-release}
+obs_path() { echo "${1//:/:\/}"; }   # home:foo:bar → home:/foo:/bar (how the mirror lays them out)
+obs_alias() { local a=${1//:/_}; echo "gurt-obs-${a//[^A-Za-z0-9_.-]/_}"; }
+obs_kind() { case $PM in zypper) echo zypp ;; dnf|yum) echo yum ;; apt) echo apt ;; pacman) echo pacman ;; *) return 1 ;; esac; }
+obs_targets() { # → the OBS repo names that fit this distro, best first
+  local ID="" VERSION_ID="" ID_LIKE="" UBUNTU_CODENAME="" v m
+  # shellcheck disable=SC1090
+  [[ -r $OBS_OS_RELEASE ]] && . "$OBS_OS_RELEASE"
+  v=$VERSION_ID; m=${v%%.*}
+  case $ID in
+    opensuse-tumbleweed) echo openSUSE_Tumbleweed openSUSE_Factory ;;
+    opensuse-slowroll)   echo openSUSE_Slowroll openSUSE_Tumbleweed ;;
+    opensuse-leap*)      echo "$v" "openSUSE_Leap_$v" ;;
+    sles|sled|sle-micro) echo "SLE_${m}_SP${v#*.}" "$v" "openSUSE_Leap_$v" "SLE_$m" ;;
+    fedora)              [[ $v =~ ^[0-9]+$ ]] && echo "Fedora_$v"; echo Fedora_Rawhide ;;
+    debian)              if [[ $m =~ ^[0-9]+$ ]]; then echo "Debian_$m"; else echo Debian_Testing Debian_Unstable; fi ;;
+    ubuntu)              echo "xUbuntu_$v" ;;
+    arch|manjaro*|endeavouros|garuda|cachyos|artix|archarm|icontd) echo Arch ;;
+    almalinux)           echo "AlmaLinux_$m" "RHEL_$m" "CentOS_$m" "EPEL_$m" ;;
+    rocky)               echo "Rocky_$m" "RHEL_$m" "AlmaLinux_$m" "CentOS_$m" "EPEL_$m" ;;
+    rhel|centos|ol)      echo "RHEL_$m" "CentOS_$m" "CentOS_${m}_Stream" "AlmaLinux_$m" "EPEL_$m" ;;
+    *) local u
+       case $UBUNTU_CODENAME in   # Mint, Pop!_OS, Zorin, elementary… are Ubuntu underneath
+         focal) u=20.04 ;; jammy) u=22.04 ;; noble) u=24.04 ;; oracular) u=24.10 ;; plucky) u=25.04 ;; questing) u=25.10 ;; resolute) u=26.04 ;; *) u="" ;;
+       esac
+       if [[ -n $u ]]; then echo "xUbuntu_$u"
+       elif [[ " $ID_LIKE " == *" debian "* ]]; then m=$(cut -d. -f1 "$R/etc/debian_version" 2>/dev/null || true)
+         if [[ $m =~ ^[0-9]+$ ]]; then echo "Debian_$m"; else echo Debian_Testing; fi
+       elif [[ " $ID_LIKE " == *" suse "* ]]; then echo openSUSE_Tumbleweed
+       elif [[ " $ID_LIKE " == *" fedora "* || " $ID_LIKE " == *" rhel "* ]]; then echo "RHEL_$m" "CentOS_$m" "Fedora_$m"
+       elif [[ " $ID_LIKE " == *" arch "* ]]; then echo Arch; fi ;;
+  esac
+}
+obs_probe() { # base kind db → is there a repo of that kind?
+  local t; t=$(mktemp "${TMPDIR:-/tmp}/gurt-obs.XXXXXX")
+  case $2 in
+    zypp|yum) fetch_quiet "$1/repodata/repomd.xml" "$t" 2>/dev/null ;;
+    apt)      fetch_quiet "$1/Release" "$t" 2>/dev/null || fetch_quiet "$1/Packages.gz" "$t" 2>/dev/null ;;
+    pacman)   fetch_quiet "$1/$CARCH/$3.db" "$t" 2>/dev/null ;;
+  esac; local rc=$?
+  rm -f "$t"; return $rc
+}
+obs_keyurl() { case $2 in zypp|yum) echo "$1/repodata/repomd.xml.key" ;; apt) echo "$1/Release.key" ;; pacman) echo "$1/$CARCH/$3.key" ;; esac; }
+obs_trust() { # project keyfile → you say you trust whoever runs the project (-y never says it for you)
+  local uid fpr
+  need_tool gpg "checking the project's signing key"
+  fpr=$(gpg --batch --show-keys --with-colons "$2" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+  uid=$(gpg --batch --show-keys --with-colons "$2" 2>/dev/null | awk -F: '$1 == "uid" { print $10; exit }' | sed 's/\\x3a/:/g')
+  [[ -n $fpr ]] || die "🚩 $1's signing key doesn't read as a key — not adding it"
+  msg "🔑 $1 signs its builds with this key:" >&2
+  msg2 "${uid:-(no name)}  ${fpr}" >&2
+  warn "anyone can make an OBS project. trusting this key means your package manager installs whatever $1 builds, as root"
+  [[ ${GURT_OBS_TRUST:-} == 1 ]] && return 0
+  if ! [[ -t 0 ]] && ! [[ -r /dev/tty ]]; then die "trusting $1's key needs you at a terminal: gurt install obs/$1/… there"; fi
+  ask_really "trust $1's key and add its repo to $PM?" || die "not trusting it, nothing changed 👍"
+}
+OBS_FPR=""
+obs_add() { # project base kind db → its repo in your package manager (key included); OBS_FPR = the key it trusted
+  local p=$1 base=$2 kind=$3 db=$4 a t f fpr
+  OBS_FPR=""
+  a=$(obs_alias "$p")
+  case $kind in
+    zypp)   f="$OBS_ETC/zypp/repos.d/$a.repo" ;;   yum) f="$OBS_ETC/yum.repos.d/$a.repo" ;;
+    apt)    f="$OBS_ETC/apt/sources.list.d/$a.list" ;;   pacman) f="$OBS_ETC/pacman.conf" ;;
+  esac
+  if { [[ $kind == pacman ]] && grep -qxF "# >>> $a (gurt obs)" "$f" 2>/dev/null; } || { [[ $kind != pacman && -f $f ]]; }; then
+    local o; for o in "$DB"/obs:*/info; do [[ $(info_get "$o" project) == "$p" ]] && { OBS_FPR=$(info_get "$o" obs_key); break; }; done
+    return 0   # already there (and trusted)
+  fi
+  t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-obs.XXXXXX")
+  fetch_quiet "$(obs_keyurl "$base" "$kind" "$db")" "$t/key" || { rm -rf "$t"; die "$p has no signing key next to its repo — not adding an unsigned repo 🚩"; }
+  ( obs_trust "$p" "$t/key" ) || { rm -rf "$t"; exit 1; }
+  fpr=$(gpg --batch --show-keys --with-colons "$t/key" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+  msg "adding $p's repo to $PM 🏗️"
+  case $kind in
+    zypp|yum)
+      asroot rpm ${R:+--root "$R"} --import "$t/key" || { rm -rf "$t"; die "rpm couldn't import $p's key"; }
+      asroot mkdir -p "${f%/*}"
+      printf '[%s]\nname=%s (OBS, added by gurt)\nenabled=1\nautorefresh=1\nbaseurl=%s/\ntype=rpm-md\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s\n' \
+        "$a" "$p" "$base" "$(obs_keyurl "$base" "$kind")" | asroot tee "$f" >/dev/null
+      [[ $kind == zypp ]] && { asroot zypper --non-interactive refresh "$a" || warn "zypper couldn't refresh $p's repo yet"; } ;;
+    apt)
+      asroot mkdir -p "$OBS_ETC/apt/keyrings" "${f%/*}"
+      gpg --batch --dearmor < "$t/key" > "$t/key.gpg" 2>/dev/null || cp "$t/key" "$t/key.gpg"
+      asroot install -m644 "$t/key.gpg" "$OBS_ETC/apt/keyrings/$a.gpg"
+      printf '# %s on the Open Build Service (added by gurt: gurt remove takes it back out)\ndeb [signed-by=%s] %s/ /\n' \
+        "$p" "/etc/apt/keyrings/$a.gpg" "$base" | asroot tee "$f" >/dev/null
+      asroot apt-get update -o "Dir::Etc::sourcelist=sources.list.d/$a.list" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 ||
+        warn "apt couldn't read $p's repo yet" ;;
+    pacman)
+      asroot pacman-key --add "$t/key" && asroot pacman-key --lsign-key "$fpr" || { rm -rf "$t"; die "pacman-key couldn't take $p's key"; }
+      printf '\n# >>> %s (gurt obs)\n[%s]\nServer = %s/$arch\n# <<< %s (gurt obs)\n' "$a" "$db" "$base" "$a" | asroot tee -a "$f" >/dev/null ;;
+  esac
+  rm -rf "$t"
+  OBS_FPR=$fpr
+}
+obs_drop() { # info-file → its project's repo + key back out (when no other obs/ package uses it)
+  local i=$1 p kind a fpr o
+  p=$(info_get "$i" project); kind=$(info_get "$i" obs_kind); fpr=$(info_get "$i" obs_key); a=$(obs_alias "$p")
+  for o in "$DB"/obs:*/info; do [[ $o != "$i" && $(info_get "$o" project) == "$p" ]] && return 0; done
+  msg2 "taking $p's repo + key back out of $PM"
+  case $kind in
+    zypp)   asroot rm -f "$OBS_ETC/zypp/repos.d/$a.repo" ;;
+    yum)    asroot rm -f "$OBS_ETC/yum.repos.d/$a.repo" ;;
+    apt)    asroot rm -f "$OBS_ETC/apt/sources.list.d/$a.list" "$OBS_ETC/apt/keyrings/$a.gpg" ;;
+    pacman) asroot sed -i "/^# >>> $a (gurt obs)\$/,/^# <<< $a (gurt obs)\$/d" "$OBS_ETC/pacman.conf"
+            [[ -n $fpr ]] && { asroot pacman-key --delete "$fpr" >/dev/null 2>&1 || true; } ;;
+  esac
+  if [[ $kind == zypp || $kind == yum ]] && [[ -n $fpr ]]; then
+    local k; k=$(rpm ${R:+--root "$R"} -q gpg-pubkey --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' 2>/dev/null | grep -i -- "-${fpr: -8}-" || true)
+    [[ -n $k ]] && { asroot rpm ${R:+--root "$R"} -e "$k" >/dev/null 2>&1 || true; }
+  fi
+}
+obs_install() { # project/pkg reason
+  local spec=$1 reason=${2:-explicit} p n key kind base="" repo="" t db="" tried=() fpr
+  p=${spec%/*}; n=${spec##*/}
+  [[ $spec == */* && $p =~ ^[A-Za-z0-9][A-Za-z0-9_.:+-]*$ && $p != *..* && $n =~ ^[A-Za-z0-9][A-Za-z0-9_.+-]*$ ]] ||
+    die "obs/ packages are obs/<project>/<package>, like obs/home:someone/coolapp (the project's name is on build.opensuse.org)"
+  key="obs:$n"
+  if is_installed "$key" && ! $FORCE; then [[ $reason == explicit ]] && msg "$(pretty "$key") is already installed (your system updates keep it fresh) 👍"; return 0; fi
+  kind=$(obs_kind) || die "OBS builds for zypper, dnf, apt and pacman distros: $PM isn't one of them (try: gurt install --pond obs's .rpm, or look for the app elsewhere: gurt search $n)"
+  for t in $(obs_targets); do
+    tried+=("$t"); db="${p//:/_}_$t"
+    if obs_probe "$OBS_MIRROR/$(obs_path "$p")/$t" "$kind" "$db"; then repo=$t; base="$OBS_MIRROR/$(obs_path "$p")/$t"; break; fi
+  done
+  [[ -n $base ]] || die "$p has no build for your distro (looked for: ${tried[*]:-nothing that fits $PM}) — what it has: $OBS_MIRROR/$(obs_path "$p")/"
+  [[ $kind == pacman ]] || db=""
+  if [[ $reason == explicit ]]; then ask "install obs/$p/$n (from $p's $repo build)?" || die "aborted, no cap"; fi
+  obs_add "$p" "$base" "$kind" "$db"; fpr=$OBS_FPR
+  PM_REASON=$reason pm_install "$n" || die "$PM couldn't install $n from $p ^"
+  pm_has "$n" || die "$PM says it installed $n, but it isn't there 🤔"
+  record_meta "$key" "$n" "$(pm_version "$n" 2>/dev/null || echo latest)" "$n from $p (Open Build Service)" "$reason" obs
+  { printf 'project = %s\nobs_repo = %s\nobs_kind = %s\nurl = https://build.opensuse.org/package/show/%s/%s\n' "$p" "$base" "$kind" "$p" "$n"
+    [[ -n $fpr ]] && printf 'obs_key = %s\n' "$fpr"; } | asroot tee -a "$DB/$key/info" >/dev/null
+  log_hist install "$key"
+  msg "$(pretty "$key") installed ✅ (from $p, updates come with your system updates)"
+}
+obs_remove() { # key
+  local key=$1 n=${1#obs:} v; v=$(inst_ver "$key")
+  msg "removing $(pretty "$key") ($PM removes it)"
+  pm_remove "$n" || { pm_has "$n" && die "$PM couldn't remove $n"; }
+  obs_drop "$DB/$key/info"
+  asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"
+}
+cmd_obs() { # list | drop <project>
+  local i p
+  case ${1:-list} in
+    list|ls)
+      for i in "$DB"/obs:*/info; do printf '%s\t%s\n' "$(info_get "$i" project)" "$(info_get "$i" obs_repo)"; done | sort -u |
+        awk -F'\t' -v m="$MAG" -v z="$R0" 'BEGIN { n = 0 } { n++; printf "%s%s%s  %s\n", m, $1, z, $2 } END { if (!n) print "no OBS projects added (gurt install obs/<project>/<package> adds one)" }' ;;
+    *) die "gurt obs [list] — OBS projects come and go with their packages: gurt install obs/<project>/<package>, gurt remove obs/<package>" ;;
+  esac
+}
+
 
 # ── 🐧 Linux From Scratch: no package manager, so "is it installed?" means "is it on the system?" ──
 LFS_BLFS="https://www.linuxfromscratch.org/blfs/view/stable"
@@ -719,8 +1284,10 @@ zypper_names() {   # never fails: a name zypper can't look up (busy, locked, off
 }
 pm_install() {
   (( $# )) || return 0
-  msg "installing distro deps via $PM: $*"
+  if $BELL; then msg "from Bell's repo: $*"; else msg "installing distro deps via $PM: $*"; fi
   case $PM in
+    bell)   local b r=${PM_REASON:-dep}   # 🔔 Bell's repo (what they pull in are deps, whatever these are)
+            for b; do ( PM_REASON=""; bell_install "$b" "$r" ) || return 1; done ;;
     apt)    apt_install "$@" ;;
     dnf)    fancy "${1}" asroot dnf install -y "$@" ;;
     yum)    asroot yum install -y "$@" ;;
@@ -754,13 +1321,15 @@ pm_install() {
 # generic dep name -> native package name(s) for this distro ("-" = not needed)
 map_dep() { # dep [pm-key, default: yours]
   local dep=$1 key=${2:-$PM} map val
-  [[ $key == yum ]] && key=dnf
+  local k2=$key
+  [[ $key == yum ]] && key=dnf k2=dnf
+  [[ $key == bell ]] && k2=pacman   # 🔔 Bell's packages use upstream's names, like Arch's: no bell= column, Arch's name
   map=$(depmap_file)
   if [[ -n $map ]]; then
-    val=$(awk -v d="$dep" -v k="$key" '
+    val=$(awk -v d="$dep" -v k="$key" -v k2="$k2" '
       /^[[:space:]]*#/ {next}
-      $1==d { for (i=2;i<=NF;i++) { n=index($i,"="); if (substr($i,1,n-1)==k) { print substr($i,n+1); f=1 } }
-              if (!f) print d; exit }' "$map")
+      $1==d { for (i=2;i<=NF;i++) { n=index($i,"="); if (substr($i,1,n-1)==k) { v=substr($i,n+1); f=1 } else if (substr($i,1,n-1)==k2 && !f) { v=substr($i,n+1) } }
+              print (v != "" ? v : d); exit }' "$map")
   fi
   [[ -z ${val:-} ]] && val=$dep
   [[ $val == "-" ]] && return 0
@@ -770,6 +1339,7 @@ in_depmap() { local m; m=$(depmap_file); [[ -n $m ]] && awk -v d="$1" '$1==d{f=1
 
 # stdin: absolute paths → stdout: the ones your distro's package manager owns
 # (checks the symlink-resolved path too — /usr/lib64 is /usr/lib on Arch, /lib is /usr/lib on Debian…)
+sys_owned_bell_list() { grep -vxF -f <(sed 's|^|/|' "$DB"/*/files /dev/null 2>/dev/null; echo /dev/null) || true; }
 sys_owned() {
   local p c paths=() line
   declare -A back=()
@@ -796,6 +1366,7 @@ sys_owned() {
     gobo)   for p in "${paths[@]}"; do [[ $p == "$GOBO_PROGRAMS"/* || $(readlink -f -- "$p" 2>/dev/null) == "$GOBO_PROGRAMS"/* ]] && echo "$p"; done ;;
     moss)   for p in "${paths[@]}"; do [[ $p == /usr/* || $(readlink -f -- "$p" 2>/dev/null) == /usr/* ]] && echo "$p"; done ;;   # all of /usr is moss's
     pkg|pkg_add|pkgin) bsd_owned "${paths[@]}" ;;
+    bell)   printf '%s\n' "${paths[@]}" | grep -vxF -f <(sed 's|^|/|' "$DB"/*/files /dev/null 2>/dev/null; echo /dev/null) || true ;;   # 🔔 on disk, not gurt's: Bell's base
     nixos)  for p in "${paths[@]}"; do   # /nix, /etc, /run, /usr/bin/env, /bin/sh…: NixOS's. /usr/local and /opt: free
               case $(readlink -f -- "$p" 2>/dev/null || echo "$p") in /usr/local/*|/opt/*|/var/lib/gurt/*) ;; *) echo "$p" ;; esac
             done ;;
@@ -862,6 +1433,7 @@ load_recipe() {
   RECIPE=$f
   pkgname="" pkgbase="" pkgver="" pkgrel=1 epoch="" pkgdesc="" url="" license="" maintainer="" install=""
   via_repo="" via_type="" via_url="" via_suite="" via_components="" via_key="" via_fingerprint="" via_pkg=""
+  via_url_aarch64="" via_sum="" via_sum_aarch64=""   # via_type=flatpak_bundle: a .flatpak file per CPU + its sha256
   native="" native_apt="" native_dnf="" native_zypper="" native_pacman="" native_apk="" native_xbps="" native_eopkg="" native_pkg="" native_pkg_add="" native_pkgin=""
   aliases=() hidden="" desktop_icon="" secret="" category="" icon=""
   provides=() core="" sys_kind="" kernel_release="" variants=() validpgpkeys=()   # sys/ recipes (and provides for any)
@@ -906,6 +1478,11 @@ load_recipe() {
   if [[ -n $via_repo ]]; then       # "official repo" recipe: no build, just a pinned pointer
     case $via_type in
       flatpak|snap) [[ -n $via_pkg ]] || die "$via_type recipes need via_pkg (the app id / snap name)" ;;
+      flatpak_bundle)
+        [[ -n $via_pkg ]] || die "flatpak_bundle recipes need via_pkg (the app id, like org.example.App)"
+        [[ -n $via_url || -n $via_url_aarch64 ]] || die "flatpak_bundle recipes need via_url (the x86_64 .flatpak) and/or via_url_aarch64"
+        [[ -z $via_url || $via_sum =~ ^[0-9a-f]{64}$ ]] || die "flatpak_bundle: via_url needs via_sum (its sha256)"
+        [[ -z $via_url_aarch64 || $via_sum_aarch64 =~ ^[0-9a-f]{64}$ ]] || die "flatpak_bundle: via_url_aarch64 needs via_sum_aarch64 (its sha256)" ;;
       *) [[ -n $via_type && -n $via_url ]] || die "via_repo recipes need via_type and via_url" ;;
     esac
     [[ -z $via_key || $via_fingerprint =~ ^[0-9A-F]{40}$ ]] || die "via_key needs a pinned via_fingerprint (40 hex chars, uppercase)"
@@ -919,10 +1496,10 @@ load_recipe() {
   if [[ $f == GURTBUILD ]]; then
     [[ -n $pkgdesc ]] || die "pkgdesc is empty"
     [[ $SUMALGO == sha256 ]] || die "GURTBUILDs use sha256sums"
-    if [[ ${GURT_SRC:-} == sys && $pkgver != 0 ]]; then   # (pkgver=0: not pinned yet, sys_install says so)
+    if [[ ${GURT_SRC:-} == sys || ${GURT_SRC:-} == bell ]] && [[ $pkgver != 0 ]]; then   # (pkgver=0: not pinned yet)
       local _i _n; for _i in "${!source[@]}"; do
         _n=${source[$_i]%%#*}; _n=${_n##*/}
-        case ${source[$_i]} in *.sig|*.sign|*.asc|git+*) ;; http*|ftp*) [[ ${sums[$_i]} != SKIP ]] || die "sys/ recipes pin every download: ${_n} says SKIP" ;; esac
+        case ${source[$_i]} in *.sig|*.sign|*.asc|git+*) ;; http*|ftp*) [[ ${sums[$_i]} != SKIP ]] || die "$GURT_SRC/ recipes pin every download: ${_n} says SKIP" ;; esac
       done
     fi
   fi
@@ -949,7 +1526,7 @@ print_srcinfo() {
   case ${hidden,,} in 1|true|yes) printf 'hidden = true\n' ;; esac
   case ${desktop_icon,,} in 1|true|yes) printf 'desktop_icon = true\n' ;; esac
   case ${secret,,} in 1|true|yes) printf 'secret = true\n' ;; esac
-  for x in via_repo via_type via_url via_suite via_components via_key via_fingerprint via_pkg native native_apt native_dnf native_zypper native_pacman native_apk native_xbps native_eopkg native_pkg native_pkg_add native_pkgin; do
+  for x in via_repo via_type via_url via_url_aarch64 via_sum via_sum_aarch64 via_suite via_components via_key via_fingerprint via_pkg native native_apt native_dnf native_zypper native_pacman native_apk native_xbps native_eopkg native_pkg native_pkg_add native_pkgin; do
     [[ -n ${!x} ]] && printf '%s = %s\n' "$x" "${!x}"
   done
   return 0
@@ -1101,7 +1678,7 @@ build_pkg() {
     local src="${GURT_SRC:-}"
     startdir=$rdir srcdir="$work/src" pkgdir="$work/pkg"
     if [[ -f GURTBUILD ]]; then prefix=$GURT_PREFIX; src=${src:-gurt}; else prefix=/usr; src=${src:-aur}; fi
-    [[ $src == sys ]] && prefix=/usr   # the base system lives in /usr
+    [[ $src == sys || $src == bell ]] && prefix=/usr   # the base system (and Bell's repo) live in /usr
     CHOST="$CARCH-pc-linux-gnu"
     mkdir -p "$srcdir" "$pkgdir"
     export startdir srcdir pkgdir prefix CARCH CHOST
@@ -1120,7 +1697,7 @@ build_pkg() {
     msg "package()"; cd "$srcdir"; package
 
     cd "$pkgdir"
-    if [[ $RECIPE == GURTBUILD && ${GURT_SRC:-} != sys ]] && find . -mindepth 1 ! -type d | sed 's|^\./||' | grep -qv "^${prefix#/}/"; then
+    if [[ $RECIPE == GURTBUILD && ${GURT_SRC:-} != sys && ${GURT_SRC:-} != bell ]] && find . -mindepth 1 ! -type d | sed 's|^\./||' | grep -qv "^${prefix#/}/"; then
       warn "this package installs files outside $prefix — could clash with your distro's own packages"
     fi
     local a=any; [[ ${arch[*]} == any ]] || a=$CARCH
@@ -1371,9 +1948,10 @@ install_file() { # file.gurt [reason]
   [[ $reason == dep && -f $dbd/reason ]] && reason=$(cat "$dbd/reason")
 
   # 1) anything your distro owns is off limits — no exceptions, no --force
-  if [[ -z $R ]]; then
+  if [[ -z $R ]] || $BELL; then
     local sysfiles
-    sysfiles=$(sed 's|^|/|' "$tmp/.FILES" | sys_owned)
+    if $BELL && [[ -n $R ]]; then sysfiles=$(sed 's|^|/|' "$tmp/.FILES" | while IFS= read -r x; do if [[ -e $R$x || -L $R$x ]]; then echo "$x"; fi; done | sys_owned_bell_list)
+    else sysfiles=$(sed 's|^|/|' "$tmp/.FILES" | sys_owned); fi
     if [[ -n $sysfiles && $reason == dep && $src != gurt ]] && ! is_installed "$key"; then
       # a dependency whose files your distro already has: your distro has that thing (under another name). use yours
       rm -rf "$tmp"
@@ -1588,7 +2166,7 @@ resolve_key() { # user spec (name or src/name) -> installed db key
   local ri; ri=$(repo_info "$spec")
   if [[ -f $ri ]]; then
     local vt vp vr; vt=$(info_get "$ri" via_type); vp=$(info_get "$ri" via_pkg); vr=$(info_get "$ri" via_repo)
-    case $vt in flatpak|snap) k="$vt:$vp" ;; *) k=${vr:+$vr:${vp:-$spec}} ;; esac
+    case $vt in flatpak|snap) k="$vt:$vp" ;; flatpak_bundle) k="flatpak:$vp" ;; *) k=${vr:+$vr:${vp:-$spec}} ;; esac
     [[ -n $k ]] && is_installed "$k" && { echo "$k"; return; }
     for d in "$DB"/distro:*/; do grep -qxF "recipe = $spec" "$d/info" 2>/dev/null && { basename "$d"; return; }; done
   fi
@@ -1681,6 +2259,9 @@ remove_pkg_files() { # key → remove_pkg, minus the Pond part
                asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"; return ;;
     nix:*)     msg "removing $(pretty "$key") from your nix profile"; nix_remove "$name" || warn "nix couldn't remove it (already gone?)"
                asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"; return ;;
+    nur:*)     msg "removing $(pretty "$key") from your nix profile"; nur_remove "$name" || warn "nix couldn't remove it (already gone?)"
+               asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"; return ;;
+    obs:*)     obs_remove "$key"; return ;;
   esac
   local kr=""
   if [[ $(info_get "$DB/$key/info" core) == yes ]]; then
@@ -1830,6 +2411,7 @@ native_install() { # recipe-name native-pkg reason → 0 when your distro instal
 }
 pm_remove() { # name → your package manager removes it
   case $PM in
+    bell)    is_installed "bell:$1" && remove_pkg "bell:$1" ;;
     apt)     asroot apt-get remove -y "$1" ;;
     dnf)     asroot dnf remove -y "$1" ;;
     yum)     asroot yum remove -y "$1" ;;
@@ -1916,6 +2498,7 @@ resolve_and_install() { # name reason
   esac
   case $(info_get "$info" via_type) in
     flatpak) flatpak_install "$(info_get "$info" via_pkg)" "$reason"; mark_origin "flatpak:$(info_get "$info" via_pkg)" "$name"; return ;;
+    flatpak_bundle) flatpak_bundle_install "$name" "$info" "$reason"; return ;;
     snap)    snap_install "$(info_get "$info" via_pkg)" "$reason"; mark_origin "snap:$(info_get "$info" via_pkg)" "$name"; return ;;
   esac
   if [[ -n $via ]]; then
@@ -2221,10 +2804,26 @@ install_any() { # spec reason
       eopkg) die "--box doesn't do Solus: there's no Solus container image for distrobox. eopkg/ installs straight onto your system" ;;
       *) die "--box works with apt/ dnf/ zypper/ pacman/ xbps/ (gurt, aur, flatpak and snap already run fine without it)" ;; esac
   fi
+  if pin_on "$reason"; then   # 📌 a chosen version: wherever it lives
+    case $src in
+      gurt|dirt|bell|aur|gh|pip|npm|cargo|pacman|apt|dnf) ;;
+      flatpak) flatpak_pin_install "$name" "$reason"; return ;;
+      snap)    snap_pin_install "$name" "$reason"; return ;;
+      brew)    brew_pin_install "$name" "$reason"; return ;;
+      nix)     nix_pin_install "$name" "$reason"; return ;;
+      nur|sys|android|crew|git|file) die "$src/ can't install a chosen version: $(pin_why "$src") (without --version: the newest)" ;;
+      obs)     pin_fallback "${name##*/}" "an OBS project only keeps its newest build"; return ;;
+      *) if ! { is_binary_src "$src" && pin_idx_has "$src" "$name"; }; then pin_fallback "$name" "$src/ only keeps $name's newest"; return; fi ;;
+    esac
+  fi
   case $src in
-    gurt) ensure_repo; PKG_TREE=packages TREE_SRC=gurt resolve_and_install "$name" "$reason" ;;
-    dirt) dirt_install "$name" "$reason" ;;
+    gurt) ensure_repo
+          if pin_on "$reason" && ! PKG_TREE=packages pin_recipe "$name"; then pin_fallback "$name" "$PIN_WHY"; return; fi
+          PKG_TREE=packages TREE_SRC=gurt resolve_and_install "$name" "$reason" ;;
+    dirt) if pin_on "$reason" && ! PKG_TREE=dirt pin_recipe "$name"; then die "$PIN_WHY, not $PIN_VER (DIRT doesn't fall back to other sources)"; fi
+          dirt_install "$name" "$reason" ;;
     sys)  sys_install "$name" "$reason" ;;
+    bell) bell_install "$name" "$reason" ;;
     git)  local u; u=$(info_get "$DB/git:$name/info" outsource_url 2>/dev/null)
           [[ -n $u ]] || die "git/ packages come from a url: gurt outsource https://github.com/user/repo"
           outsource_install "$u" "$reason" ;;
@@ -2241,6 +2840,8 @@ install_any() { # spec reason
              pm_has "$name" && { msg "$name is already installed (crew)"; return 0; }
              pm_install "$name" || die "crew couldn't install $name" ;;
     nix)     nix_pkg_install "$name" "$reason" ;;
+    nur)     nur_pkg_install "$name" "$reason" ;;
+    obs)     obs_install "$name" "$reason" ;;
     *) is_binary_src "$src" || die "unknown source '$src' — pick one of: gurt $(all_sources) nix (or add one: gurt repo add)"
        if [[ -z $POND ]] && pond_wanted "$src" "$src" "$name"; then pond_install "$src" "$name" "$reason"   # 🦆
        else foreign_install "$src" "$name" "$reason"; fi ;;
@@ -2278,7 +2879,7 @@ pond_seed() { # src → what every Pond of that distro gets once: a shell + the 
 }
 pond_wanted() { # pond-src key-src name → should this one go in a Pond? (key-src: apt, or aur / file for what lands in one)
   pond_src_ok "$1" || return 1
-  $POND_WANT || $NIXOS && return 0
+  $POND_WANT || $NIXOS && return 0   # (🔔 Bell: like any distro, its own libraries first, from Bell's repo)
   [[ -n $(info_get "$DB/$(pkey "$2" "$3")/info" pond 2>/dev/null) ]]   # already in one: it stays there
 }
 pond_keep() { # root src names… → these stay in the Pond when gurt cleans up leftover deps (its base, the build tools)
@@ -2593,6 +3194,55 @@ cmd_pond() { # [list] | run <distro> <cmd> [args] | shell <distro> | remove <dis
   esac
 }
 
+# 🔔 Bell's repo: a list of packages per CPU (name, version, url, sha256, deps, description, provides: the same rows as
+# every index), signed with GURT's release key; the packages are .gurt files built from bell/ by GURT's CI
+bell_keyring() { local k=${BELL_KEYRING:-$GURT_REPO_DIR/sys/release-key.gpg}; [[ -s $k ]] || { ensure_repo >/dev/null 2>&1 || true; }; echo "$k"; }
+sync_bell() { # tmp → the checked package list on stdout
+  local tmp=$1 k a
+  k=$(bell_keyring); [[ -s $k ]] || die "no key to check Bell's repo with (GURT's release key, sys/release-key.gpg in Main GURT): gurt sync, then again"
+  need_tool gpgv "checking Bell's repo"
+  for a in "$CARCH" any; do
+    if [[ $a == any ]]; then fetch_quiet "$BELL_REPO/bell-any.tsv" "$tmp/any.tsv" 2>/dev/null || continue
+    else fetch_quiet "$BELL_REPO/bell-$a.tsv" "$tmp/$a.tsv" || die "Bell's repo has no package list for $a ($BELL_REPO)"; fi
+    fetch_quiet "$BELL_REPO/bell-$a.tsv.sig" "$tmp/$a.tsv.sig" || die "Bell's package list for $a isn't signed — not trusting it 🚩"
+    gpgv --keyring "$k" "$tmp/$a.tsv.sig" "$tmp/$a.tsv" >/dev/null 2>&1 || die "🚩 Bell's package list ($a) failed its signature check — not trusting it"
+    cat "$tmp/$a.tsv"
+  done
+  msg2 "signature ok 🔏 (GURT's release key)" >&2
+}
+bell_install() { # name reason → from Bell's repo, with what it needs (sys/ packages: Bell's base, never pulled in here)
+  local name=$1 reason=${2:-explicit} key="bell:$1" row F ver url sum deps d dl=() f got
+  [[ -n ${VISITED[$key]:-} ]] && return 0; VISITED[$key]=1
+  ( ensure_idx bell ) >/dev/null || die "couldn't get Bell's package list"
+  row=$(idx_lookup bell "$name")
+  if [[ -z $row ]]; then   # a name something provides
+    local p; p=$(awk -F'\t' -v n="$name" '{ split($7, a, ","); for (i in a) if (a[i] == n) { print $1; exit } }' "$(idx_file bell)")
+    [[ -n $p ]] || die "Bell's repo has no $name (gurt search bell/$name)"
+    bell_install "$p" "$reason"; return
+  fi
+  tsv "$row"; ver=${F[1]}; url=${F[2]}; sum=${F[3]#sha256:}; deps=${F[4]:-}
+  if pin_on "$reason" && ! pin_match "$ver" "$PIN_VER"; then pin_fallback "$name" "Bell's repo has $name $ver"; return; fi
+  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+    [[ $reason == explicit ]] && msg "bell/$name $(inst_ver "$key") is already installed and up to date 👍"
+    return 0
+  fi
+  local what=${F[5]:-}; [[ -n $what ]] || what="from Bell's repo"
+  [[ $reason == explicit ]] && { ask "install bell/$name $ver ($what)?" || die "aborted, no cap"; }
+  IFS=, read -ra dl <<<"$deps"
+  for d in "${dl[@]}"; do
+    d=${d%%|*}; d=${d%%[<>=]*}; [[ -n $d ]] || continue
+    if [[ $d == sys/* ]]; then is_installed "sys:${d#sys/}" || host_has "${d#sys/}" || warn "bell/$name wants ${d} (Bell's base): gurt install $d"; continue; fi
+    is_installed "bell:$d" || host_has "$d" || ( bell_install "$d" dep ) || die "couldn't get bell/$d (bell/$name needs it)"
+  done
+  mkdir -p "$GURT_CACHE/bell"; f="$GURT_CACHE/bell/${url##*/}"
+  if [[ ! -s $f || $(sha256sum "$f" | cut -d' ' -f1) != "$sum" ]]; then
+    msg2 "downloading ${url##*/}"; download "$url" "$f" || die "couldn't download $url"
+  fi
+  got=$(sha256sum "$f" | cut -d' ' -f1)
+  [[ $got == "$sum" ]] || { rm -f "$f"; die "🚩 ${f##*/} doesn't match Bell's signed package list — not installing it"; }
+  install_file "$f" "$reason"
+}
+
 # ───────────────────────── foreign sources ─────────────────────────
 # apt    → Debian/Ubuntu binary packages (.deb)
 # dnf    → Fedora binary packages (.rpm)
@@ -2608,6 +3258,7 @@ norm_src() {
     gurt|main)                      echo gurt ;;
     dirt)                           echo dirt ;;
     sys|base|system)                echo sys ;;
+    bell)                           echo bell ;;
     git|outsource)                  echo git ;;
     gh|github)                      echo gh ;;
     pip|pypi|python)                echo pip ;;
@@ -2630,6 +3281,8 @@ norm_src() {
     android|waydroid|fdroid|f-droid) echo android ;;
     crew|chromebrew)                echo crew ;;
     nix|nixpkgs)                    echo nix ;;
+    nur)                            echo nur ;;
+    obs|build-service|buildservice) echo obs ;;
     *)                              echo "$1" ;;
   esac
 }
@@ -2646,7 +3299,7 @@ all_sources()  { echo "$FOREIGN_SOURCES $(custom_repos | tr '\n' ' ')"; }
 src_kind() {
   case $1 in
     git|dirt|file|box-*) echo "$1" ;;
-    gurt) echo gurt ;; aur) echo aur ;; apt) echo apt ;; dnf|zypper) echo rpm ;; pacman) echo pacman ;; apk) echo apk ;; xbps) echo xbps ;; eopkg) echo eopkg ;; gentoo) echo gentoo ;;
+    gurt) echo gurt ;; bell) echo bell ;; aur) echo aur ;; apt) echo apt ;; dnf|zypper) echo rpm ;; pacman) echo pacman ;; apk) echo apk ;; xbps) echo xbps ;; eopkg) echo eopkg ;; gentoo) echo gentoo ;;
     flatpak) echo flatpak ;; snap) echo snap ;;
     *) if repo_file "$1" >/dev/null; then repo_get "$1" type; else echo unknown; fi ;;
   esac
@@ -2662,6 +3315,7 @@ src_pm() {
 src_fallback() { case $(src_kind "$1") in apt) echo apt ;; rpm) echo dnf ;; pacman) echo pacman ;; esac; }
 src_base() {
   case $1 in
+    bell)   echo "$BELL_REPO" ;;
     apt)    echo "$APT_MIRROR" ;;
     dnf)    echo "${DNF_MIRROR//\$arch/$CARCH}" ;;
     zypper) echo "${ZYPPER_MIRROR//\$arch/$CARCH}" ;;
@@ -2706,14 +3360,19 @@ sync_source() {
   case $(src_kind "$s") in
     aur) msg2 "aur is searched live, nothing to sync"; return 0 ;;
     flatpak|snap) msg2 "$s keeps its own index, nothing to sync"; return 0 ;;
-    apt|rpm|pacman|apk|xbps|eopkg|gentoo) ;;
+    apt|rpm|pacman|apk|xbps|eopkg|gentoo|bell) ;;
     gurt|git|dirt|file|box-*) return 0 ;;   # nothing to download for these
     *) die "unknown source '$s' (have: gurt $(all_sources))" ;;
   esac
   mkdir -p "$IDX_DIR"; tmp=$(mktemp -d "${TMPDIR:-/tmp}/gurt-idx.XXXXXX"); out=$(idx_file "$s")
   msg "syncing $s index from $(src_base "$s")"
   case $s in
-    apt)        sync_apt "$tmp" "$APT_MIRROR" "$APT_SUITE" "$APT_COMPONENTS" "" ;;
+    apt)        { local su mu; for su in $APT_SUITE; do
+                    if [[ $su == *'|'* ]]; then   # url|suite (Debian's security archive): its downloads keep their own mirror
+                      mu=${su%%|*}; sync_apt "$tmp" "$mu" "${su#*|}" "$APT_COMPONENTS" "$APT_KEY" | awk -F'\t' -v OFS='\t' -v m="$mu" '{ $3 = m "/" $3; print }'
+                    else sync_apt "$tmp" "$APT_MIRROR" "$su" "$APT_COMPONENTS" "$APT_KEY"; fi
+                  done; } | awk -F'\t' '!seen[$1]++' ;;
+    bell)       sync_bell "$tmp" ;;
     dnf|zypper) sync_rpm "$s" "$tmp" "" ;;
     pacman)     sync_pacman "$tmp" "$PACMAN_MIRROR/\$repo/os/\$arch" "$PACMAN_REPOS" ;;
     apk)        sync_apk "$tmp" ;;
@@ -3151,6 +3810,7 @@ host_has() {
 # does the host's package manager have a package with this exact name?
 pm_available() {
   case $PM in
+    bell)   ( ensure_idx bell ) >/dev/null 2>&1; [[ -n $(idx_lookup bell "$1") ]] ;;
     apt)    apt-cache show "$1" >/dev/null 2>&1 ;;
     dnf)    dnf -q repoquery "$1" 2>/dev/null | grep -q . ;;
     yum)    yum -q info "$1" >/dev/null 2>&1 ;;
@@ -3233,7 +3893,7 @@ foreign_dep() { # src dep
   g=""; $nat_ok && g=$(rev_map "$(src_pm "$src")" "$dep")
   if [[ -n $g ]]; then
     nat=$(map_dep "$g")
-    if [[ -n $nat ]] && { [[ $(src_pm "$src") == "$PM" ]] || [[ $g != "$dep" ]] || pm_available "$nat"; }; then
+    if [[ -n $nat ]] && { [[ $(src_pm "$src") == "$PM" ]] || { [[ $g != "$dep" ]] && ! $BELL; } || pm_available "${nat%% *}"; }; then   # 🔔 Bell's repo is still growing: only what it has
       # shellcheck disable=SC2206
       NATIVE_Q+=($nat); return 0
     fi
@@ -3425,7 +4085,11 @@ foreign_install() { # src name reason
   row=$(idx_lookup "$src" "$name")
   [[ -n $row ]] || die "no package '$name' in $src (try: gurt search $src/$name)"
   local F; tsv "$row"; ver=${F[1]:-}; path=${F[2]:-}; sum=${F[3]:-}; deps=${F[4]:-}; desc=${F[5]:-}; prov=${F[6]:-}
-  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+  PIN_FILE=""
+  if pin_on "$reason"; then   # 📌 a chosen version: the repo's own when it's that one, else the archive's
+    if pin_installed "$key" "$reason"; then msg "$(pretty "$key") $(inst_ver "$key") is already installed 👍"; return 0; fi
+    if ! pin_match "$ver" "$PIN_VER"; then pin_old "$src" "$name"; ver=$PIN_GOT; deps=$PIN_DEPS; fi
+  elif is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
     [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
@@ -3448,7 +4112,8 @@ foreign_install() { # src name reason
     ask "install $src/$name $ver ($desc)?" || die "aborted, no cap"
   fi
   # unpack first so we can look inside before touching anything
-  repack_foreign "$src" "$name" "$ver" "$path" "$sum" "$deps" "$desc" "$prov"
+  if [[ -n $PIN_FILE ]]; then repack_file "$src" "$name" "$ver" "$PIN_FILE" "$deps" "$desc" "$prov"
+  else repack_foreign "$src" "$name" "$ver" "$path" "$sum" "$deps" "$desc" "$prov"; fi
   local built=$BUILT_PKG
   if [[ $src == apk ]] && [[ -z $POND ]] && ! host_musl && ! $FORCE && gurt_has_elf "$built"; then
     die "apk/$name's programs are built for musl (Alpine's C library) and won't run on your glibc system 💀 look for it in apt/ dnf/ pacman/ or xbps/ instead (--force if you know better)"
@@ -5108,6 +5773,9 @@ gh_api() { # path → JSON on stdout
 }
 gh_repo_ok() { [[ $1 =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; }
 gh_latest() { # owner/repo → the newest release's JSON (the latest one, or the newest pre-release when there's no other)
+  if [[ -n ${GH_TAG:-} ]]; then   # 📌 that release: its tag as given, or with/without a v
+    local t; for t in "$GH_TAG" "v${GH_TAG#v}" "${GH_TAG#v}"; do gh_api "repos/$1/releases/tags/$t" 2>/dev/null && return 0; done; return 1
+  fi
   gh_api "repos/$1/releases/latest" 2>/dev/null && return 0
   gh_api "repos/$1/releases?per_page=10" 2>/dev/null | python3 -c 'import json, sys
 r = [x for x in json.load(sys.stdin) if not x.get("draft")]
@@ -5152,7 +5820,7 @@ dg = (best.get("digest") or "").removeprefix("sha256:")
 print("\t".join([rel.get("tag_name", ""), best["name"], best["browser_download_url"], dg, own or sums, re.sub(r"\s+", " ", rel.get("name") or "").strip()]))'
 gh_pick() { # owner/repo → the pick row (see GH_PICK_PY)
   local j; need_tool python3 "gh/"
-  j=$(gh_latest "$1") && [[ -n $j ]] || die "no releases on github.com/$1 (or GitHub didn't answer: it allows 60 lookups an hour without a GITHUB_TOKEN)"
+  j=$(gh_latest "$1") && [[ -n $j ]] || { [[ -n ${GH_TAG:-} ]] && die "github.com/$1 has no release $GH_TAG (its releases: https://github.com/$1/releases)"; die "no releases on github.com/$1 (or GitHub didn't answer: it allows 60 lookups an hour without a GITHUB_TOKEN)"; }
   python3 -c "$GH_PICK_PY" "$CARCH" "$PM" "$(host_musl && echo 1 || echo 0)" "${GH_PREFER:-$($NIXOS && echo appimage)}" <<<"$j" ||   # NixOS: AppImages run there
     die "github.com/$1's newest release has no file for Linux on $CARCH (only source code? try: gurt outsource https://github.com/$1)"
 }
@@ -5195,11 +5863,12 @@ cmd_ghonly() { # [category | --check]
 gh_install() { # owner/repo reason
   local repo reason=${2:-explicit} key row tag asset url dg sums rname f got was="" before after k inner=() old
   repo=$(gh_repo_of "$1"); key=$(gh_key "$repo")
-  msg2 "asking GitHub about $repo's newest release"
+  local GH_TAG=""; pin_on "$reason" && GH_TAG=$PIN_VER   # 📌
+  msg2 "asking GitHub about $repo's ${GH_TAG:+release $GH_TAG}${GH_TAG:-newest release}"
   row=$(gh_pick "$repo"); IFS=$'\t' read -r tag asset url dg sums rname <<<"$row"
   if is_installed "$key" && ! $FORCE; then
     was=$(info_get "$DB/$key/info" pkgver)
-    [[ $was == "$tag" ]] && { [[ $reason == explicit ]] && msg "$(pretty "$key") $tag is the newest release already 👍"; return 0; }
+    [[ $was == "$tag" ]] && { [[ $reason == explicit ]] && msg "$(pretty "$key") $tag is $([[ -n $GH_TAG ]] && echo "already installed" || echo "the newest release already") 👍"; return 0; }
   fi
   [[ $reason == explicit || -n $was ]] && msg "github.com/$repo $tag → $asset"
   if [[ $reason == explicit && -z $was ]]; then ask "install $repo $tag from GitHub ($asset)?" || die "aborted, no cap"; fi
@@ -5299,8 +5968,10 @@ lang_install() { # src name reason
   meta=$(lang_meta "$src" "$want") || meta=""
   [[ -n $meta ]] || die "no $src package called $want (try: gurt search $src/$want)"
   IFS=$'\t' read -r name ver lic desc <<<"$meta"
+  pin_on "$reason" && ver=$PIN_VER   # 📌 (pip / npm / cargo say so when there's no such version)
   key="$src:${name,,}"
-  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+  if pin_on "$reason"; then pin_installed "$key" "$reason" && { msg "$(pretty "$key") $ver is already installed 👍"; return 0; }
+  elif is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
     [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"; return 0
   fi
   if [[ $reason == explicit ]]; then
@@ -5476,7 +6147,7 @@ PY
 #    - a command you don't have → gurt offers the package that has it
 #    GURT_HOTWYR=0 turns it off for a moment, `command apt …` skips it once ──
 HOOK_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/gurt"
-HOOK_PMS="apt apt-get dnf yum zypper pacman apk xbps-install xbps-query eopkg emerge pkg pkg_add pkgin"
+HOOK_PMS="apt apt-get dnf yum zypper pacman apk xbps-install xbps-query eopkg emerge pkg pkg_add pkgin nix-env nix nixos-rebuild"
 HOOK_MARK="# gurt Hotwyr (gurt hotwyr off removes this)"
 HOOK_NOTFOUND=200   # __cnf: nothing found, let the shell's own handler talk
 hook_pms() { local p; for p in $HOOK_PMS; do command -v "$p" >/dev/null && printf '%s ' "$p"; done; return 0; }
@@ -5539,7 +6210,7 @@ hook_script() { # bash | zsh | fish → the snippet
     "  $dflt; return 127" \
     '}'
 }
-hook_on() { local sh rc; for sh in bash zsh fish; do rc=$(hook_rcs "$sh"); [[ -n $rc ]] && grep -qsF "$HOOK_MARK" "$rc" && return 0; done; return 1; }
+hook_on() { local sh rc; [[ -n ${GURT_HOTWYR_MODULE:-} ]] && return 0; for sh in bash zsh fish; do rc=$(hook_rcs "$sh"); [[ -n $rc ]] && grep -qsF "$HOOK_MARK" "$rc" && return 0; done; return 1; }
 hook_rcs() { # shell → its rc file (only shells you have)
   case $1 in
     bash) command -v bash >/dev/null && echo "$HOME/.bashrc" ;;
@@ -5553,15 +6224,34 @@ cmd_hook() { # on | off | status | init <shell>
   case ${1:-status} in
     on)
       [[ -n $(hook_pms) ]] || die "gurt didn't find a package manager to hook into"
+      [[ -n ${GURT_HOTWYR_MODULE:-} ]] && { msg "⚡ Hotwyr is on already: your NixOS config turns it on (programs.gurt.hotwyr)"; return 0; }
       mkdir -p "$HOOK_DIR"
+      local ro=()
       for sh in bash zsh fish; do
         rc=$(hook_rcs "$sh"); [[ -n $rc ]] || continue
+        # home-manager / NixOS write these files: read-only links into /nix/store, so the config has to say it
+        if [[ $(readlink -f "$rc" 2>/dev/null) == /nix/store/* ]] || { [[ -e $rc ]] && [[ ! -w $rc ]]; } || [[ $(readlink -f "${rc%/*}") == /nix/store/* ]]; then
+          ro+=("$sh"); continue
+        fi
         if [[ $sh == fish ]]; then mkdir -p "${rc%/*}"; hook_script fish > "$rc"; msg2 "fish: $rc"; continue; fi
         f="$HOOK_DIR/hotwyr.$sh"; hook_script "$sh" > "$f"
         grep -qsF "$HOOK_MARK" "$rc" || printf '\n%s\n[ -r "%s" ] && . "%s"\n' "$HOOK_MARK" "$f" "$f" >> "$rc"
         msg2 "$sh: $rc"
       done
-      msg "⚡ Hotwyr is on: gurt backs up $(hook_pms | sed 's/ $//; s/ /, /g'). open a new terminal, then try: sudo $(hook_pms | cut -d' ' -f1) install <something your distro doesn't have>"
+      if (( ${#ro[@]} )); then
+        warn "your ${ro[*]} config is read-only (home-manager or NixOS writes it), so gurt can't add Hotwyr there. put it in your config:"
+        if [[ -n ${GURT_NIXOS_MODULE:-} ]]; then printf '     programs.gurt.hotwyr = true;   # configuration.nix, then: sudo nixos-rebuild switch\n' >&2
+        else for sh in "${ro[@]}"; do case $sh in
+          bash) printf '     programs.bash.initExtra = '"''"'eval "$(gurt hotwyr init bash)"'"''"';   # home-manager\n' >&2 ;;
+          zsh)  printf '     programs.zsh.initContent = '"''"'eval "$(gurt hotwyr init zsh)"'"''"';   # home-manager\n' >&2 ;;
+          fish) printf '     programs.fish.interactiveShellInit = '"''"'gurt hotwyr init fish | source'"''"';   # home-manager\n' >&2 ;;
+        esac; done; fi
+      fi
+      local wrote=0; for sh in bash zsh fish; do [[ " ${ro[*]} " == *" $sh "* ]] || { rc=$(hook_rcs "$sh"); [[ -n $rc ]] && wrote=1; }; done
+      (( wrote )) || return 0
+      local try; try="sudo $(hook_pms | cut -d' ' -f1) install <something your distro doesn't have>"
+      [[ $(hook_pms) == nix* ]] && try="nix profile install nixpkgs#yay   (not in nixpkgs: gurt offers aur/yay)"
+      msg "⚡ Hotwyr is on: gurt backs up $(hook_pms | sed 's/ $//; s/ /, /g'). open a new terminal, then try: $try"
       msg2 "GURT_HOTWYR=0 turns it off for a moment, 'command apt …' skips it once, gurt hotwyr off removes it" ;;
     off)
       for sh in bash zsh fish; do
@@ -5573,6 +6263,7 @@ cmd_hook() { # on | off | status | init <shell>
       msg "Hotwyr is off (new terminals get your plain package manager)" ;;
     status)
       local any=false
+      [[ -n ${GURT_HOTWYR_MODULE:-} ]] && { msg2 "⚡ Hotwyr is on (your NixOS config: programs.gurt.hotwyr) for: $(hook_pms)"; return 0; }
       for sh in bash zsh fish; do
         rc=$(hook_rcs "$sh"); [[ -n $rc ]] || continue
         if grep -qsF "$HOOK_MARK" "$rc"; then printf '  %s✓%s %s\n' "$GRN" "$R0" "$sh"; any=true; else printf '  %s·%s %s\n' "$YLW" "$R0" "$sh"; fi
@@ -5602,6 +6293,42 @@ hook_find() { # name
   curl -fsS -m 3 "$AUR_URL/rpc/v5/info?arg%5B%5D=$n" 2>/dev/null | grep -q '"resultcount":1' && { echo "aur/$n"; return 0; }
   return 1
 }
+hook_run_logged() { # log command… → runs it as it is (its progress bar too: script gives it a terminal), with a copy of what it says
+  local log=$1 c; shift
+  if command -v script >/dev/null 2>&1 && [[ -t 1 ]]; then
+    c=$(printf '%q ' "$@"); script -q -e -c "$c" "$log"; return
+  fi
+  local rc=0; { "$@" 2>&1 1>&3 3>&- | tee "$log" >&2; rc=${PIPESTATUS[0]}; } 3>&1; return "$rc"
+}
+hook_nixos_missing() { # rebuild log → for what your config names that nixpkgs doesn't have: gurt's spec, and where it is
+  local log=$1 clean n s at found=() specs=() wheres=()
+  clean=$(sed 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' "$log" 2>/dev/null) || return 0
+  # error: attribute 'yay' missing (pkgs.yay) · error: undefined variable 'yay' (with pkgs; [ yay ]), and where:
+  # the "at /etc/nixos/configuration.nix:121:5:" right under it
+  while IFS=$'\t' read -r n at; do
+    [[ -n $n && " ${found[*]} " != *" $n "* ]] || continue
+    s=$(hook_find "$n") || continue
+    found+=("$n"); specs+=("$s"); wheres+=("$at")
+  done < <(awk '
+    match($0, /error: (attribute|undefined variable) .[A-Za-z0-9_+.-]+./) { n = substr($0, RSTART, RLENGTH); sub(/.*(attribute|variable) ./, "", n); sub(/.$/, "", n); want = 1; next }
+    want && match($0, /at \/[^ :]+:[0-9]+/) { w = substr($0, RSTART + 3, RLENGTH - 3); print n "\t" w; want = 0; next }
+    want && /error:/ { print n "\t"; want = 0 }
+    END { if (want) print n "\t" }' <<<"$clean")
+  (( ${#specs[@]} )) || return 0
+  local i apps=""
+  printf '\n' >&2
+  for i in "${!specs[@]}"; do
+    msg "⚡ Hotwyr: NixOS doesn't have ${found[i]}, but gurt does: ${specs[i]}"
+    [[ -n ${wheres[i]} ]] && msg2 "it's in ${wheres[i]}: take it out of there"
+    apps+=" \"${specs[i]}\""
+  done
+  if [[ -n ${GURT_NIXOS_MODULE:-} ]]; then msg2 "and put it in your gurt list instead:  programs.gurt.apps = [$apps ];   then rebuild"
+  else msg2 "then: gurt install ${specs[*]}   (or with the flake's module: programs.gurt.apps = [$apps ];)"; fi
+  [[ -t 0 && -t 2 ]] || return 0
+  ask "install ${specs[*]} with gurt now? (your config still needs the line out)" || return 0
+  for s in "${specs[@]}"; do "$(readlink -f "$0")" -y install "$s" || warn "couldn't install $s"; done   # (its own gurt: shellcheck stays sane)
+}
+hook_nix_name() { local n=${1##*legacyPackages.*-*.}; n=${n#packages.*-*.}; n=${n#nixpkgs.}; n=${n#nixos.}; echo "${n%%^*}"; }
 hook_pm_kind() { # pm args… → install | search | upgrade | (nothing)
   local pm=$1 a v=""; shift
   for a; do [[ $a == -* ]] || { v=$a; break; }; done   # the first word that isn't an option
@@ -5621,6 +6348,12 @@ hook_pm_kind() { # pm args… → install | search | upgrade | (nothing)
     pkgin)       case $v in install|in) echo install ;; search|se) echo search ;; upgrade|ug|full-upgrade|fug) echo upgrade ;; esac ;;
     pkg_add)     for a; do [[ $a == -*u* ]] && { echo upgrade; return 0; }; done   # no verb: pkg_add foo installs, -u upgrades
                  [[ -n $v ]] && echo install ;;
+    nixos-rebuild) case $v in switch|boot|test|build|dry-build|dry-activate|build-vm) echo config ;; esac ;;   # your configuration.nix
+    nix-env)     for a; do case $a in --install|-i*) echo install; return 0 ;; --upgrade|-u*) echo upgrade; return 0 ;; esac; done
+                 local q=0 av=0; for a; do case $a in --query|-q*) q=1; [[ $a == -q*a* ]] && av=1 ;; --available|-a*) av=1 ;; esac; done
+                 (( q && av )) && echo search ;;
+    nix)         local w=(); for a; do [[ $a == -* ]] || w+=("$a"); done   # nix profile install|add · nix shell|run · nix search · nix profile upgrade
+                 case "${w[0]:-} ${w[1]:-}" in "profile install"|"profile add"|shell\ *|run\ *) echo install ;; "profile upgrade") echo upgrade ;; search\ *) echo search ;; esac ;;
     emerge)      local up=0   # no verb: emerge foo installs, -s / --search searches, -u @world upgrades
                  for a; do case $a in --search|--searchdesc) echo search; return 0 ;; --update) up=1 ;; --*) ;;
                                       -*[sS]*) echo search; return 0 ;; -*u*) up=1 ;; esac; done
@@ -5629,17 +6362,27 @@ hook_pm_kind() { # pm args… → install | search | upgrade | (nothing)
   return 0
 }
 cmd_pmhook() { # [--sudo | --doas] pm args… — the real package manager first, then gurt
-  local run=() pm kind rc=0 a skip=1 names=() miss=() specs=() keep=() s
+  local run=() pm kind rc=0 a skip=1 names=() miss=() specs=() keep=() s log=""
   case ${1:-} in --sudo) run=(sudo); shift ;; --doas) run=(doas); shift ;; esac
   pm=${1:?}; shift; run+=("$pm" "$@")
   kind=$(hook_pm_kind "$pm" "$@")
+  [[ $kind == config ]] && log=$(mktemp "${TMPDIR:-/tmp}/gurt-rebuild.XXXXXX")
   for a; do case $a in -y|--yes|--assume-yes|--assumeyes|--noconfirm|--non-interactive|-n) NOCONFIRM=true ;; esac; done   # you said yes to it already
-  "${run[@]}" || rc=$?
+  if [[ $kind == config ]]; then hook_run_logged "$log" "${run[@]}" || rc=$?
+  else "${run[@]}" || rc=$?; fi
   case $kind in
+    config)   # ❄️ nixos-rebuild: something in your config nixpkgs doesn't have, that gurt does
+      (( rc )) && hook_nixos_missing "$log"
+      rm -f "$log"; return "$rc" ;;
     install)
       (( rc )) || return 0
       # the names it was asked for (not options, not the verb)
+      case $pm in   # nix: nixpkgs#yay, nixpkgs.yay, legacyPackages.x86_64-linux.yay → yay
+        nix)     for a; do [[ $a == *#* ]] && names+=("$(hook_nix_name "${a#*#}")"); done ;;
+        nix-env) for a; do [[ $a == -* || $a == *'<'* || $a == */* ]] || names+=("$(hook_nix_name "$a")"); done ;;
+      esac
       for a; do
+        [[ $pm == nix || $pm == nix-env ]] && break
         [[ $a == -* ]] && continue
         if (( skip )) && [[ $pm != pacman && $pm != xbps-install && $pm != emerge && $pm != pkg_add ]]; then skip=0; continue; fi
         [[ $pm == emerge ]] && { a=${a#[<>=~]}; a=${a#=}; a=${a##*/}; }   # emerge: =cat/name-1.0 → name-1.0
@@ -5656,11 +6399,15 @@ cmd_pmhook() { # [--sudo | --doas] pm args… — the real package manager first
       for s in "${specs[@]}"; do install_any "$s" explicit || return 1; done
       # anything else you asked for that your distro DOES have: now without the ones gurt got
       for a in "${run[@]}"; do [[ " ${miss[*]} " == *" $a "* ]] || keep+=("$a"); done
-      if (( ${#names[@]} > ${#miss[@]} )); then msg "⚡ and the rest with $pm"; "${keep[@]}" || return $?; fi
+      if (( ${#names[@]} > ${#miss[@]} )); then
+        if [[ $pm == nix || $pm == nix-env ]]; then msg2 "the rest: run your $pm command again without ${miss[*]}"
+        else msg "⚡ and the rest with $pm"; "${keep[@]}" || return $?; fi
+      fi
       return 0 ;;
     search)
       local t=(); skip=1
-      for a; do [[ $a == -* ]] && continue; if (( skip )) && [[ $pm != pacman && $pm != xbps-query && $pm != emerge ]]; then skip=0; continue; fi; t+=("$a"); done
+      for a; do [[ $a == -* ]] && continue; if (( skip )) && [[ $pm != pacman && $pm != xbps-query && $pm != emerge && $pm != nix-env ]]; then skip=0; continue; fi; t+=("$a"); done
+      [[ $pm == nix && ${#t[@]} -gt 0 ]] && t=("${t[@]:1}")   # nix search <flake> <words>: not the flake
       (( ${#t[@]} )) || return "$rc"
       printf '\n%s── ⚡ Hotwyr: also with gurt (gurt install <name>) ──%s\n' "$B" "$R0"
       { search_main "${t[*]}" 2>/dev/null || true; } | head -n 12
@@ -5771,6 +6518,41 @@ flatpak_resolve() { # "gimp" or "org.gimp.GIMP" → app id
       if (best == "" && (last == q || n == q)) best=id
       if (first == "") first=id }
     END { print (best != "" ? best : first) }'
+}
+flatpak_bundle_install() { # recipe info reason → the app's own .flatpak file (not from Flathub), for this CPU, checked
+  local name=$1 info=$2 reason=${3:-explicit} id url sum ver key f got
+  id=$(info_get "$info" via_pkg); ver=$(repo_ver "$name"); key="flatpak:$id"
+  case $CARCH in
+    x86_64)  url=$(info_get "$info" via_url);         sum=$(info_get "$info" via_sum) ;;
+    aarch64) url=$(info_get "$info" via_url_aarch64); sum=$(info_get "$info" via_sum_aarch64) ;;
+    *) url="" ;;
+  esac
+  [[ -n $url ]] || die "$name has no .flatpak for $CARCH (only: $( [[ -n $(info_get "$info" via_url) ]] && printf 'x86_64 '; [[ -n $(info_get "$info" via_url_aarch64) ]] && printf 'aarch64'))"
+  ensure_flatpak
+  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+    [[ $reason == explicit ]] && msg "$name $(inst_ver "$key") is already installed and up to date 👍"
+    return 0
+  fi
+  [[ $reason == explicit ]] && { ask "install $name $ver ($id, its own .flatpak file)?" || die "aborted, no cap"; }
+  mkdir -p "$GURT_CACHE/flatpak"; f="$GURT_CACHE/flatpak/$id-$ver-$CARCH.flatpak"
+  if [[ ! -s $f ]] || [[ $(sha256sum "$f" | cut -d' ' -f1) != "$sum" ]]; then
+    msg "downloading $name $ver for $CARCH"
+    curl -fL# --retry 3 -o "$f.part" "$url" || { rm -f "$f.part"; die "couldn't download $url"; }
+    mv -f "$f.part" "$f"
+  fi
+  got=$(sha256sum "$f" | cut -d' ' -f1)
+  [[ $got == "$sum" ]] || { rm -f "$f"; die "$name's .flatpak doesn't match its recipe's sha256 (got $got) — not installing it 🛡️"; }
+  msg "installing $name $ver ($id) 📦"
+  # its runtime comes from Flathub (a bundle names the one it needs)
+  flatpak remote-add "$FP_SCOPE" --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+  flatpak install "$FP_SCOPE" -y --noninteractive --reinstall --bundle "$f" || die "flatpak couldn't install $name's .flatpak"
+  record_meta "$key" "$id" "$ver" "$(info_get "$info" pkgdesc)" "$reason" flatpak
+  printf 'bundle = yes
+' | asroot tee -a "$DB/$key/info" >/dev/null
+  mark_origin "$key" "$name"
+  log_hist install "$key"
+  cros_launcher_refresh
+  msg "$name installed ✅  (it's in your app menu, or run: flatpak run $id)"
 }
 flatpak_install() { # name reason
   ensure_flatpak
@@ -6014,6 +6796,7 @@ cmd_dirt() {
 # ── --scanrepos: find a package everywhere, then pick ──
 pm_version() { # what version would your distro install?
   case $PM in
+    bell)   idx_lookup bell "$1" | cut -f2 ;;
     apt)    apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ {print $2; exit}' ;;
     pacman) pacman -Si "$1" 2>/dev/null | awk -F': ' '/^Version/ {print $2; exit}' ;;
     dnf|yum) dnf -q info "$1" 2>/dev/null | awk -F': ' '/^Version/ {v=$2} /^Release/ {print v "-" $2; exit}' ;;
@@ -6246,8 +7029,10 @@ aur_install() { # name reason
   msg "fetching aur/$name"
   dir=$(aur_clone "$name") || die "no AUR package called '$name' (try: gurt search aur/$name)"
   [[ -f $dir/.SRCINFO ]] || die "aur/$name has no .SRCINFO (broken AUR package?)"
+  if pin_on "$reason"; then aur_pin "$dir" || die "aur/$name was never $PIN_VER (its PKGBUILD's history: $AUR_URL/cgit/aur.git/log/?h=$name)"; fi   # 📌
   ver=$(aur_srcinfo_ver "$dir/.SRCINFO")
-  if is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
+  if pin_on "$reason"; then pin_installed "$key" "$reason" && { msg "aur/$name $ver is already installed 👍"; return 0; }
+  elif is_installed "$key" && ! $FORCE && ! vnewer "$(inst_ver "$key")" "$ver"; then
     [[ $reason == explicit ]] && msg "aur/$name $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
@@ -6317,6 +7102,7 @@ de_pkgs() { # de → this distro's packages/groups, or nothing if your distro do
     sway:dnf) echo "@sway-desktop-environment" ;;            sway:zypper) echo "pattern:sway" ;;
     i3:pacman) echo "i3-wm i3status dmenu xterm" ;;          i3:apt) echo "i3" ;;
     i3:dnf) echo "@i3-desktop-environment" ;;                i3:zypper) echo "pattern:i3" ;;
+    kde:bell) echo "plasma-desktop konsole dolphin" ;;   # 🔔 Bell's repo (KDE's own project names)
     kde:apk) echo "plasma" ;; gnome:apk) echo "gnome" ;; xfce:apk) echo "xfce4" ;; sway:apk) echo "sway foot" ;;
     kde:xbps) echo "kde-plasma" ;; gnome:xbps) echo "gnome" ;; xfce:xbps) echo "xfce4" ;; sway:xbps) echo "sway foot" ;;
   esac
@@ -6370,6 +7156,7 @@ dm_pkg() { # the package that owns your login screen, so removing a desktop neve
   esac
   [[ -n $bin ]] || return 0
   case $PM in
+    bell) local k; k=$(grep -lxF "${bin#/}" "$DB"/bell:*/files 2>/dev/null | head -n1); [[ -n $k ]] && { k=${k%/files}; echo "${k##*/bell:}"; } ;;
     apt) dpkg -S "$bin" 2>/dev/null | head -n1 | cut -d: -f1 ;;
     pacman) pacman -Qoq "$bin" 2>/dev/null ;;
     dnf|yum|zypper) rpm -qf --qf '%{NAME}\n' "$bin" 2>/dev/null | head -n1 ;;
@@ -6421,9 +7208,46 @@ de_remove() { # name — removes a desktop through your package manager, which s
         if [[ $p == pattern:* ]]; then asroot zypper remove --clean-deps -t pattern "${p#pattern:}" || return 1
         elif pm_has "$p"; then asroot zypper remove --clean-deps "$p" || return 1; fi
       done ;;
+    bell)   # 🔔 gurt's own packages: the desktop's, then what only it needed (gurt shows the list and asks)
+      local was=$FORCE; FORCE=true
+      for p in "${list[@]}"; do [[ $p == "$dm" ]] && continue; is_installed "bell:$p" && { remove_pkg "bell:$p" || { FORCE=$was; return 1; }; }; done
+      FORCE=$was
+      [[ -n $dm ]] && is_installed "bell:$dm" && echo explicit | asroot tee "$DB/bell:$dm/reason" >/dev/null   # your login screen stays
+      msg2 "cleaning up the leftovers $d pulled in"
+      cmd_autoremove || true
+      bell_triggers ;;
     *) warn "gurt can't remove desktops on $PM yet — use your package manager"; return 1 ;;
   esac
   msg "$d removed 🗑️"
+}
+# 🔔 Bell: no apt, so no maintainer scripts. after a desktop comes in (or goes), gurt does what they'd have done
+bell_triggers() {
+  local d u
+  msg2 "🔔 setting it up: libraries, users, schemas, icons, menus"
+  asroot ldconfig 2>/dev/null || true
+  command -v systemd-sysusers >/dev/null && { asroot systemd-sysusers 2>/dev/null || true; }
+  # login screens make their own user in their install scripts (adduser), not through sysusers.d
+  local bin user home
+  for u in sddm:sddm:/var/lib/sddm gdm:gdm:/var/lib/gdm lightdm:lightdm:/var/lib/lightdm; do   # program:user:home
+    IFS=: read -r bin user home <<<"$u"
+    command -v "$bin" >/dev/null || [[ -x /usr/sbin/$bin ]] || continue
+    getent passwd "$user" >/dev/null && continue
+    asroot useradd --system --home-dir "$home" --create-home --shell /usr/sbin/nologin --comment "$bin login screen" "$user" 2>/dev/null || true
+    getent group video >/dev/null && { asroot usermod -aG video "$user" 2>/dev/null || true; }
+  done
+  command -v systemd-tmpfiles >/dev/null && { asroot systemd-tmpfiles --create 2>/dev/null || true; }
+  command -v glib-compile-schemas >/dev/null && [[ -d /usr/share/glib-2.0/schemas ]] && { asroot glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null || true; }
+  if command -v gtk-update-icon-cache >/dev/null; then
+    for d in /usr/share/icons/*/; do [[ -f $d/index.theme ]] && { asroot gtk-update-icon-cache -qtf "$d" 2>/dev/null || true; }; done
+  fi
+  command -v update-desktop-database >/dev/null && { asroot update-desktop-database -q /usr/share/applications 2>/dev/null || true; }
+  command -v update-mime-database >/dev/null && { asroot update-mime-database /usr/share/mime 2>/dev/null || true; }
+  command -v fc-cache >/dev/null && { asroot fc-cache -s >/dev/null 2>&1 || true; }
+  if command -v systemctl >/dev/null && [[ -d /run/systemd/system ]]; then
+    asroot systemctl daemon-reload 2>/dev/null || true
+    asroot systemctl reload dbus 2>/dev/null || true
+  fi
+  return 0
 }
 cmd_de() {
   local sub=${1:-list} d
@@ -6449,14 +7273,23 @@ cmd_de() {
       local pkgs; read -ra pkgs <<<"$(de_pkgs "$d")"
       (( ${#pkgs[@]} )) && de_available "$d" || die "$d isn't in $PM's repos for your distro 😔 (gurt only installs desktops from your own distro — mixing distros for a desktop breaks stuff)"
       msg "$(de_desc "$d")"
-      msg2 "from your distro ($PM): ${pkgs[*]}"
+      if $BELL; then msg2 "from Bell's repo (GURT builds + signs it): ${pkgs[*]}"; else msg2 "from your distro ($PM): ${pkgs[*]}"; fi
       [[ $PM == pacman ]] && msg2 "Arch does a full system upgrade with it (no partial upgrades)"
       ask "install the $d desktop?" || die "aborted"
       local was=$NOCONFIRM; NOCONFIRM=true
-      pm_install "${pkgs[@]}" || { NOCONFIRM=$was; die "$PM couldn't install $d"; }
+      PM_REASON=explicit pm_install "${pkgs[@]}" || { NOCONFIRM=$was; die "$PM couldn't install $d"; }
       NOCONFIRM=$was
+      $BELL && bell_triggers
       msg "$d installed ✅"
       local dm; dm=$(de_dm)
+      if [[ -z $dm ]] && $BELL; then   # 🔔 no apt to get a login screen with: gurt brings one
+        local want; case $d in kde|lxqt) want=sddm ;; gnome|cosmic) want=gdm ;; *) want="lightdm lightdm-gtk-greeter" ;; esac
+        if ask "you have no login screen: install + turn on ${want%% *} from Bell's repo?"; then
+          # shellcheck disable=SC2086
+          NOCONFIRM=true PM_REASON=explicit pm_install $want && bell_triggers &&
+            asroot systemctl enable "${want%% *}" 2>/dev/null && dm=${want%% *}
+        fi
+      fi
       if [[ -n $dm ]]; then
         msg2 "log out → on the $dm login screen pick the \"$d\" session (usually a menu in a corner) → log in 🖥️"
       else
@@ -6511,7 +7344,7 @@ stash_pkg() { # key file → prints the stashed path
 cmd_rollback() {
   local k cur d f pick="" list=()
   k=$(resolve_key "${1:?usage: gurt rollback <pkg>}") || die "$1 isn't installed"
-  case $k in flatpak:*|snap:*|nix:*|gh:*|brew:*|box-*|distro:*) die "$(pretty "$k") is managed by ${k%%:*} — roll it back there" ;; esac
+  case $k in flatpak:*|snap:*|nix:*|nur:*|obs:*|gh:*|brew:*|box-*|distro:*) die "$(pretty "$k") is managed by ${k%%:*} — roll it back there" ;; esac
   d="$GURT_CACHE/rollback/${k//\//_}"
   cur=$(cat "$DB/$k/pkgfile" 2>/dev/null || true)
   # shellcheck disable=SC2012
@@ -7566,7 +8399,7 @@ cmd_complete() {
     commands)  printf '%s\n' sync search info install update upgrade self-update uninstall remove autoremove list files owns lottery sysup \
                  build add srcinfo checksum new repo dirt gui grape de outsource undo rollback hold unhold export import completions doctor version help yo \
                  convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack open link pond ;;
-    sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew dirt sys ;;
+    sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix nur obs gh pip npm cargo appimage brew dirt sys ;;
   esac
   return 0
 }
@@ -8016,6 +8849,10 @@ search_foreign() { # src term
     crew search "$term"; return
   elif [[ $src == nix ]]; then
     nix_search "$term"; return
+  elif [[ $src == nur ]]; then
+    nur_search "$term"; return
+  elif [[ $src == obs ]]; then
+    warn "OBS has no public search: find the project on https://build.opensuse.org (search there), then gurt install obs/<project>/<package>"; return 1
   elif is_lang_src "$src"; then
     rows=$(lang_search "$src" "$term") || { warn "couldn't search $src"; return 1; }
   elif [[ $src == appimage ]]; then
@@ -8112,6 +8949,21 @@ cmd_info() {
       printf '%-14s: %s\n' source "$src" pkgname "$n" version "$v" pkgdesc "$d" license "${l:-?}"
       is_installed "$src:${n,,}" && printf '%-14s: %s\n' installed "$(inst_ver "$src:${n,,}")"
       return 0 ;;
+    nur)
+      local m v l d h n; n=$(nur_name "$name") || die "nur/ packages are nur/<user>/<package>"
+      command -v nix >/dev/null || [[ -n $(nur_row "$n" 2>/dev/null) ]] || die "nur/ needs Nix (gurt install nur/… offers to install it)"
+      m=$(nur_meta "$n") || m=""; [[ -n $m ]] || die "NUR has no ${n%%.*}/${n#*.} (try: gurt search nur/${n#*.})"
+      IFS=$'\t' read -r v l d h <<<"$m"
+      printf '%-14s: %s\n' source "nur (Nix User Repository, ${n%%.*}'s)" pkgname "$n" version "${v:-?}" pkgdesc "$d" \
+        license "$([[ $l == closed ]] && echo "closed source" || echo "free software")" url "${h:-https://github.com/nix-community/NUR}"
+      is_installed "nur:$n" && printf '%-14s: %s\n' installed "$(inst_ver "nur:$n")"
+      return 0 ;;
+    obs)
+      if is_installed "obs:${name##*/}"; then awk -F' = ' '{ printf "%-14s: %s\n", $1, substr($0, length($1)+4) }' "$DB/obs:${name##*/}/info"; return 0; fi
+      [[ $name == */* ]] || die "obs/ packages are obs/<project>/<package>"
+      printf '%-14s: %s\n' source "obs (Open Build Service)" project "${name%/*}" pkgname "${name##*/}" \
+        url "https://build.opensuse.org/package/show/${name%/*}/${name##*/}" builds "$OBS_MIRROR/$(obs_path "${name%/*}")/"
+      return 0 ;;
     nix)
       local m v l d; m=$(nix_meta "$name") || m=""; [[ -n $m ]] || die "nixpkgs has no package called $name (try: gurt search nix/$name)"
       IFS=$'\t' read -r v l d <<<"$m"
@@ -8159,7 +9011,7 @@ recipe_of() { # key → the Main GURT recipe it came from (works for installs fr
     while IFS=$'\t' read -r k n; do RECIPE_OF[$k]=$n; done < <(
       awk -F' = ' 'FNR == 1 { if (n != "") out(); n = FILENAME; sub(/\/\.gurtinfo$/, "", n); sub(/.*\//, "", n); vt = vp = vr = "" }
         $1 == "via_type" { vt = $2 } $1 == "via_pkg" { vp = $2 } $1 == "via_repo" { vr = $2 }
-        function out() { if (vt == "flatpak" || vt == "snap") print vt ":" vp "\t" n; else if (vr != "") print vr ":" (vp != "" ? vp : n) "\t" n }
+        function out() { if (vt == "flatpak" || vt == "snap") print vt ":" vp "\t" n; else if (vt == "flatpak_bundle") print "flatpak:" vp "\t" n; else if (vr != "") print vr ":" (vp != "" ? vp : n) "\t" n }
         END { if (n != "") out() }' "$GURT_REPO_DIR"/packages/*/.gurtinfo /dev/null 2>/dev/null)   # /dev/null: no recipes yet ≠ read stdin
   fi
   if [[ -n ${RECIPE_OF[$1]:-} ]]; then echo "${RECIPE_OF[$1]}"; fi
@@ -8198,7 +9050,8 @@ find_outdated() {
       sys)  new=$(sys_newer "$k") ;;
       dirt) if PKG_TREE=dirt is_gurt_pkg "$name"; then new=$(PKG_TREE=dirt repo_ver "$name"); fi ;;
       aur)  dir=$(aur_clone "$name" 2>/dev/null) && new=$(aur_srcinfo_ver "$dir/.SRCINFO") ;;
-      flatpak|snap|nix|brew|box-*|distro) ;;   # they update themselves (distro: with your system updates) (see upgrade_containers, system_upgrade)
+      flatpak) if [[ $(info_get "$d/info" bundle) == yes ]] && is_gurt_pkg "$(recipe_of "$k")"; then new=$(repo_ver "$(recipe_of "$k")"); fi ;;   # a .flatpak file: its recipe updates it
+      snap|nix|nur|obs|brew|box-*|distro) ;;   # they update themselves (distro: with your system updates) (see upgrade_containers, system_upgrade)
       pip|npm|cargo) new=$(lang_newer "$k") ;;
       gh)   new=$(gh_newer "$k"); [[ -n $new ]] && { msg2 "gh/$name  $(inst_ver "$k") -> $new"; TODO+=("$k"); }; continue ;;
       file) ;;                 # came from a file you had — install a newer file to update it
@@ -8286,6 +9139,8 @@ system_upgrade() {
   fi
   snapshot_before "system upgrade"
   case $PM in
+    bell)
+      msg "🔔 Bell: gurt is your package manager, so gurt upgrade updates what it installed from Bell's repo (your base system comes with Bell's own updates)" ;;
     apt)
       msg "🐧 updating your system (apt full-upgrade)"
       [[ -n $(ls -A /var/lib/dpkg/updates 2>/dev/null) ]] && asroot dpkg --configure -a
@@ -8393,6 +9248,9 @@ cmd_sysup() { system_upgrade; }
 # git + a compiler + make + pkg-config for source builds · curl/unzip for downloads · gnupg for signatures ·
 # patchelf for foreign binaries · xdg-utils so apps can open links
 GURT_UTILS=(curl git unzip zstd bsdtar binutils 7zip rpm2cpio gnupg patchelf xdg-utils flatpak cc make pkg-config)
+util_cmd() { # utility → the command that shows it's there
+  case $1 in 7zip) command -v 7z >/dev/null 2>&1 && echo 7z || echo 7zz ;; binutils) echo ar ;; gnupg) echo gpg ;; xdg-utils) echo xdg-open ;; *) echo "$1" ;; esac
+}
 # Donk OS 🫏 (basically worse Ubuntu): gurt is its package manager, so gurt sets these up by itself there
 is_donk() {
   [[ -n ${GURT_DONK:-} ]] && { [[ $GURT_DONK == 1 ]]; return; }   # GURT_DONK=1/0 overrides detection (testing)
@@ -8402,6 +9260,10 @@ cmd_utils() { # [list]
   local g p have miss=() nat=()
   for g in "${GURT_UTILS[@]}"; do
     have=1
+    # ❄️ NixOS: a tool on your PATH counts (the flake brings most of them along, under other names than nixpkgs' attrs)
+    if $NIXOS && command -v "$(util_cmd "$g")" >/dev/null 2>&1; then
+      [[ ${1:-} == list ]] && printf '  %s✓%s %s\n' "$GRN" "$R0" "$g"; continue
+    fi
     for p in $(map_dep "$g"); do pm_has "$p" || { have=0; nat+=("$p"); }; done
     if [[ ${1:-} == list ]]; then
       if (( have )); then printf '  %s✓%s %s\n' "$GRN" "$R0" "$g"; else printf '  %s✗%s %s\n' "$YLW" "$R0" "$g"; fi
@@ -8432,14 +9294,17 @@ cmd_upgrade() {  # your system + everything gurt installed
   (( ${#TODO[@]} )) || { msg "everything's up to date, you're chillin 😎"; return 0; }
   ask "upgrade ${#TODO[@]} package(s)?" || die "aborted"
   local k todo=("${TODO[@]}") was=$NOCONFIRM; NOCONFIRM=true   # already said yes
-  for k in "${todo[@]}"; do install_any "$(pretty "$k")" "$(cat "$DB/$k/reason")"; done
+  for k in "${todo[@]}"; do
+    if [[ $(info_get "$DB/$k/info" bundle 2>/dev/null) == yes ]]; then install_any "$(recipe_of "$k")" "$(cat "$DB/$k/reason")"   # (a .flatpak file's recipe)
+    else install_any "$(pretty "$k")" "$(cat "$DB/$k/reason")"; fi
+  done
   NOCONFIRM=$was
 }
 upgrade_containers() {   # flatpak + snap update their own apps
   local d
   d=("$DB"/flatpak:*/); if (( ${#d[@]} )) && command -v flatpak >/dev/null; then msg "updating flatpaks"; flatpak update "$FP_SCOPE" -y --noninteractive || soft_fail "flatpak update had problems"; fi
   d=("$DB"/snap:*/);    if (( ${#d[@]} )) && command -v snap >/dev/null;    then msg "updating snaps";    asroot snap refresh || soft_fail "snap refresh had problems"; fi
-  d=("$DB"/nix:*/);     if (( ${#d[@]} )) && command -v nix >/dev/null; then msg "updating your nix profile ❄️"; nix_upgrade_profile || soft_fail "your nix profile update had problems"; fi
+  d=("$DB"/nix:*/ "$DB"/nur:*/); if (( ${#d[@]} )) && command -v nix >/dev/null; then msg "updating your nix profile ❄️"; nix_upgrade_profile || soft_fail "your nix profile update had problems"; fi
   d=("$DB"/brew:*/);    if (( ${#d[@]} )) && b=$(brew_find); then msg "updating Homebrew's apps"; "$b" update && "$b" upgrade || soft_fail "brew upgrade had problems"; fi
   [[ -d $POND_DIR ]] && pond_upgrade
   if [[ -s $DECLARED && -n ${GURT_NIXOS_MODULE:-} ]]; then   # ❄️ programs.gurt.apps' apps are system-wide
@@ -9287,7 +10152,7 @@ cmd_version() {
     "${c3}arch${r}     $CARCH"
     "${c4}packages${r} $n installed${breakdown:+ ($breakdown)}"
     "${c2}recipes${r}  $recipes"
-    "${c3}sources${r}  gurt aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix gh pip npm cargo appimage brew"
+    "${c3}sources${r}  gurt aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix nur obs gh pip npm cargo appimage brew"
     "${c4}DIRT${r}     $dirt"
     "${c2}site${r}     https://gurtproject.org"
     ""
@@ -9331,6 +10196,8 @@ ${B}sources${R0}   (no prefix = main GURT · write it as aur/yay OR  yay --repo 
   cargo/ripgrep        Rust apps from crates.io, built on your PC            (aliases: crates/)
   gh/neovim/neovim     GitHub releases: the newest one, the right file for your system  (alias: github/)
   nix/hello            nixpkgs, into your own nix profile (anywhere nix is)  (alias: nixpkgs/)
+  nur/mic92/hello-nur  NUR, people's own nix packages (no Nix? gurt offers to install it)
+  obs/home:x/app       an Open Build Service project's build for your distro, through zypper / dnf / apt / pacman
 
 ${B}DIRT${R0}   (the mature section — off by default, 18+, never on the website)
   dirt on | off | status | list        then: gurt install dirt/<name>
@@ -9348,6 +10215,8 @@ ${B}using packages${R0}
   search [src/]term    find packages   (-a searches every source · "like photoshop" finds apps like it)
   info [src/]pkg       show package details
   install [src/]pkg…   install (deps come from your distro first, then the source)
+                       --version <ver> (-v): that version, held there 📌 (from wherever it still lives: the Arch Archive,
+                       snapshot.debian.org, Koji, the AUR's history, a Flathub build, a snap channel, an old nixpkgs, brew's @…)
   update               refresh package lists + show what's outdated (installs nothing)
   upgrade              update EVERYTHING: your system (pacman -Syu / zypper dup / apt full-upgrade / dnf upgrade…),
                        then everything gurt installed, flatpaks + snaps (--no-system: skip the system part)
@@ -9409,6 +10278,7 @@ ${B}misc${R0}
   pond [list|shell|run|remove] <distro>   Ponds: a distro's own Linux in /var/lib/pond for its apps (install --pond dnf/<app>) 🦆
   hotwyr on|off        Hotwyr: gurt backs up your package manager. sudo apt install yay → apt can't, gurt offers aur/yay ⚡
   native on|off        apps your distro has come from your distro, not Flathub / Snap (on by default) 🐧
+  obs [list]           the Open Build Service projects gurt added to your package manager (obs/<project>/<pkg>) 🏗️
   root sudo|doas|auto  what gurt uses for root when you have both (auto: sudo, else doas) 🔐
   srcpack [dir]        pack a folder with a GURTBUILD into <name>-<ver>.gurtsrc: double-click it and it builds from source 🧱
   foss on|off          FOSS-only mode: no closed-source apps at all (off: they install with a heads-up) 🔓
@@ -10525,7 +11395,11 @@ main() {
       --root)         shift; GURT_ROOT=${1:?--root needs a dir}; R="${GURT_ROOT%/}"; DB="$R/var/lib/gurt/local" ;;
       --root=*)       GURT_ROOT=${1#*=}; R="${GURT_ROOT%/}"; DB="$R/var/lib/gurt/local" ;;
       -h|--help)      args=(help "${args[@]}") ;;
-      -V|--version)   args=(version) ;;
+      -v|--version)   if [[ ${args[0]:-} =~ ^(install|i|get)$ ]]; then   # 📌 gurt install <app> --version <ver>
+                        [[ -n ${2:-} && $2 != -* ]] || die "$1 needs a version: gurt install <app> $1 1.2.3"; shift; PIN_VER=$1
+                      else args=(version); fi ;;
+      --version=*)    PIN_VER=${1#*=} ;;
+      -V)             args=(version) ;;
       *)              args+=("$1") ;;
     esac
     shift
@@ -10565,7 +11439,12 @@ main() {
                                        elif [[ ${1,,} == *.pkg && -f $1 ]]; then outsource_file "$1" explicit   # (a Mac installer: says so)
                                        elif [[ -f $1 && ${1,,} =~ $OS_FILE_RE ]]; then outsource_file "$1" explicit   # an AppImage, a .zip… you have
                                        elif $SCAN && [[ $1 != */* ]]; then scan_install "$1"; else install_any "$1" explicit; fi; }
-                       if (( $# == 1 )); then install_one "$1"
+                       if [[ -n $PIN_VER ]]; then   # 📌 one app, that version, held there
+                         (( $# == 1 )) || die "--version is for one app at a time (gurt install <app> --version $PIN_VER)"
+                         [[ -f $1 || $1 == *://* ]] && die "--version picks a version from a source: a file is already the version it is"
+                         [[ $PIN_VER =~ ^[A-Za-z0-9][A-Za-z0-9.:~+_-]*$ ]] || die "'$PIN_VER' doesn't look like a version"
+                         install_one "$1"; pin_hold "$1"
+                       elif (( $# == 1 )); then install_one "$1"
                        else   # a few at once: each on its own, so one that fails doesn't stop the rest
                          local failed=() p
                          for p; do ( install_one "$p" ) || failed+=("$p"); done
@@ -10595,6 +11474,7 @@ main() {
     android|waydroid)  cmd_android "$@" ;;
     foss)              cmd_foss "$@" ;;
     native)            cmd_native "$@" ;;
+    obs)               cmd_obs "$@" ;;
     root)              cmd_root "$@" ;;
     hotwyr|hook)       cmd_hook "$@" ;;
     __pmhook)          cmd_pmhook "$@" ;;

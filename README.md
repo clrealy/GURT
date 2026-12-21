@@ -22,6 +22,24 @@ gurt install flatpak/gimp   # Flathub, flatpak set up for you
 gurt install snap/spotify   # you're a weirdo if you do this
 ```
 
+A specific version? `--version` (or `-v`) installs that one and holds it there, so `gurt upgrade` leaves it alone (`gurt unhold <app>` lets it update again):
+
+```sh
+gurt install pacman/firefox --version 128.0   # from the Arch Archive (every build Arch ever made)
+gurt install apt/htop -v 3.2.2                # from snapshot.debian.org (every Debian upload)
+gurt install aur/yay -v 12.3.5                # the PKGBUILD from back then, built from source
+gurt install gh/neovim/neovim -v 0.10.0       # that release
+gurt install pip/black -v 24.1.0              # pip / npm / cargo: any published version
+gurt install dnf/htop -v 3.2.2                # from Koji, Fedora's archive of every build
+gurt install flatpak/gimp -v 2.10.38          # the Flathub build that was 2.10.38 (then masked)
+gurt install snap/node -v 20.11.1             # the channel that has it (then held in snapd)
+gurt install nix/nodejs -v 18.19.0            # nixpkgs from back when it was 18.19.0 (nixhub finds the revision)
+gurt install brew/python -v 3.11              # Homebrew's own versioned formula, python@3.11
+gurt install firefox -v 128.0                 # Main GURT's recipe is newer? gurt finds 128.0 elsewhere
+```
+
+When a source's own list only has the newest (Main GURT recipes, openSUSE, Alpine, Void, Solus, Gentoo, Bell, OBS), gurt looks where old versions are kept, your distro's archive first (the Arch Archive, snapshot.debian.org, Koji, the AUR's history), and says where it got it.
+
 Prefer flags? `--repo` works too, and `aur/yay` and `yay --repo aur` do the exact same thing:
 
 ```sh
@@ -31,7 +49,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), Windows (in WSL), and natively on macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Bell, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD), Windows (in WSL), and natively on macOS (where [Grape](#grape--linux-apps-running-natively-on-your-mac) builds Linux apps as real Mac apps).
 
 ## Sources
 
@@ -56,6 +74,8 @@ It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine,
 | `flatpak/` `flathub/` | **Flathub** | runs `flatpak install` for you (sets up flatpak + Flathub the first time) |
 | `snap/` | **Snap Store** | runs `snap install` for you (sets up snapd the first time; asks before `--classic`) |
 | `nix/` `nixpkgs/` | **nixpkgs** (anywhere nix is installed) | installs into your own nix profile, no sudo |
+| `nur/` | **NUR**, the Nix User Repository: `nur/<user>/<package>` (`gurt search nur/<name>`) | `nix profile install github:nix-community/NUR#repos.<user>.<package>`, into your nix profile. No Nix yet? gurt offers to install it |
+| `obs/` | **Open Build Service** projects: `obs/<project>/<package>` | finds the project's build for your distro, adds it to zypper / dnf / apt / pacman (a repo file + its signing key, only after you say you trust it: `-y` never does), then your package manager installs it and keeps it updated. Removing the project's last package takes its repo + key back out. `gurt obs list` shows what's added |
 
 Mirrors and releases are set in [`gurt.conf`](gurt.conf), so apt can point at Ubuntu instead of Debian, for example.
 
@@ -165,6 +185,26 @@ gurt install claude-desktop   # Anthropic's apt repo (Linux beta)
 gurt adds the repo, refuses if the key's fingerprint doesn't match the pinned one, checks the repo signature, then installs. Updates come straight from the vendor with `gurt upgrade`.
 
 To make one, write a GURTBUILD with `via_repo`, `via_type`, `via_url`, `via_suite`, `via_components`, `via_key` and `via_fingerprint` instead of a `package()` function. See [`packages/claude-desktop`](packages/claude-desktop/GURTBUILD).
+
+**An app that ships its own `.flatpak` file** (a download link, not on Flathub) gets a recipe like this, one link per CPU, each with its sha256 (`sha256sum app.flatpak`):
+
+```sh
+pkgname=myapp
+pkgver=1.2.0
+pkgdesc="what it does"
+url="https://example.org"
+license="GPL-3.0-or-later"
+arch=(x86_64 aarch64)
+via_repo=bundle
+via_type=flatpak_bundle
+via_pkg=org.example.MyApp            # its Flatpak app id
+via_url=https://example.org/MyApp-x86_64.flatpak
+via_sum=<sha256 of that file>
+via_url_aarch64=https://example.org/MyApp-aarch64.flatpak
+via_sum_aarch64=<sha256 of that one>
+```
+
+`gurt install myapp` downloads the one for your CPU, refuses it if the sha256 doesn't match, and installs it with Flatpak (its runtime comes from Flathub). New version: bump `pkgver`, the links and the sums, and `gurt upgrade` reinstalls it. Just once, without a recipe: `gurt install https://example.org/MyApp.flatpak`.
 
 ## Add your own repos
 
@@ -329,9 +369,21 @@ Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts 
 - **AppImages run through `appimage-run`** (nixpkgs' runner, which gives an AppImage the normal distro layout it expects). gurt gets appimage-run into your profile the first time, so `gurt install ./Some.AppImage`, `appimage/…` and `gh/…` apps (which prefer the AppImage on NixOS) just run. No config change, no rebuild.
 - **Flatpak, boxes and Waydroid** need a system service, so gurt tells you the line to add to `/etc/nixos/configuration.nix` (`services.flatpak.enable = true;` and so on) and to run `sudo nixos-rebuild switch`.
 - **Other distros' apps go in a [Pond](#pond--a-little-linux-for-other-distros-apps) 🦆** by themselves: `gurt install dnf/<app>` on NixOS just works, with Fedora's own libraries, and so do `aur/` apps and `.deb` / `.rpm` files. Only Gentoo's packages can't.
+- **Hotwyr** wraps `nixos-rebuild` too: put something in `configuration.nix` that nixpkgs doesn't have (`pkgs.yay`), and when the rebuild stops on it, gurt says "NixOS doesn't have yay, but gurt does: aur/yay", where it is (file:line), and the `programs.gurt.apps` line to put instead.
+- **Hotwyr** wraps nix: `nix profile install nixpkgs#yay`, `nix-env -iA nixpkgs.yay` or `nix shell nixpkgs#yay` that nixpkgs doesn't have → gurt offers `aur/yay` (in a Pond); `nix search` shows gurt's results too. With the flake: `programs.gurt.hotwyr = true;` (a home-manager shell config is read-only, so `gurt hotwyr on` tells you that line instead).
 - **`gurt upgrade`** runs `nixos-rebuild switch --upgrade` (or `nix flake update` + `nixos-rebuild switch` when `/etc/nixos/flake.nix` is there), then your nix profile and everything gurt installed.
 - **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
 - gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d; the flake's module does it the NixOS way instead). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
+
+### Bell 🔔
+
+Bell is its own distro, and gurt is its package manager. Its base is GURT's `sys/` (kernel, glibc, coreutils, bash, systemd, grub …), and everything else comes from **Bell's repo, which GURT hosts**: recipes in [`bell/`](bell/), built by CI, each package signed with GURT's release key (`sys/release-key.gpg`) and released on GitHub (`bell-<name>-<version>-<rel>`), with signed package lists on the `bell-repo` release (`bell-x86_64.tsv`, `bell-aarch64.tsv`, `bell-any.tsv`). gurt checks the list's signature on every sync and every package's sha256 against it; anything off is refused.
+
+- `gurt install bell/<name>` (or a name a package provides), `gurt search`, `gurt upgrade`: all from Bell's repo.
+- **Other distros' apps** (`apt/…`, `dnf/…`, `aur/…`, a .deb or .rpm) go straight onto Bell, like on any distro: each library they need comes from Bell's repo when it has it (Debian's `libfoo1`, Fedora's `foo-libs` → Bell's `foo`), and only what Bell's repo doesn't have yet comes from the app's own distro. Want one kept apart anyway? `--pond` puts it in a [Pond](#pond--a-little-linux-for-other-distros-apps).
+- **Desktops:** `gurt de install kde` installs Plasma from Bell's repo (`plasma-desktop konsole dolphin`), then sets it up: login-screen users, sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers one and turns it on. `gurt de remove kde` takes it back out. More desktops land as Bell's repo grows.
+- **Bell's base is safe:** every file on disk that no gurt package put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
+- Another mirror of Bell's repo: `BELL_REPO=https://…` in `/etc/gurt.conf` (it's still checked against GURT's key).
 
 ### Pond 🦆: a little Linux for other distros' apps
 

@@ -1,0 +1,19 @@
+# Bell's identity: /usr/lib/os-release (+ the /etc/os-release link), which is how gurt (and everything else) knows
+# it's on Bell. Bell is GURT's own distro: its base is sys/, the rest is bell/, built and signed by GURT's CI
+pkgname=bell-release
+pkgver=1
+pkgrel=1
+pkgdesc="Bell's os-release: the name every program reads to know it's on Bell"
+url="https://gurtproject.org"
+license="MIT"
+maintainer="clrealy"
+category="system"
+arch=(any)
+source=(os-release)
+sha256sums=(0ff1a1682f546c2df6c0edb7cc6c4b2602718543be305a9690fdf38d48fa36d2)
+
+package() {
+  install -Dm644 os-release "$pkgdir/usr/lib/os-release"
+  install -d "$pkgdir/etc"
+  ln -s ../usr/lib/os-release "$pkgdir/etc/os-release"
+}

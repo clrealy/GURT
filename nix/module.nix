@@ -30,6 +30,15 @@ in
       '';
     };
 
+    hotwyr = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Hotwyr: gurt backs up nix in your shells (bash, zsh, fish). `nix profile install nixpkgs#yay` (or nix-env -iA,
+        nix shell) that nixpkgs doesn't have → gurt offers aur/yay; a command you don't have → gurt offers its package.
+      '';
+    };
+
     flatpak = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -73,6 +82,18 @@ in
       };
     };
     environment.sessionVariables.GURT_NIXOS_MODULE = "1";
+
+    # Hotwyr (after NixOS's own command-not-found handler, so gurt can hand back to it)
+    environment.sessionVariables.GURT_HOTWYR_MODULE = lib.mkIf cfg.hotwyr "1";
+    programs.bash.interactiveShellInit = lib.mkIf cfg.hotwyr (lib.mkAfter ''
+      eval "$(${lib.getExe cfg.package} hotwyr init bash 2>/dev/null)"
+    '');
+    programs.zsh.interactiveShellInit = lib.mkIf cfg.hotwyr (lib.mkAfter ''
+      eval "$(${lib.getExe cfg.package} hotwyr init zsh 2>/dev/null)"
+    '');
+    programs.fish.interactiveShellInit = lib.mkIf cfg.hotwyr (lib.mkAfter ''
+      ${lib.getExe cfg.package} hotwyr init fish 2>/dev/null | source
+    '');
 
     services.flatpak.enable = lib.mkIf cfg.flatpak (lib.mkDefault true);
     # Flatpak needs a portal; a desktop usually brings one, this is the fallback

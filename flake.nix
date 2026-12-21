@@ -49,6 +49,7 @@
               modules = [ self.nixosModules.default {
                 programs.gurt.enable = true;
                 programs.gurt.apps = [ "sober" "apt/htop" ];
+                programs.gurt.hotwyr = true;
                 boot.loader.grub.enable = false;
                 fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
                 system.stateVersion = lib.trivial.release;
@@ -63,6 +64,7 @@
             case ${lib.escapeShellArg c.systemd.services.gurt-apps.serviceConfig.ExecStart} in *"__declare /nix/store/"*) ;; *) exit 1 ;; esac
             grep -qx sober ${builtins.head (builtins.match ".*__declare (/nix/store/[^ ]+).*" c.systemd.services.gurt-apps.serviceConfig.ExecStart)}
             test ${c.systemd.services.gurt-apps.environment.GURT_FP_SCOPE} = --system
+            case ${lib.escapeShellArg c.programs.bash.interactiveShellInit} in *"hotwyr init bash"*) ;; *) exit 1 ;; esac
             touch $out
           '';
           # it starts, knows its version and finds its maps + app next to it

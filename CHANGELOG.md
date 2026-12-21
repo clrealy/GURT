@@ -1,5 +1,20 @@
 # GURT changelog 🦆
 
+## Not released yet
+
+### New
+- **`gurt install <app> --version <ver>`** (or `-v`): that version, held there so `gurt upgrade` leaves it alone. Old Arch builds come from the Arch Archive, old Debian ones from snapshot.debian.org (checksum-checked), the AUR builds the PKGBUILD from back then, `gh/` takes that release, `pip/` `npm/` `cargo/` any published version. Fedora's come from Koji, Flathub apps go to the build that was that version (then masked), snaps take the channel that has it (then held), nix/ installs from the nixpkgs revision that had it, Homebrew takes its `name@version` formula. When a source only keeps its newest (Main GURT recipes, openSUSE, Alpine, Void, Solus, Gentoo, Bell, OBS), gurt gets that version from one that keeps old ones, your distro's first, and says where.
+- **`nur/` and `obs/`**: two new sources. `nur/<user>/<package>` installs from NUR, the Nix User Repository, into your nix profile (`gurt search nur/…` searches it; no Nix yet? gurt offers to install it). `obs/<project>/<package>` finds an Open Build Service project's build for your distro and adds it to your own package manager (zypper, dnf, apt or pacman), but only after showing you the project's signing key and you saying you trust it (`-y` never says it for you). Updates come with your system updates, and removing the project's last package takes its repo and key back out. `gurt obs list` shows what's added.
+- **Bell 🔔**: Bell is its own distro and gurt is its package manager. Its base is GURT's `sys/`, everything else comes from Bell's repo, which GURT hosts: `bell/` recipes built by CI, signed with GURT's release key, signed package lists checked on every sync, every package checked against them. `gurt de install kde` puts Plasma on it and sets it up (users, schemas, icon caches, sysusers, a login screen if you have none), `gurt de remove` cleans it back out, and nothing on disk that gurt didn't put there is ever overwritten. Other distros' apps install on Bell like on any distro, with Bell's own libraries first.
+- **Recipes for an app's own `.flatpak` file** (`via_type=flatpak_bundle`): a download link per CPU (`via_url`, `via_url_aarch64`) with its pinned sha256, for apps that aren't on Flathub. gurt checks the file, installs it with Flatpak, and `gurt upgrade` reinstalls it when the recipe's version goes up.
+
+- **Hotwyr on NixOS ⚡** it backs up `nixos-rebuild`: when your `configuration.nix` names something nixpkgs doesn't have (`pkgs.yay`, `with pkgs; [ yay ]`), gurt says "NixOS doesn't have yay, but gurt does: aur/yay", shows the file and line, and the `programs.gurt.apps` line to use instead. And it backs up nix: `nix profile install nixpkgs#yay`, `nix-env -iA nixpkgs.yay` or `nix shell nixpkgs#yay` that nixpkgs doesn't have → gurt offers `aur/yay` (in a Pond), and `nix search` shows gurt's results too. The flake's module turns it on with `programs.gurt.hotwyr = true;`, and `gurt hotwyr on` tells you the config line when home-manager owns your shell config.
+
+### Fixed
+- **`gurt hotwyr on` on NixOS** said "gurt didn't find a package manager to hook into" (it only knew apt, dnf, pacman…).
+- **`gurt utils` on NixOS asked nixpkgs for packages that don't exist** ("flake does not provide attribute 7zip"): deps.map has nixpkgs' names now (`_7zz`, `libarchive`, `gnumake` …), and a tool already on your PATH counts as there.
+- **No sound in GURT's app from the flake on NixOS**: the flake's gurt brings its own sound players (pw-cat, aplay), so the app's sounds and music play.
+
 ## 1.6.0: Pond 🦆
 
 Other distros' apps get their own little Linux: a Pond. NixOS joins in (nixpkgs first, a flake with a declarative app list), and so do the BSDs, macOS with Grape, AerynOS and GoboLinux. Plus gpm:// links, the base system as `sys/`, apps that build themselves, and John, GURT's duck.

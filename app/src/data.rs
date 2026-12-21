@@ -261,7 +261,7 @@ impl State {
         if self.bsd.is_empty() {
             return true;
         }
-        if matches!(src, "flatpak" | "snap" | "brew" | "nix" | "appimage") {
+        if matches!(src, "flatpak" | "snap" | "brew" | "nix" | "nur" | "appimage") {
             return false;
         }
         let linux = matches!(src, "aur" | "apt" | "dnf" | "zypper" | "pacman" | "xbps" | "eopkg" | "apk" | "gentoo");
@@ -387,6 +387,8 @@ fn pkg_of(name: &str, info: &HashMap<String, Vec<String>>, full: bool, unlocked:
     let pname = { let n = one(&info, "pkgname"); if n.is_empty() { name.to_string() } else { n } };
     let ikey = if vt == "flatpak" || vt == "snap" {
         format!("{vt}:{vp}")
+    } else if vt == "flatpak_bundle" {
+        format!("flatpak:{vp}")   // the app's own .flatpak file: flatpak keeps it like a Flathub app
     } else if !vr.is_empty() {
         format!("{vr}:{}", if vp.is_empty() { name } else { &vp })
     } else {

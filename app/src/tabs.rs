@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 /// on Windows (gurt.ps1) these come first: Windows apps. the Linux ones after them go to WSL
 pub const MAC_SOURCES: [(&str, &str); 3] = [("cask", "Mac apps"), ("brew", "Homebrew"), ("mas", "App Store")];
-pub const SOURCES: [(&str, &str); 20] = [
+pub const SOURCES: [(&str, &str); 21] = [
     ("gurt", "Main GURT"), ("aur", "Arch User Repo"), ("apt", "Debian · Ubuntu"), ("dnf", "Fedora"), ("zypper", "openSUSE"), ("pacman", "Arch"),
     ("xbps", "Void"), ("eopkg", "Solus"), ("apk", "Alpine"), ("gentoo", "Gentoo"), ("gh", "GitHub releases"), ("appimage", "AppImageHub"),
-    ("pip", "PyPI"), ("npm", "npm"), ("cargo", "crates.io"), ("brew", "Homebrew"), ("flatpak", "Flathub"), ("snap", "Snap Store"), ("nix", "nixpkgs"), ("dirt", "18+"),
+    ("pip", "PyPI"), ("npm", "npm"), ("cargo", "crates.io"), ("brew", "Homebrew"), ("flatpak", "Flathub"), ("snap", "Snap Store"), ("nix", "nixpkgs"), ("nur", "NUR"), ("dirt", "18+"),
 ];
 fn blurb(src: &str) -> &'static str {
     match src {
@@ -33,6 +33,7 @@ fn blurb(src: &str) -> &'static str {
         "flatpak" => "Flathub apps, sandboxed. gurt sets up flatpak + Flathub for you.",
         "snap" => "Snap Store apps. gurt sets up snapd for you.",
         "nix" => "nixpkgs, into your own nix profile. no sudo.",
+        "nur" => "NUR, the Nix User Repository: people's own nix packages, into your nix profile. No Nix yet? gurt sets it up.",
         "dirt" => "DIRT is GURT's mature section (18+). Packages here install with gurt install dirt/<name>.",
         "cask" => "Mac apps from Homebrew casks: the real app, into your Applications folder.",
         "mas" => "Mac App Store apps (you need to be signed in to the App Store). Recipes name them by their App Store id.",
