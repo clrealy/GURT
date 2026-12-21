@@ -20,7 +20,9 @@ for v in 2.10-1 2.10-2 2.12-1; do
   printf 'pkgname = hello\npkgver = %s\npkgdesc = says hello\narch = %s\nsize = 1\n' "$v" "$arch" > "$d/.PKGINFO"
   tar --zstd -cf "$a/hello-$v-$arch.pkg.tar.zst" -C "$d" .PKGINFO usr
 done
-for f in "$a"/*.zst; do printf '<a href="%s">%s</a>\n' "${f##*/}" "${f##*/}"; done > "$a/index.html"
+{ printf '<a href="../">../</a>\n'   # (like archive.archlinux.org: a parent link, and a .sig next to every build)
+  for f in "$a"/*.zst; do printf '<a href="%s">%s</a>\n<a href="%s.sig">%s.sig</a>\n' "${f##*/}" "${f##*/}" "${f##*/}" "${f##*/}"; done
+} > "$a/index.html"
 printf 'hello\t2.12-1\thello-2.12-1-%s.pkg.tar.zst\tsha256:%s\t\tsays hello\t\n' "$arch" "$(sha256sum "$a/hello-2.12-1-$arch.pkg.tar.zst" | cut -d' ' -f1)" > "$t/cache/index/pacman.v2.tsv"
 export GURT_ARCH_ARCHIVE="file://$t/archive" PACMAN_MIRROR="file://$a"
 "$gurt" -y --no-box install pacman/hello --version 2.10 > "$t/out/p1" 2>&1 || { cat "$t/out/p1"; fail "pacman/hello --version 2.10 failed"; }
@@ -40,8 +42,11 @@ if command -v dpkg-deb >/dev/null; then
   echo "hello deb 2.10-3" > "$d/usr/bin/hello"; dpkg-deb -Zgzip --root-owner-group -b "$d" "$t/hello.deb" >/dev/null
   h=$(sha1sum "$t/hello.deb" | cut -d' ' -f1); s=$t/snap; mkdir -p "$s/mr/binary/hello/2.10-3" "$s/file"
   cp "$t/hello.deb" "$s/file/$h"
-  echo '{"result":[{"binary_version":"2.12-1"},{"binary_version":"2.10-3"},{"binary_version":"2.10-2"}]}' > "$s/mr/binary/hello/index.html"
+  # snapshot lists a binNMU (2.10-3+b1) ahead of 2.10-3, and Debian built it for one other architecture only
+  echo '{"result":[{"binary_version":"2.12-1"},{"binary_version":"2.10-3+b1"},{"binary_version":"2.10-3"},{"binary_version":"2.10-2"}]}' > "$s/mr/binary/hello/index.html"
   printf '{"result":[{"architecture":"%s","hash":"%s"}],"fileinfo":{"%s":[{"name":"hello_2.10-3_%s.deb"}]}}' "$da" "$h" "$h" "$da" > "$s/mr/binary/hello/2.10-3/binfiles.json"
+  mkdir -p "$s/mr/binary/hello/2.10-3+b1"
+  printf '{"result":[{"architecture":"hurd-i386","hash":"deadbeef"}],"fileinfo":{"deadbeef":[{"name":"hello_2.10-3+b1_hurd-i386.deb"}]}}' > "$s/mr/binary/hello/2.10-3+b1/binfiles.json"
   printf 'hello\t2.12-1\tpool/h/hello_2.12-1.deb\tsha256:00\t\tsays hello\t\n' > "$t/cache/index/apt.v2.tsv"
   GURT_DEB_SNAPSHOT="file://$s" APT_MIRROR=https://deb.debian.org/debian "$gurt" -y --no-box install apt/hello -v 2.10 > "$t/out/a1" 2>&1 ||
     { cat "$t/out/a1"; fail "apt/hello -v 2.10 failed"; }
@@ -95,8 +100,9 @@ if command -v dpkg-deb >/dev/null; then
   dpkg-deb -Zgzip --root-owner-group -b "$d" "$t/htop.deb" >/dev/null
   ( cd "$t" && "$gurt" convert htop.deb rpm ) > "$t/out/cv" 2>&1 || { cat "$t/out/cv"; fail "couldn't make the test .rpm"; }
   mv "$t"/htop*.rpm "$kj/3.2.2/2.fc41/$arch/htop-3.2.2-2.fc41.$arch.rpm"
-  echo '<a href="3.2.2/">3.2.2/</a> <a href="3.3.0/">3.3.0/</a>' > "$kj/index.html"
-  echo '<a href="1.fc40/">1.fc40/</a> <a href="2.fc41/">2.fc41/</a>' > "$kj/3.2.2/index.html"
+  # like kojipkgs.fedoraproject.org: Apache's autoindex, with its sort links, a parent link and .el builds
+  printf '<pre><a href="?C=N;O=D">Name</a> <a href="/packages/">Parent Directory</a>\n<a href="3.2.2/">3.2.2/</a>\n<a href="3.3.0/">3.3.0/</a>\n</pre>\n' > "$kj/index.html"
+  printf '<pre><a href="?C=S;O=A">Size</a> <a href="/packages/htop/">Parent Directory</a>\n<a href="1.el9/">1.el9/</a>\n<a href="1.fc40/">1.fc40/</a>\n<a href="2.fc41/">2.fc41/</a>\n</pre>\n' > "$kj/3.2.2/index.html"
   printf 'htop\t3.3.0-1.fc42\tx/htop-3.3.0.rpm\tsha256:00\t\ttop\t\n' > "$t/cache/index/dnf.v2.tsv"
   GURT_KOJI="file://$t/koji" "$gurt" -y --no-box install dnf/htop -v 3.2.2 > "$t/out/k" 2>&1 || { cat "$t/out/k"; fail "dnf/htop -v 3.2.2 (Koji) failed"; }
   [[ $(cat "$root/usr/bin/htop") == "htop 3.2.2" && -f $db/dnf:htop/held ]] || { cat "$t/out/k"; fail "dnf/htop isn't Koji's 3.2.2, held"; }
@@ -137,7 +143,8 @@ esac
 S
 printf '#!/bin/sh\nexit 1\n' > "$bin/nix-instantiate"; chmod +x "$bin"/*
 mkdir -p "$t/nixhub/v2/pkg"
-printf '{"name":"hello","releases":[{"version":"2.12.1","platforms":[{"system":"%s-linux","attribute_path":"hello","commit_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},{"version":"2.10","platforms":[{"system":"%s-linux","attribute_path":"hello","commit_hash":"0123456789abcdef0123456789abcdef01234567"}]}]}' "$arch" "$arch" > "$t/nixhub/v2/pkg/hello.json"
+# nixhub answers with every platform it built (macOS ones too, outputs sometimes null), so the system is what picks the revision
+printf '{"name":"hello","summary":"says hello","license":"GPL-3.0-or-later","releases":[{"version":"2.12.1","last_updated":"2023-01-01T00:00:00Z","platforms":[{"arch":"x86-64","os":"Linux","system":"%s-linux","attribute_path":"hello","commit_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","date":"2023-01-01T00:00:00Z","outputs":null}],"platforms_summary":"Linux"},{"version":"2.10","last_updated":"2022-02-06T12:41:57Z","platforms":[{"arch":"arm64","os":"macOS","system":"aarch64-darwin","attribute_path":"hello","commit_hash":"ffffffffffffffffffffffffffffffffffffffff","date":"2022-01-26T13:01:16Z","outputs":null},{"arch":"x86-64","os":"macOS","system":"x86_64-darwin","attribute_path":"hello","commit_hash":"ffffffffffffffffffffffffffffffffffffffff","date":"2022-01-26T13:01:16Z","outputs":null},{"arch":"x86-64","os":"Linux","system":"%s-linux","attribute_path":"hello","commit_hash":"0123456789abcdef0123456789abcdef01234567","date":"2022-02-06T12:41:57Z","outputs":null}],"platforms_summary":"Linux and macOS"}]}' "$arch" "$arch" > "$t/nixhub/v2/pkg/hello.json"
 "$gurt" -y install flatpak/org.test.App --version 2.10.4 > "$t/out/fp" 2>&1 || { cat "$t/out/fp"; fail "flatpak/ --version failed"; }
 grep -q 'flatpak update.*--commit=c2 org.test.App' "$T_LOG" && grep -q 'flatpak mask.*org.test.App' "$T_LOG" || { cat "$T_LOG"; fail "flatpak didn't go to the 2.10.4 build (c2) + mask it"; }
 [[ -f $db/flatpak:org.test.App/held ]] || fail "the pinned flatpak isn't held"
