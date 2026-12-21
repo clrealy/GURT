@@ -3,8 +3,8 @@
 # installing it doesn't restart anything: it takes over at your next boot (or: sudo systemctl daemon-reexec).
 # config files you already have in /etc stay yours (the new ones land next to them as .gurt-new)
 pkgname=systemd
-pkgver=0
-_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+pkgver=263
+_sum=0749f85aab882f95d0125077682276e4b3553af9e818ac10a8e16844f46c6851   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
 pkgrel=1
 pkgdesc="systemd (github.com/systemd): init, udev, journald and logind"
 url="https://systemd.io"

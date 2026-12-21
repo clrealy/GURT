@@ -3,8 +3,8 @@
 # that's grub-install, and it stays your call. your /etc/default/grub and /etc/grub.d stay yours (new ones: .gurt-new).
 # version + checksum are pinned by the sys-update bot after it checks GNU's signature
 pkgname=grub
-pkgver=0
-_sum=SKIP   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
+pkgver=2.14
+_sum=bc8d3c73535b8838d8c8e2654d73edc4e6ae8c8acdb45d5df5dc9a1547446d43   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
 pkgrel=1
 pkgdesc="GRUB (gnu.org): the boot loader's tools and modules, BIOS + UEFI"
 url="https://www.gnu.org/software/grub/"
@@ -14,7 +14,7 @@ category="system"
 arch=(x86_64 aarch64)
 depends=(sys/glibc)
 makedepends=(cc make bison flex gettext python3 freetype)
-validpgpkeys=()   # the GRUB maintainer's key: added by the sys-update bot from GNU's keyring, checked in its PR
+validpgpkeys=(BE5C23209ACDDACEB20DB0A28C8189F1988C2166)   # Daniel Kiper
 source=("https://ftp.gnu.org/gnu/grub/grub-$pkgver.tar.xz"
         "https://ftp.gnu.org/gnu/grub/grub-$pkgver.tar.xz.sig")
 sha256sums=("$_sum" SKIP)
