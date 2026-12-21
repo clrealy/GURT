@@ -3220,13 +3220,15 @@ sync_bell() { # tmp → the checked package list on stdout
   local tmp=$1 k a
   k=$(bell_keyring); [[ -s $k ]] || die "no key to check Bell's repo with (GURT's release key, sys/release-key.gpg in Main GURT): gurt sync, then again"
   need_tool gpgv "checking Bell's repo"
+  local got=0
   for a in "$CARCH" any; do
-    if [[ $a == any ]]; then fetch_quiet "$BELL_REPO/bell-any.tsv" "$tmp/any.tsv" 2>/dev/null || continue
-    else fetch_quiet "$BELL_REPO/bell-$a.tsv" "$tmp/$a.tsv" || die "Bell's repo has no package list for $a ($BELL_REPO)"; fi
+    fetch_quiet "$BELL_REPO/bell-$a.tsv" "$tmp/$a.tsv" 2>/dev/null || continue   # (an arch with nothing built yet has no list)
+    got=$((got + 1))
     fetch_quiet "$BELL_REPO/bell-$a.tsv.sig" "$tmp/$a.tsv.sig" || die "Bell's package list for $a isn't signed — not trusting it 🚩"
     gpgv --keyring "$k" "$tmp/$a.tsv.sig" "$tmp/$a.tsv" >/dev/null 2>&1 || die "🚩 Bell's package list ($a) failed its signature check — not trusting it"
     cat "$tmp/$a.tsv"
   done
+  (( got )) || die "Bell's repo has no package lists ($BELL_REPO)"
   msg2 "signature ok 🔏 (GURT's release key)" >&2
 }
 bell_install() { # name reason → from Bell's repo, with what it needs (sys/ packages: Bell's base, never pulled in here)

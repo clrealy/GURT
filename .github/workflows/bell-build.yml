@@ -126,6 +126,7 @@ jobs:
           mkdir -p "$HOME/.local/share/gurt" && echo "$KEY" | base64 -d | tar xzf - -C "$HOME/.local/share/gurt"
           chmod -R go-rwx "$HOME/.local/share/gurt/signing"
           for f in lists/*.tsv; do
+            [ -s "$f" ] || { rm -f "$f"; continue; }   # nothing for that arch yet (GitHub won't take an empty file)
             gpg --homedir "$HOME/.local/share/gurt/signing/gnupg" --batch --pinentry-mode loopback --passphrase '' --detach-sign -o "$f.sig" "$f"
           done
           gh release view bell-repo -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
