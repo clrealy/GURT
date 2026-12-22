@@ -385,6 +385,24 @@ Bell is its own distro, and gurt is its package manager. Its base is GURT's `sys
 - **Bell's base is safe:** every file on disk that no gurt package put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
 - Another mirror of Bell's repo: `BELL_REPO=https://…` in `/etc/gurt.conf` (it's still checked against GURT's key).
 
+### Standalone 🧱: gurt without your package manager
+
+```sh
+gurt standalone on            # or: on fedora / arch / opensuse (whose tools gurt uses for itself, Debian's by default)
+gurt install apt/gimp dnf/htop pip/black
+gurt standalone off
+```
+
+gurt is its own package manager then: apt, dnf, pacman & co. on your computer are never asked for anything. It reads the distros' package lists, works out the dependencies and unpacks everything itself, into [Ponds](#pond--a-little-linux-for-other-distros-apps), glibc included. No system files change, and it works the same on every distro.
+
+- **No package manager at all?** It turns on by itself. What has to be there: bash, coreutils, sed, grep, awk, find, tar, gzip, xz (GNU's) and curl or wget.
+- **gurt's own tools** (bubblewrap, zstd, gpgv …) come from the Pond too.
+- **Building from source:** a Main GURT recipe that needs a compiler or libraries you don't have gets them, and is built and kept in the Pond. Same for pip/ npm/ cargo/ with no python, node or rust here.
+- **Flathub apps** need flatpak. When it isn't there, gurt installs Debian's package of the same name, if it has one.
+- **Not in standalone:** `obs/` (it adds a repo to your package manager), and `gurt de install`, because a desktop is part of your system and comes from its package manager.
+- `gurt upgrade` updates what gurt installed. Your system's own updates: `gurt sysup`.
+- It takes more disk: the libraries are a second copy (about 100 MB to start with).
+
 ### Pond 🦆: a little Linux for other distros' apps
 
 A Pond is a whole distro's userland in a folder, `/var/lib/pond/<source>` (`dnf` is Fedora, `apt` Debian/Ubuntu, `pacman` Arch, `zypper` openSUSE, `xbps` Void, `apk` Alpine, `eopkg` Solus). Not a VM and not a container you log into: an app in a Pond gets **everything it needs from that distro** (glibc too), and **everything else is yours**: your home folder, other disks, your screen (Wayland / X11), sound, the GPU, the network, your fonts and your language. It's in your app menu and on your PATH like any other app.
