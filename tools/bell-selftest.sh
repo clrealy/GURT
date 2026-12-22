@@ -109,6 +109,13 @@ grep -q 'failed its signature check' "$t/out/sig" || { cat "$t/out/sig"; fail "n
 rm "$repo/bell-$arch.tsv.sig"
 if "$gurt" sync bell > "$t/out/sig" 2>&1; then fail "an unsigned package list passed"; fi
 lists; "$gurt" sync bell >/dev/null 2>&1 || fail "sync after re-signing failed"
+# an arch with nothing built yet has no list at all (GitHub won't take an empty file): the any list still works
+rm -f "$repo/bell-$arch.tsv" "$repo/bell-$arch.tsv.sig"
+"$gurt" sync bell > "$t/out/noarch" 2>&1 || { cat "$t/out/noarch"; fail "sync failed with only Bell's any list"; }
+rm -f "$repo/bell-any.tsv" "$repo/bell-any.tsv.sig"
+if "$gurt" sync bell > "$t/out/none" 2>&1; then fail "sync passed with no package lists at all"; fi
+grep -q 'has no package lists' "$t/out/none" || { cat "$t/out/none"; fail "no 'has no package lists'"; }
+lists; "$gurt" sync bell >/dev/null 2>&1 || fail "sync after putting the lists back failed"
 
 # another distro's package goes straight on Bell, like on any distro: Bell's own libraries first, the rest from its distro
 if command -v dpkg-deb >/dev/null; then
