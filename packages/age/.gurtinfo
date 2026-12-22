@@ -1,5 +1,5 @@
 pkgname = age
-pkgver = 1.3.2
+pkgver = 1.4.0
 pkgrel = 1
 pkgdesc = Simple, modern file encryption (age and age-keygen)
 url = https://github.com/FiloSottile/age
@@ -10,4 +10,4 @@ arch = x86_64
 arch = aarch64
 makedepends = go
 makedepends = git
-source = age::git+https://github.com/FiloSottile/age.git#tag=v1.3.2
+source = age::git+https://github.com/FiloSottile/age.git#tag=v1.4.0
