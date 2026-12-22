@@ -253,27 +253,32 @@ jobs:
       - name: gurt on it
         run: |
           cat > try.sh <<'EOF'
-          set -ex
-          export GURT_PLAIN=1 GURT_NO_WIZARD=1 GURT_REPO_DIR="$PWD"
-          cd "$HOME"
+          export GURT_PLAIN=1 GURT_NO_WIZARD=1 GURT_REPO_DIR="$PWD"; cd "$HOME"; F=0
+          # each line on its own: one that fails doesn't hide the ones after it
+          while IFS= read -r l; do [ -n "$l" ] || continue; echo "+ $l"; /bin/bash -c "$l" </dev/null || { echo "::error::$l"; F=1; }; done <<'T'
           gurt version
-          gurt __paths | tee paths.txt; grep -qx 'mac=yes' paths.txt; grep -qx 'pm=port' paths.txt
+          gurt __paths > paths.txt; cat paths.txt; grep -qx 'mac=yes' paths.txt && grep -qx 'pm=port' paths.txt
           gurt info jq | tee i.txt; grep -q '^MacPorts ' i.txt
-          gurt -y install port/tree; tree --version
-          gurt search rectangle | tee s.txt; grep -q '^cask/rectangle' s.txt
-          # an app in a .dmg, one in a .zip, and one with a .pkg
-          gurt -y install rectangle; test -x /Applications/Rectangle.app/Contents/MacOS/Rectangle; codesign --verify --deep /Applications/Rectangle.app
-          gurt -y install cask/iterm2; test -x /Applications/iTerm.app/Contents/MacOS/iTerm2
-          gurt -y install cask/xquartz; test -d /Applications/Utilities/XQuartz.app
-          gurt list | tee l.txt; grep -q '^cask/rectangle' l.txt; grep -q '^port/tree' l.txt
+          gurt info firefox | tee i.txt; grep -q '^Mac app ' i.txt
+          gurt -y install port/tree && tree --version
+          gurt search rectangle | tee s.txt; grep -q '^cask/rectangle ' s.txt
+          gurt -y install rectangle && test -x /Applications/Rectangle.app/Contents/MacOS/Rectangle && codesign --verify --deep /Applications/Rectangle.app
+          gurt -y install cask/iterm2 && test -x /Applications/iTerm.app/Contents/MacOS/iTerm2
+          gurt -y install firefox && test -x /Applications/Firefox.app/Contents/MacOS/firefox && lipo -archs /Applications/Firefox.app/Contents/MacOS/firefox | grep x86_64
+          gurt -y install cask/xquartz && test -d /Applications/Utilities/XQuartz.app
+          gurt list | tee l.txt; grep -q '^cask/rectangle' l.txt && grep -q '^port/tree' l.txt
           gurt update
-          gurt -y remove rectangle; test ! -e /Applications/Rectangle.app
-          gurt -y remove cask/iterm2; test ! -e /Applications/iTerm.app
-          gurt -y remove cask/xquartz; test ! -e /Applications/Utilities/XQuartz.app
-          gurt -y remove port/tree; ! /opt/local/bin/port -q installed tree | grep active
+          gurt -y remove rectangle && test ! -e /Applications/Rectangle.app
+          gurt -y remove cask/iterm2 && test ! -e /Applications/iTerm.app
+          gurt -y remove firefox && test ! -e /Applications/Firefox.app
+          gurt -y remove cask/xquartz && test ! -e /Applications/Utilities/XQuartz.app
+          gurt -y remove port/tree && ! /opt/local/bin/port -q installed tree | grep active
+          T
+          exit $F
           EOF
           env -i HOME="$HOME" USER="$USER" TERM=dumb PATH=/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin /bin/bash try.sh
       - name: GURT's app opens on an Intel Mac (the release's, from install.sh)
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p ~/.config/gurt && echo '{"wizard":"done"}' > ~/.config/gurt/gui.json
           app=~/Applications/GURT.app/Contents/MacOS/gurt-app; lipo -archs "$app"

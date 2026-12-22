@@ -40,7 +40,7 @@ duck() { # version sha: the arm build at the top, Intel Sequoia's in variations 
 duck 1.0 "$(sum duck-1.0.zip)"
 printf '{"token":"siliconly","desc":"x","version":"1","url":"file:///x","sha256":"00","depends_on":{"arch":[{"type":"arm","bits":64}]},"artifacts":[{"app":["S.app"]}]}' > "$api/cask/siliconly.json"
 printf '{"token":"toolbox","desc":"x","version":"3","url":"file://%s/dl/tool.pkg","sha256":"%s","depends_on":{},"artifacts":[{"uninstall":[{"pkgutil":"org.toolbox.pkg"}]},{"pkg":["tool.pkg"]}]}' "$t" "$(sum tool.pkg)" > "$api/cask/toolbox.json"
-printf 'duck\nsiliconly\ntoolbox\n' > "$api/cask_names.txt"
+printf '[{"token":"duck","version":"1.0","name":["Duck"],"desc":"A duck"},{"token":"pond","version":"2","name":["Pond"],"desc":"For ducks"},{"token":"goneduck","version":"1","name":["Gone"],"disabled":true}]' > "$api/cask.json"
 printf 'pkgname = coolthing\npkgver = 1\npkgdesc = cool\nmac_cask = duck\n' > "$t/repo/packages/coolthing/.gurtinfo"; touch "$t/repo/packages/coolthing/GURTBUILD"
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 export HOME="$t/home" GURT_CACHE="$t/cache" GURT_REPO_DIR="$t/repo" GURT_PLAIN=1 GURT_NO_WIZARD=1 GURT_PORT_PREFIX="$mp" GURT_CASK_API="file://$api" GURT_APPDIR="$apps" \
@@ -69,7 +69,7 @@ must install cask/toolbox; grep -q '^sudo installer -pkg' "$t/log" && grep -qx '
 must install jq; grep -q "^sudo $mp/bin/port -N install jq" "$t/log" && [[ -d $db/port:jq ]] || { cat "$t/out"; fail "jq didn't come from MacPorts"; }
 must info jq; grep -q 'MacPorts      : jq 1.7 - Command-line JSON' "$t/out" || { cat "$t/out"; fail "gurt info jq"; }
 echo 1.8 > "$t/ports/ver"; must update; grep -q 'port/jq 1.7 -> 1.8' "$t/out" || { cat "$t/out"; fail "gurt update doesn't see jq 1.8"; }
-must search duck; grep -q '^cask/duck' "$t/out" && grep -q '^port/jq' "$t/out" || { cat "$t/out"; fail "gurt search"; }
+must search duck; grep -qx 'cask/duck 1.0' "$t/out" && grep -qx 'cask/pond 2' "$t/out" && grep -q '^port/jq' "$t/out" && ! grep -q goneduck "$t/out" || { cat "$t/out"; fail "gurt search"; }
 must remove port/jq; [[ ! -e $t/ports/jq && ! -e $db/port:jq ]] || fail "jq is still there"
 if g install brew/jq; then fail "brew/ on an Intel Mac"; fi; grep -q 'port/jq' "$t/out" || { cat "$t/out"; fail "it doesn't point at port/"; }
 [[ ! -s $t/trap ]] || { cat "$t/trap"; fail "gurt asked Homebrew for something ^"; }
