@@ -2846,9 +2846,18 @@ verify_source_sigs() {
       [[ -f $w/$target ]] || { rm -rf "$w"; die "$s is a signature for $target, which isn't one of the sources"; }
       target="$w/$target"
     else target="$SRCDEST/$target"; fi
-    st=$(gpgv --status-fd 1 --keyring "$w/kr.gpg" "$SRCDEST/$s" "$target" 2>/dev/null) || { rm -rf "$w"; die "🚩 BAD or unknown signature on ${target##*/} — not building it"; }
-    fpr=$(awk '$2 == "VALIDSIG" { print $NF; exit }' <<<"$st")
-    ok=0; for k in "${validpgpkeys[@]}"; do [[ ${k// /} == "$fpr" ]] && ok=1; done
+    # one file can hold several people's signatures, and gpgv fails when it doesn't know one of them. what counts:
+    # somebody in validpgpkeys signed it, and no signature in there is bad, revoked or broken. a signer whose key isn't
+    # here (ERRSIG … 9) proves nothing either way
+    st=$(gpgv --status-fd 1 --keyring "$w/kr.gpg" "$SRCDEST/$s" "$target" 2>/dev/null) || true
+    if awk '$2 == "BADSIG" || $2 == "REVKEYSIG" || ($2 == "ERRSIG" && $8 != 9) || $2 == "NODATA" || $2 == "UNEXPECTED" { bad = 1 } END { exit !bad }' <<<"$st"; then
+      rm -rf "$w"; die "🚩 BAD signature on ${target##*/} — not building it"; fi
+    ok=0; fpr=""
+    while IFS= read -r fpr; do
+      for k in "${validpgpkeys[@]}"; do [[ ${k// /} == "$fpr" ]] && { ok=1; break 2; }; done
+    done < <(awk '$2 == "VALIDSIG" { print $NF }' <<<"$st")
+    if ! grep -q ' VALIDSIG ' <<<"$st"; then rm -rf "$w"
+      die "🚩 nobody whose key is in $pkgname's keys/ signed ${target##*/} (signed by $(awk '$2 == "NO_PUBKEY" { print $3 }' <<<"$st" | paste -sd' ' -)) — not building it"; fi
     (( ok )) || { rm -rf "$w"; die "🚩 ${target##*/} is signed by $fpr, who isn't in $pkgname's validpgpkeys"; }
     msg2 "signature ok 🔏 ${target##*/} ($fpr)"
   done

@@ -59,6 +59,7 @@ build() {
   make ARCH="$a" defconfig
   scripts/kconfig/merge_config.sh -m .config "$srcdir/gurt.config"
   make ARCH="$a" olddefconfig
+  make ARCH="$a" syncconfig   # (defconfig left its own auto.conf, without gurt.config's -gurt: kernelrelease reads that one)
   local kr; kr=$(make -s ARCH="$a" kernelrelease)
   [[ $kr == "$kernel_release" ]] || { error "this kernel says it's $kr, not $kernel_release"; return 1; }
   make ARCH="$a" -j"$(nproc)" all

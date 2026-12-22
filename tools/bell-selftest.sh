@@ -148,6 +148,26 @@ command -v script >/dev/null || { echo "bell-selftest: no script(1), skipping de
 printf 'y\n' | script -qefc "\"$gurt\" -y de remove kde" /dev/null > "$t/out/rm" 2>&1 || { cat "$t/out/rm"; fail "gurt de remove kde failed"; }
 [[ ! -d $db/bell:plasma-desktop && ! -f $root/usr/share/xsessions/plasma.desktop ]] || { cat "$t/out/rm"; fail "the desktop is still there"; }
 [[ $(cat "$root/usr/lib/libbellbase.so.1") == base ]] || fail "removing the desktop touched Bell's base"
+# ── sys/ sources: who has to have signed them ──
+sg=$t/sig; mkdir -p "$sg/keys" "$sg/src"; echo tarball > "$sg/src/thing.tar"
+for u in signer second stranger; do gpg --batch --quiet --passphrase '' --quick-gen-key "$u" ed25519 sign never 2>/dev/null; done
+fp() { gpg --batch --with-colons --list-keys "$1" | awk -F: '$1 == "fpr" { print $10; exit }'; }
+sigtry() { # who signs… → does a recipe that trusts "signer" (and has second's key without trusting it) build?
+  local us=() u; for u; do us+=(-u "$u"); done
+  rm -f "$sg/src/thing.tar.sig"; gpg --batch --quiet "${us[@]}" --detach-sign -o "$sg/src/thing.tar.sig" "$sg/src/thing.tar"; sigbuild; }
+sigbuild() { local c; c=$(mktemp -d "$t/sc.XXXX"); mkdir -p "$c/sources/thing"; cp "$sg/src/thing.tar" "$sg/src/thing.tar.sig" "$c/sources/thing/"   # (as if downloaded)
+  GURT_CACHE="$c" GURT_ROOT='' GURT_ALLOW_ROOT=1 GURT_SRC=sys "$gurt" build "$sg" "$sg/out" > "$t/out/sig" 2>&1; }
+gpg --batch --quiet --export signer second > "$sg/keys/k.gpg"
+printf 'pkgname=thing\npkgver=1\npkgrel=1\npkgdesc=x\narch=(any)\nurl=x\nlicense=(MIT)\nvalidpgpkeys=(%s)\nsource=("https://sig.invalid/thing.tar" "https://sig.invalid/thing.tar.sig")\nnoextract=(thing.tar)\nsha256sums=(%s SKIP)\npackage() { install -Dm644 "$srcdir/thing.tar" "$pkgdir/usr/share/thing"; }\n' \
+  "$(fp signer)" "$(sha256sum "$sg/src/thing.tar" | cut -d' ' -f1)" > "$sg/GURTBUILD"
+sigtry signer || { cat "$t/out/sig"; fail "a source its signer signed didn't build"; }
+sigtry stranger signer || { cat "$t/out/sig"; fail "a second, unknown signer cancelled out the trusted one"; }
+sigtry stranger && fail "a source only a stranger signed got built"
+sigtry second && fail "a source signed by a key that isn't in validpgpkeys got built"
+echo other > "$sg/src/x"; gpg --batch --quiet -u signer -u stranger --detach-sign -o "$sg/src/x.sig" "$sg/src/x"; mv "$sg/src/x.sig" "$sg/src/thing.tar.sig"
+sigbuild && fail "a source whose signature is for another file got built"
+grep -q 'BAD signature' "$t/out/sig" || { cat "$t/out/sig"; fail "a bad signature wasn't called one"; }
+
 # ── the same repo on any other distro: a GURT Pond, its base from sys/ (GURT's own C library, bash, coreutils) ──
 o=$t/other; sysr=$t/sysrel; mkdir -p "$o/bin" "$o/root" "$t/gurtrepo/sys"
 printf '#!/bin/sh\nexit 0\n' > "$o/bin/bwrap"; chmod +x "$o/bin/bwrap"
