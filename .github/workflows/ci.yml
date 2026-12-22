@@ -16,7 +16,7 @@ jobs:
           # not the runner's 0.9: its dataflow pass can't be turned off, needs 13GB+ on gurt and takes the runner down
           pipx install -q shellcheck-py==0.11.0.1
           export PATH="$(pipx environment --value PIPX_BIN_DIR):$PATH"; shellcheck --version | sed -n 2p
-          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/bell-build.sh
+          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/bell-build.sh tools/sys-needs.sh
       - name: BSD, pretend FreeBSD + OpenBSD (Linux packages go into /compat/linux, refused where there's no Linux layer)
         run: tools/bsd-selftest.sh "$PWD/gurt"
       - name: gpm links, good ones parse and odd ones are refused (nothing gets installed)
@@ -395,7 +395,7 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory "$PWD"
-          changed=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- packages | cut -d/ -f2 | sort -u)
+          changed=$(git diff --name-only origin/${{ github.base_ref || 'main' }}...HEAD -- packages | cut -d/ -f2 | sort -u)
           [ -z "$changed" ] && { echo "no recipes changed"; exit 0; }
           export GURT_ALLOW_ROOT=1 GURT_REPO_DIR="$PWD" GURT_ROOT=/tmp/gurtroot
           for p in $changed; do

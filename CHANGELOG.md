@@ -8,6 +8,8 @@
 - Fixed: `sys/glibc` couldn't be built: the bot saved its release manager's key without the subkey that signs the releases. The bot checks every key it saves against the signature now.
 - Fixed: `sys/` sources signed by several people were refused when gurt only knew one of them. Someone the recipe trusts has to have signed it, nothing in there may be bad or revoked, and a stranger's extra signature doesn't matter.
 - Fixed: 1.6.0's release had no files to download, because GitHub retired the macOS version its Mac build ran on. It builds on macOS 15 now, and the release workflow can be run again for a tag that already exists.
+- Fixed: GURT's own bash, coreutils and util-linux needed libraries of the Ubuntu machine that built them (bash didn't start on Bell or in a GURT Pond). They need nothing but GURT's C library now, and CI doesn't release a base package that needs more.
+- Fixed: gurt didn't start on FreeBSD (GNU's stat has another name there), and `pip/` on NetBSD couldn't find python3.
 - Fixed: Fedora Ponds broke halfway unless you were root: one of Fedora's base packages has files even their owner can't read, and another is nothing but dependencies. gurt packs both now.
 - Fixed: `install.sh` on NetBSD 11 looked for packages in a folder that doesn't exist (and on ARM, under the wrong CPU name).
 - Fixed: `gurt convert` and `gurt key` told Mac users to go use the Linux VM. They run on the Mac itself now, and tools they need come from Homebrew.

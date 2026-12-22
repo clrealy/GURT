@@ -42,7 +42,12 @@ if [[ -n $BSD ]]; then
     for _d in /usr/local/bin /usr/pkg/bin /usr/pkg/gnu/bin; do
       [[ -x $_d/g$_n ]] && { [[ $(readlink "$_gb/$_n" 2>/dev/null) == "$_d/g$_n" ]] || ln -sf "$_d/g$_n" "$_gb/$_n"; break; }
     done
+    [[ $_n == stat && -x /usr/local/bin/gnustat ]] && ln -sf /usr/local/bin/gnustat "$_gb/stat"   # (FreeBSD: its own gstat is about disks)
   done
+  if [[ $BSD == netbsd && ! -e /usr/pkg/bin/python3 ]]; then   # pkgsrc only has python3.11, python3.14…: the newest is python3
+    _v=0; for _p in /usr/pkg/bin/python3.*; do _p=${_p##*/python3.}; [[ $_p =~ ^[0-9]+$ ]] && (( _p > _v )) && _v=$_p; done
+    (( _v )) && { printf '#!/bin/sh\nexec /usr/pkg/bin/python3.%s "$@"\n' "$_v" > "$_gb/python3"; chmod 755 "$_gb/python3"; }
+  fi
   if [[ ! -x $_gb/uname ]]; then
     printf '%s\n' '#!/bin/sh' '# gurt: the BSDs say amd64 / arm64, Linux packages (and gurt) say x86_64 / aarch64' \
       'case "$1" in -m|-p) case $(/usr/bin/uname -m) in amd64) echo x86_64 ;; arm64|aarch64) echo aarch64 ;; i386) echo i686 ;; *) /usr/bin/uname "$@" ;; esac ;;' \
