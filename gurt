@@ -667,31 +667,57 @@ pin_arch_archive() { # name → Arch's archive keeps every build
     msg2 "signature ok 🔏 (Arch's keyring)"
   else warn "no Arch keyring here to check $f's signature: it came over https from archive.archlinux.org"; fi
 }
-pin_deb_snapshot() { # name → snapshot.debian.org keeps every Debian upload
-  local name=$1 j v da hash fname
-  need_tool python3 "reading snapshot.debian.org"
-  da=$(debarch)
-  msg2 "looking for $name $PIN_VER on snapshot.debian.org"
-  local api="$DEB_SNAPSHOT/mr/binary/$name"
-  j=$(curl -fsSL "$(pin_dir_url "$api")" 2>/dev/null) || die "snapshot.debian.org has no $name (or it's unreachable)"
-  v=$(python3 -c 'import json, sys
+pin_deb_list() { curl -fsSL "$(pin_dir_url "$DEB_SNAPSHOT/mr/binary/$1")" 2>/dev/null; }   # name → snapshot's list of every upload
+pin_deb_match() { # that list on stdin → the versions matching PIN_VER, newest first (snapshot's own order)
+  python3 -c 'import json, sys
 want = sys.argv[1]
 def same(h):
     h = h.lstrip("v"); w = want.lstrip("v")
     if ":" in h and ":" not in w: h = h.split(":", 1)[1]
     return h == w or h.rsplit("-", 1)[0] == w
-vs = [r["binary_version"] for r in json.load(sys.stdin).get("result", []) if same(r.get("binary_version", ""))]
-print(vs[0] if vs else "")' "$PIN_VER" <<<"$j")   # the newest first, like snapshot lists them
-  [[ -n $v ]] || die "Debian never had $name $PIN_VER (snapshot.debian.org/binary/$name/ lists what it had)"
-  if [[ $DEB_SNAPSHOT == file://* ]]; then j=$(curl -fsSL "$api/$v/binfiles.json"); else j=$(curl -fsSL "$api/$v/binfiles?fileinfo=1"); fi || die "couldn't ask snapshot.debian.org about $name $v"
-  IFS=$'\t' read -r hash fname < <(python3 -c 'import json, sys
+for r in json.load(sys.stdin).get("result", []):
+    if same(r.get("binary_version", "")): print(r["binary_version"])' "$PIN_VER" 2>/dev/null
+}
+pin_deb_files() { # name version → "hash<TAB>file.deb" for your arch (nothing: that upload skipped it)
+  local api="$DEB_SNAPSHOT/mr/binary/$1" j row
+  if [[ $DEB_SNAPSHOT == file://* ]]; then j=$(curl -fsSL "$api/$2/binfiles.json" 2>/dev/null); else j=$(curl -fsSL "$api/$2/binfiles?fileinfo=1" 2>/dev/null); fi || return 1
+  row=$(python3 -c 'import json, sys
 d = json.load(sys.stdin); da = sys.argv[1]
 for want in (da, "all"):
     for r in d.get("result", []):
         if r.get("architecture") == want:
             fi = (d.get("fileinfo", {}).get(r["hash"]) or [{}])[0]
-            print(r["hash"] + "\t" + fi.get("name", "")); sys.exit()' "$da" <<<"$j") || true
-  [[ -n ${hash:-} && ${fname:-} == *.deb && $fname != */* ]] || die "snapshot.debian.org has no $name $v for $da"
+            print(r["hash"] + "\t" + fi.get("name", "")); sys.exit()' "$(debarch)" <<<"$j" 2>/dev/null) || return 1
+  [[ $row == *$'\t'*.deb && $row != *$'\t'*/* ]] || return 1   # a file name, not a path
+  echo "$row"
+}
+# a binNMU (hello 2.10-5+b1) is often built for a couple of architectures only, so the newest upload that
+# matches isn't always one you can install: walk them newest-first until one ships yours
+pin_deb_pick() { # name → "version<TAB>hash<TAB>file.deb" of the newest matching upload built for your arch
+  local name=$1 j v row n=0
+  j=$(pin_deb_list "$name") || return 1
+  while IFS= read -r v; do
+    (( n++ < 12 )) || break
+    row=$(pin_deb_files "$name" "$v") || continue
+    [[ -n $row ]] || continue
+    printf '%s\t%s\n' "$v" "$row"; return 0
+  done < <(pin_deb_match <<<"$j")
+  return 1
+}
+pin_deb_snapshot() { # name → snapshot.debian.org keeps every Debian upload
+  local name=$1 j v row="" hash fname da vs=()
+  need_tool python3 "reading snapshot.debian.org"
+  da=$(debarch)
+  msg2 "looking for $name $PIN_VER on snapshot.debian.org"
+  j=$(pin_deb_list "$name") || die "snapshot.debian.org has no $name (or it's unreachable)"
+  mapfile -t vs < <(pin_deb_match <<<"$j")
+  (( ${#vs[@]} )) || die "Debian never had $name $PIN_VER (snapshot.debian.org/binary/$name/ lists what it had)"
+  for v in "${vs[@]:0:12}"; do
+    row=$(pin_deb_files "$name" "$v") || { row=""; continue; }
+    [[ -n $row ]] && break
+  done
+  [[ -n $row ]] || die "snapshot.debian.org has no $name $PIN_VER for $da (Debian built those uploads for other architectures: ${vs[*]})"
+  IFS=$'\t' read -r hash fname <<<"$row"
   PIN_GOT=$v
   mkdir -p "$GURT_CACHE/foreign/apt"; PIN_FILE="$GURT_CACHE/foreign/apt/$fname"
   if [[ ! -s $PIN_FILE ]] || ! verify "$PIN_FILE" "$hash" sha1; then
@@ -715,17 +741,10 @@ pin_arch_find() { # name → "version<TAB>file" of the newest matching build in 
   done < <(pin_links "$t")
   rm -f "$t"; [[ -n $pick ]] && echo "$pick"
 }
-pin_deb_find() { # name → the Debian version snapshot.debian.org has for it (nothing: none)
+pin_deb_find() { # name → the Debian version snapshot.debian.org has for it, built for your arch (nothing: none)
   [[ $APT_MIRROR == *ubuntu* ]] && return 1
   command -v python3 >/dev/null || return 1
-  curl -fsSL "$(pin_dir_url "$DEB_SNAPSHOT/mr/binary/$1")" 2>/dev/null | python3 -c 'import json, sys
-want = sys.argv[1]
-def same(h):
-    h = h.lstrip("v"); w = want.lstrip("v")
-    if ":" in h and ":" not in w: h = h.split(":", 1)[1]
-    return h == w or h.rsplit("-", 1)[0] == w
-vs = [r["binary_version"] for r in json.load(sys.stdin).get("result", []) if same(r.get("binary_version", ""))]
-vs and print(vs[0])' "$PIN_VER" 2>/dev/null | grep .
+  pin_deb_pick "$1" 2>/dev/null | cut -f1 | grep .
 }
 pin_koji_find() { # name → "version-release<TAB>url" of Fedora's build (Koji keeps every one), newest release first, yours preferred
   local name=$1 t v r a fc="" vers=() rels=() want_rel=""
