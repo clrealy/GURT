@@ -1,0 +1,2 @@
+# every file as it is in the repo: Windows git would give gurt Windows line endings, and bash in WSL cannot read those
+* -text

@@ -1705,7 +1705,11 @@ fetch_sources() {
 # write .FILES/.DIRS/.PKGINFO and tar $pkgdir up into a .gurt  (args: work outfile, cwd = pkgdir)
 pack_pkgdir() {
   local work=$1 out=$2 top=()
-  [[ -n $(find . -mindepth 1 -print | head -n1) ]] || die "nothing to package (empty \$pkgdir)"
+  # (another distro's package can be only dependencies: Fedora's fedora-release)
+  [[ -n ${EMPTY_OK:-} || -n $(find . -mindepth 1 -print -quit) ]] || die "nothing to package (empty \$pkgdir)"
+  # files nobody can read (etc/shadow in Fedora's setup, mode 000) get packed too: readable for their owner, root
+  find . -type d ! -perm -u+rx -exec chmod u+rx {} \;
+  find . -type f ! -perm -u+r -exec chmod u+r {} +
   find . -mindepth 1 ! -type d | sed 's|^\./||' | LC_ALL=C sort > "$work/.FILES"
   find . -mindepth 1 -type d   | sed 's|^\./||' | LC_ALL=C sort > "$work/.DIRS"
   mapfile -t top < <(find . -mindepth 1 -maxdepth 1 | sed 's|^\./||')
@@ -4193,6 +4197,7 @@ foreign_dep() { # src dep
   fi
   dep=${dep%%[<>=]*}
   [[ -z $dep ]] && return 0
+  [[ $dep == /usr/bin/sh ]] && dep=/bin/sh   # (Fedora 44 says it both ways, bash provides this one)
   if [[ $dep =~ $OSPART_RE || $dep =~ $PMLIB_RE || $dep =~ $SYSTOOL_RE ]] && ! host_has "$dep" &&
      ! { [[ -n $POND ]] && [[ $dep =~ $CORE_LIB_RE || $dep == lib* || $dep == *-libs ]]; }; then   # a Pond needs libsystemd & co
     warn "not pulling $dep from $src — it's system plumbing (if this app needs it, try: gurt install --box $src/<app>)"; return 0
@@ -4380,7 +4385,7 @@ repack_file() { # src name ver file deps desc provides
     printf 'builddate = %s\nprefix = /usr\ngurtsource = %s\nfrom = %s\n' "$(date +%s)" "$src" "${file##*/}"
   } > "$work/.PKGINFO"
   BUILT_PKG="$GURT_CACHE/pkg/$src-$name-${ver//[:\/]/_}.gurt"
-  ( cd "$work/pkg" && pack_pkgdir "$work" "$BUILT_PKG" )
+  ( cd "$work/pkg" && EMPTY_OK=1 pack_pkgdir "$work" "$BUILT_PKG" )
   chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"
 }
 

@@ -125,7 +125,7 @@ jobs:
 
   # the dev build: install dev build 1 from the gurt-dev repo, publish dev build 2, and the distro's own update picks it up
   dev-rpm:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: app
     runs-on: ubuntu-latest
     strategy:
@@ -156,7 +156,7 @@ jobs:
 
   # gurt on Windows: the PowerShell installer has to parse + pass PSScriptAnalyzer on a real Windows box
   windows:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: app
     runs-on: windows-latest
     timeout-minutes: 30   # something waiting on a keypress shouldn't hold the runner for 6 hours
@@ -330,7 +330,7 @@ jobs:
 
   # builds every recipe the PR touched, on a few different distros
   build:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: lint
     runs-on: ubuntu-latest
     strategy:
@@ -426,7 +426,7 @@ jobs:
   # every other source, for real: Void, Solus, Alpine and Gentoo repos, GitHub releases, PyPI / npm / crates.io,
   # AppImageHub and Homebrew (runs as a normal user, like people do)
   sources:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: lint
     runs-on: ubuntu-latest
     env: { GURT_PLAIN: "1", GH_TOKEN: "${{ github.token }}" }
@@ -492,7 +492,7 @@ jobs:
 
   # gurt running ON Void (xbps is the host's package manager): another distro's package, deps from xbps
   void:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: lint
     runs-on: ubuntu-latest
     container: ghcr.io/void-linux/void-glibc-full:latest
@@ -535,7 +535,7 @@ jobs:
 
   # NixOS, as far as a runner goes: the real nix, appimage-run and patchelf, with an os-release that says nixos
   nixos:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: app
     runs-on: ubuntu-latest
     env: { GURT_PLAIN: "1", GURT_NO_WIZARD: "1" }
@@ -612,7 +612,7 @@ jobs:
 
   # the flake: gurt + GURT's app built by Nix, its checks (it runs, the NixOS module; shellcheck is the lint job)
   flake:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: lint
     runs-on: ubuntu-latest
     env: { GURT_PLAIN: "1", GURT_NO_WIZARD: "1" }
@@ -632,7 +632,7 @@ jobs:
 
   # nix/ for real (nixpkgs on a normal distro)
   nix:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: lint
     runs-on: ubuntu-latest
     env: { GURT_PLAIN: "1" }
