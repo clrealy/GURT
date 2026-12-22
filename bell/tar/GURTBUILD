@@ -1,0 +1,28 @@
+pkgname=tar
+pkgver=1.35
+_sum=4d62ff37342ec7aed748535323930c7cf94acf71c3591882b26a7ea50f3edc16
+pkgrel=1
+pkgdesc="Packs folders into one file, and out again"
+url="https://www.gnu.org/software/tar/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/tar/tar-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  export FORCE_UNSAFE_CONFIGURE=1   # CI builds in a container, as root
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking --libexecdir=/usr/lib --without-selinux --without-posix-acls --without-xattrs
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}

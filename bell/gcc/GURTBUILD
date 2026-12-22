@@ -1,0 +1,43 @@
+pkgname=gcc
+pkgver=16.2.0
+_sum=e6738e29597f733270731aa90600f37ffdc045079dfc27ec7e8192cc81085c3e
+pkgrel=1
+pkgdesc="The GNU compiler for C and C++, and the libraries what it builds needs"
+url="https://gcc.gnu.org"
+license="GPL-3.0-or-later WITH GCC-exception-3.1"
+maintainer="clrealy"
+category="dev"
+arch=(x86_64 aarch64)
+depends=(sys/glibc binutils linux-headers gmp mpfr mpc zlib)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/gcc/gcc-$pkgver/gcc-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  local t=$CARCH-linux-gnu
+  mkdir -p "$srcdir/build" && cd "$srcdir/build"
+  # libraries live in /usr/lib/<arch>-linux-gnu here (multiarch, like sys/glibc)
+  "$srcdir/gcc-$pkgver/configure" --prefix=/usr --libdir=/usr/lib --libexecdir=/usr/lib --build="$t" --host="$t" --target="$t" \
+    --enable-languages=c,c++ --enable-multiarch --disable-multilib --disable-bootstrap --enable-checking=release --enable-default-pie \
+    --enable-default-ssp --enable-linker-build-id --with-linker-hash-style=gnu --enable-threads=posix --enable-__cxa_atexit --with-system-zlib \
+    --without-zstd --without-isl --disable-libsanitizer --disable-libstdcxx-pch --disable-werror --disable-nls --disable-fixincludes \
+    --with-stage1-ldflags="-static-libstdc++ -static-libgcc"
+  make MAKEINFO=true
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  local t=$CARCH-linux-gnu f
+  cd "$srcdir/build"
+  make MAKEINFO=true DESTDIR="$pkgdir" install
+  # libgcc_s, libstdc++ and co: next to the C library
+  install -d "$pkgdir$_lib"
+  for f in "$pkgdir"/usr/lib64/* "$pkgdir"/usr/lib/lib*; do [[ ( -e $f || -L $f ) && ! -d $f ]] && mv "$f" "$pkgdir$_lib/"; done   # (-L: a link whose target went first)
+  rm -rf "$pkgdir/usr/lib64" "$pkgdir/usr/share/info" "$pkgdir$_lib"/*-gdb.py
+  # debug info and private symbols: most of its size
+  find "$pkgdir" -type f \( -name '*.a' -o -name '*.o' -o -name '*.so*' \) -exec strip --strip-debug {} + 2>/dev/null || true
+  find "$pkgdir/usr/bin" "$pkgdir/usr/lib/gcc" -type f -perm -u+x ! -name '*.so*' ! -name '*.sh' -exec strip --strip-unneeded {} + 2>/dev/null || true
+  ln -s gcc "$pkgdir/usr/bin/cc"; [[ -e $pkgdir/usr/bin/$t-gcc ]] || ln -s gcc "$pkgdir/usr/bin/$t-gcc"
+}

@@ -1,0 +1,27 @@
+pkgname=mpfr
+pkgver=4.2.2
+_sum=b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01
+pkgrel=1
+pkgdesc="Exact math with fractions (gcc needs it)"
+url="https://www.mpfr.org"
+license="LGPL-3.0-or-later"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc gmp)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/mpfr/mpfr-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking --disable-static --enable-thread-safe
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}

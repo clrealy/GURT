@@ -1,0 +1,27 @@
+pkgname=mpc
+pkgver=1.4.1
+_sum=91204cd32f164bd3b7c992d4a6a8ce6519511aadab30f78b6982d0bf8d73e931
+pkgrel=1
+pkgdesc="Exact math with complex numbers (gcc needs it)"
+url="https://www.multiprecision.org/mpc/"
+license="LGPL-3.0-or-later"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc gmp mpfr)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/mpc/mpc-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking --disable-static
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}

@@ -1,0 +1,37 @@
+pkgname=bzip2
+pkgver=1.0.8
+_sum=ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
+pkgrel=1
+pkgdesc=".bz2 files"
+url="https://sourceware.org/bzip2/"
+license="bzip2-1.0.6"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://sourceware.org/pub/bzip2/bzip2-$pkgver.tar.gz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  # its Makefile only takes flags on the command line
+  make -f Makefile-libbz2_so CFLAGS="$CFLAGS -fPIC -D_FILE_OFFSET_BITS=64" CC="cc $LDFLAGS"
+  make bzip2 bzip2recover CFLAGS="$CFLAGS -D_FILE_OFFSET_BITS=64" LDFLAGS="$LDFLAGS"
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  local f
+  install -Dm755 bzip2-shared "$pkgdir/usr/bin/bzip2"; install -Dm755 bzip2recover "$pkgdir/usr/bin/bzip2recover"
+  for f in bzgrep bzmore bzdiff; do install -Dm755 $f "$pkgdir/usr/bin/$f"; done
+  ln -s bzip2 "$pkgdir/usr/bin/bunzip2"; ln -s bzip2 "$pkgdir/usr/bin/bzcat"; ln -s bzgrep "$pkgdir/usr/bin/bzegrep"
+  ln -s bzgrep "$pkgdir/usr/bin/bzfgrep"; ln -s bzmore "$pkgdir/usr/bin/bzless"; ln -s bzdiff "$pkgdir/usr/bin/bzcmp"
+  install -Dm755 libbz2.so.1.0.8 "$pkgdir$_lib/libbz2.so.1.0.8"
+  ln -s libbz2.so.1.0.8 "$pkgdir$_lib/libbz2.so.1.0"; ln -s libbz2.so.1.0.8 "$pkgdir$_lib/libbz2.so.1"; ln -s libbz2.so.1.0.8 "$pkgdir$_lib/libbz2.so"
+  install -Dm644 bzlib.h "$pkgdir/usr/include/bzlib.h"; install -Dm644 bzip2.1 "$pkgdir/usr/share/man/man1/bzip2.1"
+  install -d "$pkgdir$_lib/pkgconfig"
+  printf 'prefix=/usr\nlibdir=%s\nincludedir=/usr/include\n\nName: bzip2\nDescription: .bz2 files\nVersion: %s\nLibs: -L${libdir} -lbz2\nCflags: -I${includedir}\n' \
+    "$_lib" "$pkgver" > "$pkgdir$_lib/pkgconfig/bzip2.pc"
+}

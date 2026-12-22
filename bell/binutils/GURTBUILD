@@ -1,0 +1,32 @@
+pkgname=binutils
+pkgver=2.46
+_sum=b8c9a3d796dc0b0e8ea935dc24c5c8d6f345eb177ada5ac6a5b1122c77d62158
+pkgrel=1
+pkgdesc="The assembler, the linker and tools for looking inside programs"
+url="https://www.gnu.org/software/binutils/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="dev"
+arch=(x86_64 aarch64)
+depends=(sys/glibc zlib zstd)
+makedepends=(cc make pkg-config)
+source=("https://ftp.gnu.org/gnu/binutils/binutils-with-gold-$pkgver.tar.bz2")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "binutils-with-gold-$pkgver"
+  local t=$CARCH-linux-gnu
+  mkdir -p "$srcdir/build" && cd "$srcdir/build"
+  "$srcdir/binutils-with-gold-$pkgver/configure" --prefix=/usr --libdir="$_lib" --build="$t" --host="$t" --target="$t" \
+    --with-lib-path="$_lib:/usr/lib:/usr/local/lib" --enable-deterministic-archives --enable-new-dtags --enable-plugins --enable-relro \
+    --disable-gold --disable-gprofng --disable-multilib --disable-shared --disable-werror --disable-nls --with-system-zlib --with-zstd
+  make MAKEINFO=true
+}
+
+package() {
+  cd "binutils-with-gold-$pkgver"
+  cd "$srcdir/build"
+  make MAKEINFO=true DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir$_lib"/*.a "$pkgdir/usr/include" "$pkgdir/usr/share/info"
+}

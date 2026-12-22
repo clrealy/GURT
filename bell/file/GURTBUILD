@@ -1,0 +1,26 @@
+pkgname=file
+pkgver=5.48
+_sum=ed14656883b23a364b4057c05595d93252da9bc473d30106519519d0da141283
+pkgrel=1
+pkgdesc="Says what kind of file something is"
+url="https://www.darwinsys.com/file/"
+license="BSD-2-Clause"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc zlib)
+makedepends=(cc make)
+source=("https://astron.com/pub/file/file-$pkgver.tar.gz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking --disable-static --disable-libseccomp --disable-bzlib --disable-xzlib --disable-zstdlib --disable-lzlib --disable-lrziplib
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+}

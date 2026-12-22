@@ -50,6 +50,7 @@ recipe plasma-workspace 6.0 "x86_64 aarch64" "libbellbase1 sys/glibc" "" usr/bin
   usr/share/xsessions/plasma.desktop=session usr/lib/systemd/user/plasma-test.service=unit
 recipe plasma-desktop 6.0 any "plasma-workspace" "" usr/share/doc/plasma-desktop/README=meta
 recipe konsole 24.0 "x86_64 aarch64" "" "terminal-emulator" usr/bin/konsole=konsole
+recipe sed 4 "x86_64 aarch64" "" "" usr/bin/sed=bell-sed usr/bin/sedextra=extra   # a basic tool every system has its own of
 recipe dolphin 24.0 "x86_64 aarch64" "" "" usr/bin/dolphin=dolphin
 recipe sddm 0.21 "x86_64 aarch64" "" "" usr/bin/sddm=sddm
 recipe bell-wallpapers 1 any "" "" usr/share/wallpapers/bell/bell.png=png
@@ -186,6 +187,11 @@ pd=$o/root/var/lib/pond/bell
 for k in sys:glibc sys:bash sys:coreutils bell:konsole; do [[ -d $pd/var/lib/gurt/local/$k ]] || { cat "$t/out/other"; fail "$k isn't in the GURT Pond"; }; done
 [[ $(cat "$pd/usr/lib/libc.so.6") == "glibc by GURT" && ! -e $o/root/usr/lib/libc.so.6 && ! -e $o/root/usr/bin/konsole ]] || fail "GURT's packages landed on the system instead of in their Pond"
 [[ -x $o/root/usr/local/bin/konsole ]] || fail "no command for bell/konsole on the system"
+# a basic tool your system has too stays in the Pond (a sed that starts gurt, which starts with sed, never ends)
+other install bell/sed > "$t/out/osed" 2>&1 || { cat "$t/out/osed"; fail "bell/sed didn't install on another distro"; }
+[[ $(cat "$pd/usr/bin/sed") == bell-sed && ! -e $o/root/usr/local/bin/sed && -x $o/root/usr/local/bin/sedextra ]] || fail "a Pond's sed took over the system's (or its other command is missing)"
+grep -q 'your system has its own sed' "$t/out/osed" || { cat "$t/out/osed"; fail "it didn't say whose sed you get"; }
+other remove bell/sed > "$t/out/osed" 2>&1 && [[ ! -e $pd/usr/bin/sed && ! -e $o/root/usr/local/bin/sedextra ]] || { cat "$t/out/osed"; fail "bell/sed didn't leave the Pond"; }
 echo junk >> "$sysr/sys-glibc-9-1/glibc-9-1-$arch.gurt"
 if GURT_POND_DIR="$t/pond3" other install bell/dolphin > "$t/out/badsys" 2>&1; then fail "a base that isn't signed by GURT's key went into the Pond"; fi
 [[ ! -e $t/pond3/bell/.seeded ]] || fail "a Pond without its base counts as ready"

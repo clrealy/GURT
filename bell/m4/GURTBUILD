@@ -1,0 +1,27 @@
+pkgname=m4
+pkgver=1.4.21
+_sum=dc487e11d2f0c9e01555bb1af26be4eae983ec8f0726746505b4327186eb21fc
+pkgrel=1
+pkgdesc="The macro language autoconf and bison are written in"
+url="https://www.gnu.org/software/m4/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="dev"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/m4/m4-$pkgver.tar.bz2")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}

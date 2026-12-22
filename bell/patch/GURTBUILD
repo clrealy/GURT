@@ -1,0 +1,27 @@
+pkgname=patch
+pkgver=2.8.1
+_sum=3240c7959c5347c8ed347e3c4201c0337bf4240d5cf09d68889e58eeaba30e17
+pkgrel=1
+pkgdesc="Applies what diff wrote"
+url="https://savannah.gnu.org/projects/patch/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="dev"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/patch/patch-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking --disable-xattr
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}

@@ -1,0 +1,27 @@
+pkgname=less
+pkgver=710
+_sum=d1008fb78dcae1323ddab664bcb352a61f022b1b131bd8018548e021d975ec7a
+pkgrel=1
+pkgdesc="Reads long text a screen at a time"
+url="https://www.greenwoodsoftware.com/less/"
+license="GPL-3.0-or-later OR BSD-2-Clause"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc ncurses)
+makedepends=(cc make)
+source=("https://www.greenwoodsoftware.com/less/less-$pkgver.tar.gz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --sysconfdir=/etc
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}

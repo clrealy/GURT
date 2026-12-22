@@ -1,0 +1,28 @@
+pkgname=linux-headers
+pkgver=7.3
+_sum=87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953
+pkgrel=1
+pkgdesc="What programs need to know to talk to the Linux kernel"
+url="https://kernel.org"
+license="GPL-2.0-only WITH Linux-syscall-note"
+maintainer="clrealy"
+category="dev"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://cdn.kernel.org/pub/linux/kernel/v${pkgver%%.*}.x/linux-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "linux-$pkgver"
+  local a=x86_64; [[ $CARCH == aarch64 ]] && a=arm64
+  make ARCH=$a headers
+}
+
+package() {
+  cd "linux-$pkgver"
+  install -d "$pkgdir/usr"
+  cp -r usr/include "$pkgdir/usr/"
+  find "$pkgdir/usr/include" -type f ! -name '*.h' -delete
+}
