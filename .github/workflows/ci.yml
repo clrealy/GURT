@@ -238,7 +238,7 @@ jobs:
   # GURT's app for Apple Silicon + Intel, opened and screenshotted
   macos:
     if: github.event_name == 'pull_request'
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
