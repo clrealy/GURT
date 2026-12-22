@@ -8,6 +8,7 @@
 - Fixed: `sys/glibc` couldn't be built: the bot saved its release manager's key without the subkey that signs the releases. The bot checks every key it saves against the signature now.
 - Fixed: `sys/` sources signed by several people were refused when gurt only knew one of them. Someone the recipe trusts has to have signed it, nothing in there may be bad or revoked, and a stranger's extra signature doesn't matter.
 - Fixed: 1.6.0's release had no files to download, because GitHub retired the macOS version its Mac build ran on. It builds on macOS 15 now, and the release workflow can be run again for a tag that already exists.
+- Fixed: `install.sh` on NetBSD 11 looked for packages in a folder that doesn't exist (and on ARM, under the wrong CPU name).
 - Fixed: `gurt convert` and `gurt key` told Mac users to go use the Linux VM. They run on the Mac itself now, and tools they need come from Homebrew.
 - Fixed: `gurt info` (and installs) could quit halfway on a Mac, because gurt stopped listening to Homebrew before it was done talking.
 - Fixed: Bell couldn't install anything, because GURT's release key (`sys/release-key.gpg`) wasn't in the repo to check its package list with.

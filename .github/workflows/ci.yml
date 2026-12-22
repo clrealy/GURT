@@ -510,8 +510,8 @@ jobs:
           ./gurt -y remove apt/cowsay
 
   # the BSDs for real: FreeBSD (pkg + its Linux layer), OpenBSD (pkg_add), NetBSD (pkgin), each in a VM
-  bsd:
-    if: github.event_name == 'pull_request'
+  bsd:   # (by hand on a branch too, like macos)
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 60

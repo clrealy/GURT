@@ -61,8 +61,11 @@ case $(uname -s) in FreeBSD|DragonFly|MidnightBSD|OpenBSD|NetBSD)
              $SUDO pkg_add -I bash coreutils gsed gtar-- ggrep findutils gawk gmake git curl python%3 || die "pkg_add couldn't install gurt's tools" ;;
     NetBSD)  if ! command -v pkgin >/dev/null; then
                say "setting up pkgin (NetBSD's binary packages)"
-               v=$(uname -r | cut -d. -f1); a=$(uname -m)
-               PKG_PATH="https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$a/$v/All"; export PKG_PATH
+               # the folders are quarterlies (11.0_2026Q3), built for a branch's .0 release: the newest one there is
+               u="https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)"; r=$(uname -r); v=""
+               l=$(ftp -o - "$u/" 2>/dev/null || true)
+               for b in "$r" "${r%%.*}.0"; do [ -n "$v" ] || v=$(printf '%s\n' "$l" | grep -oE "${b}_[0-9]{4}Q[0-9]" | sort | tail -n 1); done
+               PKG_PATH="$u/${v:-${r%%.*}.0}/All"; export PKG_PATH
                $SUDO env PKG_PATH="$PKG_PATH" pkg_add pkgin || die "couldn't install pkgin"
                echo "$PKG_PATH" | $SUDO tee /usr/pkg/etc/pkgin/repositories.conf >/dev/null
                $SUDO pkgin -y update || true
