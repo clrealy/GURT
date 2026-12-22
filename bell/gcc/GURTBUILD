@@ -23,7 +23,7 @@ build() {
     --enable-languages=c,c++ --enable-multiarch --disable-multilib --disable-bootstrap --enable-checking=release --enable-default-pie \
     --enable-default-ssp --enable-linker-build-id --with-linker-hash-style=gnu --enable-threads=posix --enable-__cxa_atexit --with-system-zlib \
     --without-zstd --without-isl --disable-libsanitizer --disable-libstdcxx-pch --disable-werror --disable-nls --disable-fixincludes \
-    --with-stage1-ldflags="$LDFLAGS -static-libstdc++ -static-libgcc"
+    --with-stage1-ldflags="-static-libstdc++ -static-libgcc"
   make MAKEINFO=true
 }
 
