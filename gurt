@@ -3640,6 +3640,14 @@ need_tool() { # cmd what-needs-it
   command -v "$1" >/dev/null && return 0
   local dep
   case $1 in ar) dep=binutils ;; gpg|gpgv) dep=gnupg ;; openssl) dep=openssl-cli ;; bsdtar) dep=bsdtar ;; rpm2cpio|cpio) dep=rpm2cpio ;; *) dep=$1 ;; esac
+  if $MACOS; then   # 🍎
+    case $dep in openssl-cli) dep=openssl@3 ;; bsdtar) dep=libarchive ;; python3) dep=python ;; esac
+    $NODEPS && die "$2 needs '$1' (and --nodeps is on): brew install $dep"
+    mac_brew_ok; msg2 "$2 needs '$1' — getting $dep from Homebrew"
+    brew install "$dep" >&2 || true
+    hash -r; command -v "$1" >/dev/null || die "couldn't get '$1' for $2: brew install $dep, then try again"
+    return 0
+  fi
   $NODEPS && die "$2 needs '$1' (and --nodeps is on) — install $dep from your distro first"
   if $STANDALONE; then
     msg2 "$2 needs '$1' — getting gurt's own 🧱"
@@ -11641,6 +11649,7 @@ gurt $GURT_VERSION on macOS 🍎 — every app, from wherever it is
   gurt pack <name>        a bunch of apps for one thing (gurt pack list)
   gurt gui                GURT's app          gurt self-update
   gurt vm <anything>      Linux gurt inside the VM (gurt sets the VM up the first time you need it)
+  gurt convert <file> <format>   any package into another one: gurt convert X.app pkg, gurt convert app.deb rpm
   gurt grape              🍇 Grape: Linux apps on your Mac, in Launchpad like Mac apps (gurt grape help)
 EOF
 }
@@ -11722,8 +11731,8 @@ main() {
   $ICONTD && [[ ! -t 0 ]] && NOCONFIRM=true
   set -- "${args[@]}"
   [[ ${1:-} == gpm:* ]] && set -- open "$@"   # gurt gpm://… (what the desktop hands over when there's no GURT app)
-  # 🍎 macOS: its own commands (Homebrew, the App Store, the Linux VM); the few that only touch gurt's settings run below
-  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve|open|link) ;; *) mac_main "$@"; return ;; esac; fi
+  # 🍎 macOS: its own commands (Homebrew, the App Store, the Linux VM); the few that only touch gurt's settings or files you give them run below
+  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve|open|link|convert|conv|key) ;; *) mac_main "$@"; return ;; esac; fi
   local cmd=${1:-hi}; shift || true
   [[ $cmd == __complete ]] || ensure_completions
   dev_gate "$cmd"

@@ -236,8 +236,8 @@ jobs:
 
   # 🍎 gurt on a real Mac: Homebrew installs + removes (and macOS's own bash 3.2 handing over to Homebrew's), then
   # GURT's app for Apple Silicon + Intel, opened and screenshotted
-  macos:
-    if: github.event_name == 'pull_request'
+  macos:   # (run by hand on a branch too: a Mac fix can be tried before it's a PR)
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
