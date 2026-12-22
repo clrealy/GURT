@@ -1751,6 +1751,7 @@ build_pkg() {
     if ! $NOCHECK && declare -F check >/dev/null; then msg "check()"; cd "$srcdir"; check; fi
     msg "package()"; cd "$srcdir"; package
 
+    [[ ${GURT_SRC:-} == bell ]] && find "$pkgdir" -name '*.la' -delete   # libtool's notes about the build folder: nothing reads them
     cd "$pkgdir"
     if [[ $RECIPE == GURTBUILD && ${GURT_SRC:-} != sys && ${GURT_SRC:-} != bell ]] && find . -mindepth 1 ! -type d | sed 's|^\./||' | grep -qv "^${prefix#/}/"; then
       warn "this package installs files outside $prefix — could clash with your distro's own packages"
@@ -2680,6 +2681,7 @@ sys_install() { # name[:variant] reason
   if ! $SYS_BUILD; then f=$(sys_prebuilt "$name" "$ver" "$rel") && pre=0 || pre=$?; fi
   (( pre == 3 )) && { rm -f "$info"; die "🚩 the prebuilt sys/$name $ver-$rel isn't signed by GURT's release key — not installing it (and not quietly building it instead either)"; }
   if (( pre != 0 )); then
+    [[ -n $POND ]] && { rm -f "$info"; die "there's no prebuilt sys/$name $ver-$rel yet (GURT's sys-build workflow makes them)"; }
     msg "building sys/$name $ver from source"
     # shellcheck disable=SC2207
     for d in $(info_get "$info" makedepends); do NATIVE_Q+=($(map_dep "$d")); done
@@ -2887,7 +2889,8 @@ install_any() { # spec reason
     dirt) if pin_on "$reason" && ! PKG_TREE=dirt pin_recipe "$name"; then die "$PIN_WHY, not $PIN_VER (DIRT doesn't fall back to other sources)"; fi
           dirt_install "$name" "$reason" ;;
     sys)  sys_install "$name" "$reason" ;;
-    bell) bell_install "$name" "$reason" ;;
+    bell) if [[ -z $POND ]] && pond_wanted bell bell "$name"; then pond_install bell "$name" "$reason" bell bell_install "$name" "$reason"   # 🧱 GURT's own
+          else bell_install "$name" "$reason"; fi ;;
     git)  local u; u=$(info_get "$DB/git:$name/info" outsource_url 2>/dev/null)
           [[ -n $u ]] || die "git/ packages come from a url: gurt outsource https://github.com/user/repo"
           outsource_install "$u" "$reason" ;;
@@ -2925,11 +2928,11 @@ POND_DIR=${GURT_POND_DIR:-$R/var/lib/pond}
 POND_PICK=""   # --pond=<distro>: the Pond a package file goes in
 POND_WANT=false   # --pond
 pond_root() { echo "$POND_DIR/$1"; }
-pond_name() { case $1 in apt) echo Debian ;; dnf) echo Fedora ;; zypper) echo openSUSE ;; pacman) echo Arch ;; xbps) echo Void ;; apk) echo Alpine ;; eopkg) echo Solus ;; *) echo "$1" ;; esac; }
-pond_src_ok() { case $1 in apt|dnf|zypper|pacman|xbps|apk|eopkg) return 0 ;; *) return 1 ;; esac; }
+pond_name() { case $1 in apt) echo Debian ;; dnf) echo Fedora ;; zypper) echo openSUSE ;; pacman) echo Arch ;; xbps) echo Void ;; apk) echo Alpine ;; eopkg) echo Solus ;; bell) echo GURT ;; *) echo "$1" ;; esac; }
+pond_src_ok() { case $1 in apt|dnf|zypper|pacman|xbps|apk|eopkg|bell) return 0 ;; *) return 1 ;; esac; }
 pond_of_alias() { # fedora → dnf, debian → apt…
   case ${1,,} in fedora|dnf) echo dnf ;; debian|ubuntu|apt) echo apt ;; arch|pacman) echo pacman ;; opensuse|suse|zypper) echo zypper ;;
-    void|xbps) echo xbps ;; alpine|apk) echo apk ;; solus|eopkg) echo eopkg ;; *) return 1 ;; esac
+    void|xbps) echo xbps ;; alpine|apk) echo apk ;; solus|eopkg) echo eopkg ;; gurt|bell) echo bell ;; *) return 1 ;; esac
 }
 pond_seed() { # src → what every Pond of that distro gets once: a shell + the basic commands (apps' launch scripts use them),
   # a font (apps draw text), certificates. its packages expect those to be there without asking
@@ -2941,10 +2944,12 @@ pond_seed() { # src → what every Pond of that distro gets once: a shell + the 
     xbps)   echo "bash coreutils sed grep dejavu-fonts-ttf ca-certificates" ;;
     apk)    echo "busybox busybox-binsh font-dejavu ca-certificates" ;;
     eopkg)  echo "bash coreutils sed grep font-dejavu-ttf ca-certs" ;;
+    bell)   echo "glibc bash coreutils" ;;   # GURT's own base: sys/ (pond_base)
   esac
 }
 pond_wanted() { # pond-src key-src name → should this one go in a Pond? (key-src: apt, or aur / file for what lands in one)
   pond_src_ok "$1" || return 1
+  [[ $1 == bell ]] && { ! $BELL; return; }   # GURT's own packages are a system's: anywhere but on Bell they get their own
   $POND_WANT || $NIXOS || $STANDALONE && return 0   # (🔔 Bell: like any distro, its own libraries first, from Bell's repo)
   [[ -n $(info_get "$DB/$(pkey "$2" "$3")/info" pond 2>/dev/null) ]]   # already in one: it stays there
 }
@@ -2996,7 +3001,7 @@ pond_init() { # src → the Pond's folder, laid out like that distro (bin → us
     "$root/usr/share/fonts/gurt-host" "$root/usr/share/fonts/gurt-host-local"
   case $src in   # merged /usr: /bin, /lib… are links into /usr there (apk: real folders)
     pacman|xbps) for d in bin:usr/bin sbin:usr/bin lib:usr/lib lib64:usr/lib; do asroot ln -sfn "${d#*:}" "$root/${d%%:*}"; done ;;
-    dnf|zypper|apt) asroot mkdir -p "$root/usr/sbin" "$root/usr/lib64"
+    dnf|zypper|apt|bell) asroot mkdir -p "$root/usr/sbin" "$root/usr/lib64"
                     for d in bin:usr/bin sbin:usr/sbin lib:usr/lib lib64:usr/lib64; do asroot ln -sfn "${d#*:}" "$root/${d%%:*}"; done ;;
   esac
   # your own fonts too (the Pond's fontconfig wouldn't see them: they're in your system's /usr, or on NixOS in /run)
@@ -3126,12 +3131,14 @@ pond_base() { # src → that Pond, with its shell + basic commands in it (once)
   ( R=$root; DB="$R/var/lib/gurt/local"; POND=$src; LX_ROOT=$root; NOBOX=true; LDCACHE=""; VISITED=()
     ensure_idx "$src"   # no package list (offline)? stop here, not with an empty Pond that counts as ready
     read -ra seed <<<"$(pond_seed "$src")"
-    for s in "${seed[@]}"; do ( foreign_install "$src" "$s" dep ) || warn "the Pond couldn't get $src/$s"; done
+    if [[ $src == bell ]]; then   # 🧱 GURT's own Linux: its C library, bash and coreutils, prebuilt + signed by GURT
+      for s in "${seed[@]}"; do ( sys_install "$s" dep ) || die "GURT's own base (sys/$s) isn't there, so there's nothing to run bell/ packages on yet"; done
+    else for s in "${seed[@]}"; do ( foreign_install "$src" "$s" dep ) || warn "the Pond couldn't get $src/$s"; done; fi
     # /bin/sh: a distro's install scripts make that link, gurt doesn't run them
     [[ -e $root/usr/bin/sh || -e $root/bin/sh ]] || for s in dash bash; do
       [[ -x $root/usr/bin/$s ]] && { asroot ln -s "$s" "$root/usr/bin/sh"; break; }
     done
-    pond_keep "$root" "$src" "${seed[@]}"
+    [[ $src == bell ]] || pond_keep "$root" "$src" "${seed[@]}"   # (sys/ packages are core: gurt never removes them)
     asroot touch "$root/.seeded" ) || die "couldn't fill the $(pond_name "$src") Pond (scroll up)"
 }
 pond_alts() { # root → commands Debian only makes with update-alternatives (gurt runs no install scripts)
@@ -3506,6 +3513,7 @@ bell_install() { # name reason → from Bell's repo, with what it needs (sys/ pa
   IFS=, read -ra dl <<<"$deps"
   for d in "${dl[@]}"; do
     d=${d%%|*}; d=${d%%[<>=]*}; [[ -n $d ]] || continue
+    if [[ $d == sys/* && -n $POND ]]; then sys_provided "${d#sys/}" || ( sys_install "${d#sys/}" dep ) || die "bell/$name needs $d"; continue; fi
     if [[ $d == sys/* ]]; then is_installed "sys:${d#sys/}" || host_has "${d#sys/}" || warn "bell/$name wants ${d} (Bell's base): gurt install $d"; continue; fi
     is_installed "bell:$d" || host_has "$d" || ( bell_install "$d" dep ) || die "couldn't get bell/$d (bell/$name needs it)"
   done

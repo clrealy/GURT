@@ -1,0 +1,26 @@
+pkgname=harfbuzz
+pkgver=14.4.0
+_sum=2357ed966c6ced7bfa720b0640c0231065af01158fbea215093ffa15aed44371
+pkgrel=1
+pkgdesc="Text shaping: puts letters together the way a script needs"
+url="https://harfbuzz.github.io"
+license="MIT"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc meson ninja)
+source=("https://github.com/harfbuzz/harfbuzz/releases/download/$pkgver/harfbuzz-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  meson setup build --prefix=/usr --libdir="${_lib#/usr/}" --buildtype=plain --wrap-mode=nodownload -Ddefault_library=shared -Dauto_features=disabled
+  meson compile -C build
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  DESTDIR="$pkgdir" meson install -C build
+}

@@ -1,0 +1,27 @@
+pkgname=patchelf
+pkgver=0.18.0
+_sum=1952b2a782ba576279c211ee942e341748fdb44997f704dd53def46cd055470b
+pkgrel=1
+pkgdesc="Changes which libraries a program looks for"
+url="https://github.com/NixOS/patchelf"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://github.com/NixOS/patchelf/releases/download/$pkgver/patchelf-$pkgver.tar.bz2")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  LDFLAGS="$LDFLAGS -static-libstdc++ -static-libgcc" ./configure --prefix=/usr
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/doc"
+}

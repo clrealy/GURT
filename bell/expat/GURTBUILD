@@ -1,0 +1,26 @@
+pkgname=expat
+pkgver=2.11.0
+_sum=61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa
+pkgrel=1
+pkgdesc="The XML parser library"
+url="https://libexpat.github.io"
+license="MIT"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://github.com/libexpat/libexpat/releases/download/R_${pkgver//./_}/expat-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-static --disable-dependency-tracking --without-docbook --without-examples --without-tests
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+}

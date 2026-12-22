@@ -1,0 +1,27 @@
+pkgname=libcap
+pkgver=2.78
+_sum=0d621e562fd932ccf67b9660fb018e468a683d7b827541df27813228c996bb11
+pkgrel=1
+pkgdesc="Capabilities: root's powers in small pieces (the library and its tools)"
+url="https://sites.google.com/site/fullycapable/"
+license="BSD-3-Clause OR GPL-2.0-only"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make perl)
+source=("https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+_opts=(prefix=/usr lib="${_lib#/usr/}" sbindir=/usr/bin RAISE_SETFCAP=no GOLANG=no PAM_CAP=no)
+
+build() {
+  cd "$pkgname-$pkgver"
+  make "${_opts[@]}" COPTS="$CFLAGS"
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make "${_opts[@]}" DESTDIR="$pkgdir" install
+  rm -f "$pkgdir$_lib"/*.a
+}

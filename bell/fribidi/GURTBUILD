@@ -1,0 +1,26 @@
+pkgname=fribidi
+pkgver=1.0.16
+_sum=1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c
+pkgrel=1
+pkgdesc="Right-to-left text (Arabic, Hebrew)"
+url="https://github.com/fribidi/fribidi"
+license="LGPL-2.1-or-later"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc meson ninja)
+source=("https://github.com/fribidi/fribidi/releases/download/v$pkgver/fribidi-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  meson setup build --prefix=/usr --libdir="${_lib#/usr/}" --buildtype=plain --wrap-mode=nodownload -Ddefault_library=shared -Ddocs=false -Dtests=false
+  meson compile -C build
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  DESTDIR="$pkgdir" meson install -C build
+}
