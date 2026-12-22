@@ -582,7 +582,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           printf 'NAME=NixOS\nID=nixos\n' > "$RUNNER_TEMP/os-release"; export NIXOS_OS_RELEASE="$RUNNER_TEMP/os-release"
           # a pretend AUR: one PKGBUILD in a local git repo (C, so it needs Arch's gcc in the Pond)
-          a="$RUNNER_TEMP/aur/quackhello"; mkdir -p "$a"
+          a="$RUNNER_TEMP/aur/quackhello.git"; mkdir -p "$a"
           cat > "$a/PKGBUILD" <<'EOF'
           pkgname=quackhello
           pkgver=1.0

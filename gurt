@@ -105,6 +105,7 @@ BELL=false; BELL_OS_RELEASE=${BELL_OS_RELEASE:-/etc/os-release}
 BELL_REPO=${BELL_REPO:-https://github.com/clrealy/GURT/releases/download/bell-repo}
 BELL_KEYRING=${BELL_KEYRING:-}   # empty: sys/release-key.gpg from Main GURT (GURT's release key)
 APT_MIRROR="${APT_MIRROR:-https://deb.debian.org/debian}"
+if [[ $BSD == freebsd ]]; then APT_SUITE="${APT_SUITE:-bookworm}"; fi   # its Linux layer has an older glibc (Rocky 9's 2.34): Debian 12's apps fit it
 APT_SUITE="${APT_SUITE:-stable}"     # several suites, the first that has a package wins; url|suite takes it from another mirror
 APT_KEY="${APT_KEY:-}"                # a keyring to check the apt mirror's signature with
 APT_COMPONENTS="${APT_COMPONENTS:-main contrib}"
@@ -1858,6 +1859,18 @@ bsd_lx_on() { # what → Linux packages from here on go to /compat/linux (or sto
   bsd_lx_ok || die "$1 is Linux programs, and $BSD_NAME can't run those 😈 build it from source instead: Main GURT recipes do (gurt install <name>), and so does $([[ $BSD == netbsd ]] && echo pkgsrc || echo "$BSD_NAME's ports tree")"
   LX_ROOT=${GURT_LX_ROOT:-/compat/linux}; NOBOX=true
   bsd_lx_ensure
+}
+lx_glibc_ok() { # what file.gurt → FreeBSD: stop when its programs want a newer glibc than the Linux layer has (they'd never start)
+  [[ -n $BSD && -n $LX_ROOT && -z $POND ]] && ! $FORCE || return 0
+  local t f have need libc=""
+  for f in "$R$LX_ROOT/usr/lib64/libc.so.6" "$R$LX_ROOT/lib64/libc.so.6"; do [[ -e $f ]] && { libc=$f; break; }; done
+  [[ -n $libc ]] || return 0
+  have=$(LC_ALL=C grep -aoE 'GNU C Library [^,]*version 2\.[0-9]+' "$libc" | grep -oE '2\.[0-9]+$' | sort -V | tail -n1 || true)
+  t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-elf.XXXXXX"); tar -xzf "$2" -C "$t" 2>/dev/null || true
+  need=$(find "$t" -type f -print0 | while IFS= read -r -d '' f; do is_elf "$f" && LC_ALL=C grep -aoE 'GLIBC_2\.[0-9]+' "$f"; done | sed 's/GLIBC_//' | sort -Vu | tail -n1 || true)
+  rm -rf "$t"
+  [[ -n $have && -n $need && $have != "$need" && $(printf '%s\n' "$have" "$need" | sort -V | tail -n1) == "$need" ]] || return 0
+  die "$1 needs glibc $need, and $BSD_NAME's Linux layer has $have, so it wouldn't start 😈 look for it in $BSD_NAME's own packages (gurt install <name>) or an older release's (apt/ takes Debian 12's here)"
 }
 bsd_lx_ensure() { # FreeBSD's Linux layer: on, with a Linux userland in /compat/linux
   $LX_DONE && return 0
@@ -4440,6 +4453,7 @@ foreign_install() { # src name reason
   if [[ -n $PIN_FILE ]]; then repack_file "$src" "$name" "$ver" "$PIN_FILE" "$deps" "$desc" "$prov"
   else repack_foreign "$src" "$name" "$ver" "$path" "$sum" "$deps" "$desc" "$prov"; fi
   local built=$BUILT_PKG
+  lx_glibc_ok "$src/$name" "$built"
   if [[ $src == apk ]] && [[ -z $POND ]] && ! host_musl && ! $FORCE && gurt_has_elf "$built"; then
     die "apk/$name's programs are built for musl (Alpine's C library) and won't run on your glibc system 💀 look for it in apt/ dnf/ pacman/ or xbps/ instead (--force if you know better)"
   fi
@@ -4642,6 +4656,7 @@ pkgfile_install() { # file-or-url reason
   VISITED[$key]=1
   repack_file file "$name" "$ver" "$f" "$deps" "$desc" "$prov"
   local built=$BUILT_PKG
+  lx_glibc_ok "${f##*/}" "$built"
   if tar -xzf "$built" -O .FILES 2>/dev/null | grep -qE "$SYSFILE_RE"; then
     warn "$name ships system services/hooks — installing them for real like you asked (no box). if it acts up: gurt remove $name"
   fi

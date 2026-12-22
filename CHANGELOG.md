@@ -9,6 +9,7 @@
 - Fixed: `sys/` sources signed by several people were refused when gurt only knew one of them. Someone the recipe trusts has to have signed it, nothing in there may be bad or revoked, and a stranger's extra signature doesn't matter.
 - Fixed: 1.6.0's release had no files to download, because GitHub retired the macOS version its Mac build ran on. It builds on macOS 15 now, and the release workflow can be run again for a tag that already exists.
 - Fixed: GURT's own bash, coreutils and util-linux needed libraries of the Ubuntu machine that built them (bash didn't start on Bell or in a GURT Pond). They need nothing but GURT's C library now, and CI doesn't release a base package that needs more.
+- FreeBSD: `apt/` apps come from Debian 12 there, whose apps fit its Linux layer's older glibc. An app that needs a newer one is refused with the reason, instead of going in and never starting.
 - Fixed: with Python 3.14, every `pip/` app put Python's `𝜋thon` command on your PATH, and removing the app left it there.
 - Fixed: gurt didn't start on FreeBSD (GNU's stat has another name there), and `pip/` on NetBSD couldn't find python3.
 - Fixed: Fedora Ponds broke halfway: two of Fedora's base packages (one with files even their owner can't read, one that is nothing but dependencies) and its language files, which ran into a stand-in gurt keeps there. A Pond gets the small language package now, not every language.
