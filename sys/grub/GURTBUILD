@@ -13,7 +13,7 @@ maintainer="clrealy"
 category="system"
 arch=(x86_64 aarch64)
 depends=(sys/glibc)
-makedepends=(cc make bison flex gettext python3 freetype)
+makedepends=(cc make bison flex gawk gettext python3 freetype)
 validpgpkeys=(BE5C23209ACDDACEB20DB0A28C8189F1988C2166)   # Daniel Kiper
 source=("https://ftp.gnu.org/gnu/grub/grub-$pkgver.tar.xz"
         "https://ftp.gnu.org/gnu/grub/grub-$pkgver.tar.xz.sig")
@@ -29,6 +29,8 @@ prepare() {
 
 build() {
   local p
+  # the tarball's ready-made copy keeps make from writing one in the build folder, which is where it looks for it
+  rm -f "$srcdir/grub-$pkgver/grub-core/extra_deps.lst"
   for p in $(_platforms); do
     mkdir -p "$srcdir/build-$p" && cd "$srcdir/build-$p"
     "$srcdir/grub-$pkgver/configure" --prefix=/usr --sysconfdir=/etc --sbindir=/usr/sbin --libdir=/usr/lib \

@@ -21,7 +21,7 @@ sha256sums=("$_sum")
 
 build() {
   meson setup build "systemd-$pkgver" --prefix=/usr --libdir="lib/$CARCH-linux-gnu" --sysconfdir=/etc --localstatedir=/var \
-    --buildtype=release -Dmode=release -Dtests=false -Dinstall-tests=false -Dman=disabled
+    --buildtype=release -Dmode=release -Dtests=false -Dinstall-tests=false -Dman=disabled -Dukify=disabled
   meson compile -C build
 }
 

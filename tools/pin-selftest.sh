@@ -75,9 +75,9 @@ P
   git -C "$g" add -A; git -C "$g" commit -qm "$v"
 done
 mkdir -p "$t/aur"; git clone -q --bare "$g" "$t/aur/pinme.git"
-AUR_URL="file://$t/aur" "$gurt" -y --no-box install aur/pinme --version 1.0 > "$t/out/u1" 2>&1 || { cat "$t/out/u1"; fail "aur/pinme --version 1.0 failed"; }
+AUR_URL="file://$t/aur" "$gurt" -y --no-box --nodeps install aur/pinme --version 1.0 > "$t/out/u1" 2>&1 || { cat "$t/out/u1"; fail "aur/pinme --version 1.0 failed"; }
 [[ $(cat "$root/usr/share/pinme/version") == 1.0 && -f $db/aur:pinme/held ]] || { cat "$t/out/u1"; fail "aur/pinme isn't 1.0, held"; }
-if AUR_URL="file://$t/aur" "$gurt" -y --no-box install aur/pinme --version 3.0 > "$t/out/u2" 2>&1; then fail "aur/pinme 3.0 (never existed) installed"; fi
+if AUR_URL="file://$t/aur" "$gurt" -y --no-box --nodeps install aur/pinme --version 3.0 > "$t/out/u2" 2>&1; then fail "aur/pinme 3.0 (never existed) installed"; fi
 grep -q 'was never 3.0' "$t/out/u2" || { cat "$t/out/u2"; fail "no 'aur/pinme was never 3.0'"; }
 
 # ── the ones whose own list only has the newest: gurt goes where the version lives ──
