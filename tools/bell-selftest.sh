@@ -148,5 +148,25 @@ command -v script >/dev/null || { echo "bell-selftest: no script(1), skipping de
 printf 'y\n' | script -qefc "\"$gurt\" -y de remove kde" /dev/null > "$t/out/rm" 2>&1 || { cat "$t/out/rm"; fail "gurt de remove kde failed"; }
 [[ ! -d $db/bell:plasma-desktop && ! -f $root/usr/share/xsessions/plasma.desktop ]] || { cat "$t/out/rm"; fail "the desktop is still there"; }
 [[ $(cat "$root/usr/lib/libbellbase.so.1") == base ]] || fail "removing the desktop touched Bell's base"
+# ── the same repo on any other distro: a GURT Pond, its base from sys/ (GURT's own C library, bash, coreutils) ──
+o=$t/other; sysr=$t/sysrel; mkdir -p "$o/bin" "$o/root" "$t/gurtrepo/sys"
+printf '#!/bin/sh\nexit 0\n' > "$o/bin/bwrap"; chmod +x "$o/bin/bwrap"
+for n in glibc bash coreutils; do
+  d=$t/gurtrepo/sys/$n; mkdir -p "$d"; echo "$n by GURT" > "$d/f"; w=usr/bin/$n; [[ $n == glibc ]] && w=usr/lib/libc.so.6
+  printf 'pkgname=%s\npkgver=9\npkgrel=1\npkgdesc="test %s"\narch=(x86_64 aarch64)\nurl=x\nlicense=(MIT)\ncore=yes\n%s\nsource=(f)\nsha256sums=(%s)\npackage() { install -Dm755 f "$pkgdir/%s"; }\n' \
+    "$n" "$n" "$([[ $n == glibc ]] && echo "sys_kind=libc" || echo "depends=(sys/glibc)")" "$(sha256sum "$d/f" | cut -d' ' -f1)" "$w" > "$d/GURTBUILD"
+  mkdir -p "$sysr/sys-$n-9-1"; GURT_ROOT='' GURT_ALLOW_ROOT=1 GURT_SRC=sys "$gurt" build "$d" "$sysr/sys-$n-9-1" > "$t/build.log" 2>&1 || { cat "$t/build.log"; fail "couldn't build the test sys/$n"; }
+  gpg --batch --quiet --detach-sign "$sysr/sys-$n-9-1/$n-9-1-$arch.gurt"
+done
+lists; cp "$t/key.gpg" "$t/gurtrepo/sys/release-key.gpg"
+other() { BELL_OS_RELEASE=/dev/null GURT_PM=apt GURT_ROOT="$o/root" GURT_CACHE="$o/cache" GURT_SYS_URL="file://$sysr" PATH="$o/bin:$PATH" "$gurt" -y "$@"; }
+other install bell/konsole > "$t/out/other" 2>&1 || { cat "$t/out/other"; fail "bell/konsole didn't install on another distro"; }
+pd=$o/root/var/lib/pond/bell
+for k in sys:glibc sys:bash sys:coreutils bell:konsole; do [[ -d $pd/var/lib/gurt/local/$k ]] || { cat "$t/out/other"; fail "$k isn't in the GURT Pond"; }; done
+[[ $(cat "$pd/usr/lib/libc.so.6") == "glibc by GURT" && ! -e $o/root/usr/lib/libc.so.6 && ! -e $o/root/usr/bin/konsole ]] || fail "GURT's packages landed on the system instead of in their Pond"
+[[ -x $o/root/usr/local/bin/konsole ]] || fail "no command for bell/konsole on the system"
+echo junk >> "$sysr/sys-glibc-9-1/glibc-9-1-$arch.gurt"
+if GURT_POND_DIR="$t/pond3" other install bell/dolphin > "$t/out/badsys" 2>&1; then fail "a base that isn't signed by GURT's key went into the Pond"; fi
+[[ ! -e $t/pond3/bell/.seeded ]] || fail "a Pond without its base counts as ready"
 rm -rf "${t:?}"
 echo "Bell: its own GURT-hosted repo (signed lists, checked packages), gurt de install kde, never over Bell's base ✅"

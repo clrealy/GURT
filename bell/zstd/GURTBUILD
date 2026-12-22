@@ -1,0 +1,26 @@
+pkgname=zstd
+pkgver=1.5.7
+_sum=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+pkgrel=1
+pkgdesc="Zstandard compression: the library and zstd"
+url="https://facebook.github.io/zstd/"
+license="BSD-3-Clause OR GPL-2.0-only"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc zlib xz lz4)
+makedepends=(cc make)
+source=("https://github.com/facebook/zstd/releases/download/v$pkgver/zstd-$pkgver.tar.gz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  make PREFIX=/usr LIBDIR="$_lib" lib-mt zstd-release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make -C lib PREFIX=/usr LIBDIR="$_lib" DESTDIR="$pkgdir" install-shared install-pc install-includes
+  make -C programs PREFIX=/usr DESTDIR="$pkgdir" install
+}

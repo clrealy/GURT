@@ -1,0 +1,26 @@
+pkgname=libffi
+pkgver=3.8.3
+_sum=ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2
+pkgrel=1
+pkgdesc="Calls between languages at run time (Python, GObject, …)"
+url="https://sourceware.org/libffi/"
+license="MIT"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://github.com/libffi/libffi/releases/download/v$pkgver/libffi-$pkgver.tar.gz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-static --disable-dependency-tracking --disable-docs --disable-exec-static-tramp --disable-multi-os-directory
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+}

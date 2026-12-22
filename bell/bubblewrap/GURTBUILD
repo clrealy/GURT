@@ -1,0 +1,26 @@
+pkgname=bubblewrap
+pkgver=0.13.1
+_sum=0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d
+pkgrel=1
+pkgdesc="The sandbox tool Flatpak and gurt's Ponds run on"
+url="https://github.com/containers/bubblewrap"
+license="LGPL-2.0-or-later"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc libcap)
+makedepends=(cc meson ninja)
+source=("https://github.com/containers/bubblewrap/releases/download/v$pkgver/bubblewrap-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  meson setup build --prefix=/usr --libdir="${_lib#/usr/}" --buildtype=plain --wrap-mode=nodownload -Ddefault_library=shared -Dman=disabled -Dtests=false -Dselinux=disabled
+  meson compile -C build
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  DESTDIR="$pkgdir" meson install -C build
+}

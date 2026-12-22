@@ -1,0 +1,26 @@
+pkgname=xz
+pkgver=5.8.4
+_sum=0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9
+pkgrel=1
+pkgdesc="xz / LZMA compression: liblzma and the xz tools"
+url="https://tukaani.org/xz/"
+license="0BSD AND LGPL-2.1-or-later"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://github.com/tukaani-project/xz/releases/download/v$pkgver/xz-$pkgver.tar.gz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-static --disable-dependency-tracking --disable-doc
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+}

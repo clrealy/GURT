@@ -383,7 +383,26 @@ Bell is its own distro, and gurt is its package manager. Its base is GURT's `sys
 - **Other distros' apps** (`apt/…`, `dnf/…`, `aur/…`, a .deb or .rpm) go straight onto Bell, like on any distro: each library they need comes from Bell's repo when it has it (Debian's `libfoo1`, Fedora's `foo-libs` → Bell's `foo`), and only what Bell's repo doesn't have yet comes from the app's own distro. Want one kept apart anyway? `--pond` puts it in a [Pond](#pond--a-little-linux-for-other-distros-apps).
 - **Desktops:** `gurt de install kde` installs Plasma from Bell's repo (`plasma-desktop konsole dolphin`), then sets it up: login-screen users, sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers one and turns it on. `gurt de remove kde` takes it back out. More desktops land as Bell's repo grows.
 - **Bell's base is safe:** every file on disk that no gurt package put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
+- **On other distros too:** `gurt install bell/jq` puts it in the GURT Pond, a little Linux made only of what GURT hosts (its own C library, bash and coreutils from `sys/`). Recipes are in [`bell/`](bell/), built in dependency order with `tools/bell-build.sh <out dir>`, which fails any package that needs a library GURT doesn't host.
 - Another mirror of Bell's repo: `BELL_REPO=https://…` in `/etc/gurt.conf` (it's still checked against GURT's key).
+
+### Standalone 🧱: gurt without your package manager
+
+```sh
+gurt standalone on            # or: on fedora / arch / opensuse (whose tools gurt uses for itself, Debian's by default)
+gurt install apt/gimp dnf/htop pip/black
+gurt standalone off
+```
+
+gurt is its own package manager then: apt, dnf, pacman & co. on your computer are never asked for anything. It reads the distros' package lists, works out the dependencies and unpacks everything itself, into [Ponds](#pond--a-little-linux-for-other-distros-apps), glibc included. No system files change, and it works the same on every distro.
+
+- **No package manager at all?** It turns on by itself. What has to be there: bash, coreutils, sed, grep, awk, find, tar, gzip, xz (GNU's) and curl or wget.
+- **gurt's own tools** (bubblewrap, zstd, gpgv …) come from the Pond too.
+- **Building from source:** a Main GURT recipe that needs a compiler or libraries you don't have gets them, and is built and kept in the Pond. Same for pip/ npm/ cargo/ with no python, node or rust here.
+- **Flathub apps** need flatpak. When it isn't there, gurt installs Debian's package of the same name, if it has one.
+- **Not in standalone:** `obs/` (it adds a repo to your package manager), and `gurt de install`, because a desktop is part of your system and comes from its package manager.
+- `gurt upgrade` updates what gurt installed. Your system's own updates: `gurt sysup`.
+- It takes more disk: the libraries are a second copy (about 100 MB to start with).
 
 ### Pond 🦆: a little Linux for other distros' apps
 

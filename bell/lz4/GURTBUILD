@@ -1,0 +1,25 @@
+pkgname=lz4
+pkgver=1.10.0
+_sum=537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b
+pkgrel=1
+pkgdesc="LZ4, very fast compression: the library and lz4"
+url="https://lz4.org"
+license="BSD-2-Clause AND GPL-2.0-or-later"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://github.com/lz4/lz4/releases/download/v$pkgver/lz4-$pkgver.tar.gz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  make PREFIX=/usr BUILD_STATIC=no
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make PREFIX=/usr libdir="$_lib" BUILD_STATIC=no DESTDIR="$pkgdir" install
+}

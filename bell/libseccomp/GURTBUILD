@@ -1,0 +1,26 @@
+pkgname=libseccomp
+pkgver=2.6.2
+_sum=6b845d352c6d7887d8d134c43d86850d40f5dcee11ad1675c18197ae4d869d42
+pkgrel=1
+pkgdesc="System call filters, for sandboxes"
+url="https://github.com/seccomp/libseccomp"
+license="LGPL-2.1-only"
+maintainer="clrealy"
+category="libraries"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make gperf)
+source=("https://github.com/seccomp/libseccomp/releases/download/v$pkgver/libseccomp-$pkgver.tar.gz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-static --disable-dependency-tracking --disable-python
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+}
