@@ -10883,7 +10883,7 @@ mac_vm_ensure() {
     ${GRAPE_VM_YES:-false} || ask_really "that one only exists for Linux. set up a Linux VM for apps like it? (Lima running Debian: a few GB, starts when gurt needs it)" || die "no Linux VM, no Linux apps"
     command -v limactl >/dev/null || { msg "getting Lima from $(mac_pm_name)"; mac_get lima || die "$(mac_pm_name) couldn't install Lima"; }
     msg "creating gurt's Linux VM (Debian, first time takes a few minutes)"
-    limactl start --name="$MAC_VM" --tty=false template://debian || die "Lima couldn't create the VM"
+    limactl start --name="$MAC_VM" --tty=false --containerd=none template://debian || die "Lima couldn't create the VM"
     st=Running
   fi
   if [[ $st != Running ]]; then msg "starting gurt's Linux VM"; limactl start --tty=false "$MAC_VM" >/dev/null || die "Lima couldn't start the VM"; fi
@@ -11378,7 +11378,11 @@ grape_run() { # app [files…] → its windows on your Mac
   mkdir -p "$GRAPE_STATE/logs"; log="$GRAPE_STATE/logs/$id.log"
   local files=() f; for f; do [[ -e $f ]] && f=$(readlink -f "$f"); files+=("$f"); done   # your home is the same path in the VM
   msg "🍇 opening $(cut -f2 <<<"$row")"
-  DISPLAY=$(grape_display) nohup limactl shell --workdir "$HOME" "$MAC_VM" bash -c "eval \"\$(echo $(grape_b64 <<<"$GRAPE_VM_RUN") | base64 -d)\"" grape "$id" "${files[@]}" > "$log" 2>&1 &
+  # its own ssh connection: Lima's shared one only forwards windows when XQuartz was there before the VM started
+  # (and a shared connection takes the DISPLAY it was made with). $SSH is what limactl runs for ssh
+  local ssh="ssh -o ControlMaster=no -o ControlPath=none"
+  [[ -x /opt/X11/bin/xauth ]] && ssh+=" -o XAuthLocation=/opt/X11/bin/xauth"
+  SSH=$ssh DISPLAY=$(grape_display) nohup limactl shell --workdir "$HOME" "$MAC_VM" bash -c "eval \"\$(echo $(grape_b64 <<<"$GRAPE_VM_RUN") | base64 -d)\"" grape "$id" "${files[@]}" > "$log" 2>&1 &
   disown
   return 0
 }

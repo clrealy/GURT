@@ -314,10 +314,11 @@ jobs:
           . ~/genv
           gurt -y grape install apt/galculator </dev/null
           gurt grape apps | tee a.txt; grep -qi galculator a.txt; ls ~/Applications/Grape
-          gurt grape run galculator
-          ok=; for i in $(seq 30); do sleep 4; DISPLAY=:0 /opt/X11/bin/xwininfo -root -tree > w.txt 2>&1 || true; if grep -qi galculator w.txt; then ok=1; break; fi; done
-          grep -i galculator w.txt || true; screencapture -x "$GITHUB_WORKSPACE/grape-intel.png" || true
-          [ -n "$ok" ] || { echo "::error::no window"; cat w.txt; cat ~/.local/share/gurt/grape/logs/*; exit 1; }
+          win() { local i; for i in $(seq 30); do sleep 3; DISPLAY=:0 /opt/X11/bin/xwininfo -root -tree > w.txt 2>&1 || true; if grep -i '"galculator"' w.txt; then return 0; fi; done; echo "::error::no window: $1"; cat w.txt ~/.local/share/gurt/grape/logs/*; return 1; }
+          gurt grape run galculator; win "gurt grape run"
+          screencapture -x "$GITHUB_WORKSPACE/grape-intel.png" || true
+          limactl shell gurt pkill galculator; sleep 5; if DISPLAY=:0 /opt/X11/bin/xwininfo -root -tree | grep -i '"galculator"'; then echo "::error::it's still open"; exit 1; fi
+          open ~/Applications/Grape/Galculator.app; win "its Mac app"
           gurt -y grape remove apt/galculator </dev/null; gurt grape apps | tee a.txt; ! grep -qi galculator a.txt
           gurt grape stop
       - uses: actions/upload-artifact@v4
