@@ -1,6 +1,6 @@
 # Way better shell history you can search and sync
 pkgname=atuin
-pkgver=18.23.0
+pkgver=18.29.0
 pkgrel=1
 pkgdesc="Way better shell history you can search and sync"
 url="https://github.com/atuinsh/atuin"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binaries
 source_x86_64=("https://github.com/atuinsh/atuin/releases/download/$_tag/atuin-x86_64-unknown-linux-musl.tar.gz")
 source_aarch64=("https://github.com/atuinsh/atuin/releases/download/$_tag/atuin-aarch64-unknown-linux-musl.tar.gz")
-sha256sums_x86_64=(d1b40dd6e7cd3d823867ffe22b39a025bc420f7875926ae9ca974155378da14d)
-sha256sums_aarch64=(faf91adc71e6b661b21ed4f486babbd7af9d17363d4276da4a0251f83c72498d)
+sha256sums_x86_64=('69b19c4b4eed11dcea413d1b43364cb0b31b649b9fc82ebd16d55b1f7e03eb74')
+sha256sums_aarch64=('1bd68ef35b39188d004664b5a66227f7fe2c73b599fdf5b4dfca0589fccd7b3c')
 
 package() {
   install -Dm755 "$(find . -type f -name atuin -perm -u+x | head -n1)" "$pkgdir$prefix/bin/atuin"

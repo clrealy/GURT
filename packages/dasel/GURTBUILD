@@ -1,6 +1,6 @@
 # Query and edit JSON, YAML, TOML and XML with one tool
 pkgname=dasel
-pkgver=3.11.2
+pkgver=3.12.1
 pkgrel=1
 pkgdesc="Query and edit JSON, YAML, TOML and XML with one tool"
 url="https://github.com/TomWright/dasel"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("dasel::https://github.com/TomWright/dasel/releases/download/${_tag}/dasel_linux_amd64")
 source_aarch64=("dasel::https://github.com/TomWright/dasel/releases/download/${_tag}/dasel_linux_arm64")
-sha256sums_x86_64=(5006ee3a4239ab6a3edb1bf5c932874d814f7c276117ca677352697a4f547799)
-sha256sums_aarch64=(df33920a792cd8ee5573cec3632a710cd2178d7bc4fc3892c6be78f35e7cbcc6)
+sha256sums_x86_64=('faa0c23edcd91c400a9ce401a0b2ab0840a969b0c287fef6a79db498e0724001')
+sha256sums_aarch64=('8cbbb6f6c97f616c7ad5032aa12e355daa82a1e9de2ee505f76fa48e10c26549')
 
 package() {
   install -Dm755 dasel "$pkgdir$prefix/bin/dasel"
