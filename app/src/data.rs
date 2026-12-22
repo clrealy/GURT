@@ -920,12 +920,12 @@ pub fn doctor() -> Doctor {
     let distro = if d.is_empty() { "Windows (WSL isn't set up yet)".to_string() } else { format!("Windows + {d} in WSL") };
     Doctor { distro, pm: p.get("pm").cloned().unwrap_or_else(|| "?".into()), wsl: true, cros: false, sudo: true, root: "sudo".into(), missing: vec![], notify: false }
 }
-// macOS: Homebrew is all gurt needs; sudo is there, and Homebrew asks for it itself when an app's installer wants it
+// macOS: Homebrew (MacPorts on an Intel Mac) is all gurt needs; sudo is there, and Homebrew asks for it itself when an app's installer wants it
 #[cfg(target_os = "macos")]
 pub fn doctor() -> Doctor {
     let p = paths();
     let v = Command::new("sw_vers").arg("-productVersion").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-    let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].iter().any(|b| Path::new(b).exists());
+    let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew", "/opt/local/bin/port"].iter().any(|b| Path::new(b).exists());
     Doctor {
         distro: format!("macOS {v}").trim().to_string(),
         pm: p.get("pm").cloned().unwrap_or_else(|| "brew".into()),
@@ -933,7 +933,7 @@ pub fn doctor() -> Doctor {
         cros: false,
         sudo: true,
         root: "sudo".into(),
-        missing: if brew { vec![] } else { vec!["Homebrew".into()] },
+        missing: if brew { vec![] } else { vec![if cfg!(target_arch = "x86_64") { "MacPorts" } else { "Homebrew" }.into()] },
         notify: false,
     }
 }

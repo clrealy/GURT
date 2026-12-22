@@ -368,7 +368,11 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
                 para(ui, "on Windows your apps live in WSL (Linux inside Windows), and their windows open right on your desktop. no WSL yet? GURT sets it up with the first app (Windows asks for admin once, and might want a reboot).");
             }
             if app.st.mac {
-                para(ui, "Mac apps come from Homebrew (apps first, then command-line tools), and from the Mac App Store when a recipe names one. Apps that only exist for Linux go in a Linux VM: gurt sets it up the first time you ask for one, in Terminal.");
+                para(ui, if app.st.pm == "port" {
+                    "this is an Intel Mac, which Homebrew doesn't do anymore: Mac apps come straight from their makers (checked against Homebrew's public list), command-line tools from MacPorts, and the Mac App Store when a recipe names one. Apps that only exist for Linux go in a Linux VM: gurt sets it up the first time you ask for one, in Terminal."
+                } else {
+                    "Mac apps come from Homebrew (apps first, then command-line tools), and from the Mac App Store when a recipe names one. Apps that only exist for Linux go in a Linux VM: gurt sets it up the first time you ask for one, in Terminal."
+                });
                 return;
             }
             let pm = app.wiz.as_ref().unwrap().doc.as_ref().map(|d| format!(" ({})", d.pm)).unwrap_or_default();
@@ -494,7 +498,7 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
                 return;
             }
             if app.st.mac {
-                para(ui, "nothing extra on a Mac: Homebrew is ready as it is.");
+                para(ui, if app.st.pm == "port" { "nothing extra on a Mac: MacPorts is ready as it is." } else { "nothing extra on a Mac: Homebrew is ready as it is." });
                 return;
             }
             para(ui, "a couple more things.");

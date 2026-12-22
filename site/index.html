@@ -432,7 +432,7 @@ footer.site .cicada{color:#e7e7ea}
       <details class="pick" id="pick-mac">
         <summary class="pickhead"><div><h2 id="pm-h">GURT for macOS</h2><small>Apple Silicon and Intel, macOS 11+</small></div><span class="mine" hidden>your system</span></summary>
         <p><code>gurt install firefox</code> gets the Mac app from Homebrew (apps first, then command-line tools), or the Mac App Store when a recipe names one. Apps that only exist for Linux go to <b>Grape</b>, which builds them from source as real Mac apps from their Flathub recipe: their own icon in Launchpad, Mac windows, no VM. Apps that can't be native (KDE, Electron) run in a Linux VM. You get a <code>gurt</code> command, GURT's app and Grape in your Applications folder, no sudo.</p>
-        <p>Double-click the installer (macOS asks for your password once). GURT's command still needs <a href="https://brew.sh">Homebrew</a>, so get that first.</p>
+        <p>Double-click the installer (macOS asks for your password once). GURT's command still needs <a href="https://brew.sh">Homebrew</a>, so get that first. <b>Intel Mac?</b> Homebrew doesn't do those anymore: use the Terminal command below, it sets up MacPorts for you, and Mac apps come straight from their makers.</p>
         <div class="dlbtns" id="dl-mac"></div>
         <p>Or in Terminal:</p>
         <pre class="crosinst mono">curl -fsSL https://gurtproject.org/install.sh | sh</pre>

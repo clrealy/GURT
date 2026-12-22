@@ -16,7 +16,7 @@ jobs:
           # not the runner's 0.9: its dataflow pass can't be turned off, needs 13GB+ on gurt and takes the runner down
           pipx install -q shellcheck-py==0.11.0.1
           export PATH="$(pipx environment --value PIPX_BIN_DIR):$PATH"; shellcheck --version | sed -n 2p
-          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/sys-needs.sh
+          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/mac-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/sys-needs.sh
       - name: BSD, pretend FreeBSD + OpenBSD (Linux packages go into /compat/linux, refused where there's no Linux layer)
         run: tools/bsd-selftest.sh "$PWD/gurt"
       - name: gpm links, good ones parse and odd ones are refused (nothing gets installed)
@@ -35,6 +35,8 @@ jobs:
         run: tools/obs-nur-selftest.sh "$PWD/gurt"
       - name: install --version (pretend Arch Archive, snapshot.debian.org and AUR)
         run: tools/pin-selftest.sh "$PWD/gurt"
+      - name: an Intel Mac, pretend (MacPorts, apps straight from their makers)
+        run: tools/mac-selftest.sh "$PWD/gurt"
       - name: standalone (a pretend Debian, every package manager on PATH is a trap)
         run: tools/standalone-selftest.sh "$PWD/gurt"
       - name: bump bot (a pretend GitHub API, real downloads)
@@ -233,6 +235,55 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: gurt-app-windows-screenshot, path: gurt-app-windows.png, if-no-files-found: ignore }
+
+  # 🍎 an Intel Mac on Sequoia, like people have at home: no Homebrew (its installer refuses Intel), install.sh sets up
+  # MacPorts, gurt gets a tool from it and real apps from their makers, and the release's GURT.app opens (its Intel half)
+  macos-intel:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: the runner's Homebrew out of the way
+        run: sudo mv /usr/local/bin/brew /usr/local/bin/brew.away; uname -m; sw_vers
+      - name: install.sh (MacPorts, then gurt)
+        run: |
+          git config --global --add safe.directory '*'
+          env -i HOME="$HOME" USER="$USER" TERM=dumb GURT_WIZARD=0 GURT_REPO_URL="file://$PWD" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh install.sh
+      - name: gurt on it
+        run: |
+          cat > try.sh <<'EOF'
+          set -ex
+          export GURT_PLAIN=1 GURT_NO_WIZARD=1 GURT_REPO_DIR="$PWD"
+          cd "$HOME"
+          gurt version
+          gurt __paths | tee paths.txt; grep -qx 'mac=yes' paths.txt; grep -qx 'pm=port' paths.txt
+          gurt info jq | tee i.txt; grep -q '^MacPorts ' i.txt
+          gurt -y install port/tree; tree --version
+          gurt search rectangle | tee s.txt; grep -q '^cask/rectangle' s.txt
+          # an app in a .dmg, one in a .zip, and one with a .pkg
+          gurt -y install rectangle; test -x /Applications/Rectangle.app/Contents/MacOS/Rectangle; codesign --verify --deep /Applications/Rectangle.app
+          gurt -y install cask/iterm2; test -x /Applications/iTerm.app/Contents/MacOS/iTerm2
+          gurt -y install cask/xquartz; test -d /Applications/Utilities/XQuartz.app
+          gurt list | tee l.txt; grep -q '^cask/rectangle' l.txt; grep -q '^port/tree' l.txt
+          gurt update
+          gurt -y remove rectangle; test ! -e /Applications/Rectangle.app
+          gurt -y remove cask/iterm2; test ! -e /Applications/iTerm.app
+          gurt -y remove cask/xquartz; test ! -e /Applications/Utilities/XQuartz.app
+          gurt -y remove port/tree; ! /opt/local/bin/port -q installed tree | grep active
+          EOF
+          env -i HOME="$HOME" USER="$USER" TERM=dumb PATH=/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin /bin/bash try.sh
+      - name: GURT's app opens on an Intel Mac (the release's, from install.sh)
+        run: |
+          mkdir -p ~/.config/gurt && echo '{"wizard":"done"}' > ~/.config/gurt/gui.json
+          app=~/Applications/GURT.app/Contents/MacOS/gurt-app; lipo -archs "$app"
+          GURT_APP_SILENT=1 "$app" --gurt /usr/local/bin/gurt --size 1280x800 & P=$!
+          sleep 25; screencapture -x gurt-app-intel-mac.png || echo "::warning::no screenshot"
+          kill -0 $P || { echo "::error::GURT's app quit by itself on an Intel Mac"; exit 1; }
+          kill $P; echo "GURT's app ran on an Intel Mac ✅"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gurt-macos-intel, path: gurt-app-intel-mac.png, if-no-files-found: ignore }
 
   # 🍎 gurt on a real Mac: Homebrew installs + removes (and macOS's own bash 3.2 handing over to Homebrew's), then
   # GURT's app for Apple Silicon + Intel, opened and screenshotted
