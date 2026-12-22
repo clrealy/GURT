@@ -2038,6 +2038,7 @@ install_file() { # file.gurt [reason]
   while IFS= read -r rel; do
     [[ -e $R/$rel || -L $R/$rel ]] || continue
     [[ -f $dbd/files ]] && grep -qxF "$rel" "$dbd/files" && continue
+    [[ -n $POND && $rel == usr/lib/locale/locale-archive && ! -s $R/$rel ]] && continue   # pond_init's empty stand-in
     if [[ -L $R/$rel ]]; then   # the same link that's already there (merged /usr: bin → usr/bin) isn't a conflict
       [[ -n $links ]] || links=$(tar -tvzf "$f" 2>/dev/null | sed -n 's|^l.* \(\./\)\{0,1\}\([^ ]*\) -> \(.*\)$|\2\t\3|p'; echo .)
       grep -qxF "$rel"$'\t'"$(readlink "$R/$rel")" <<<"$links" && continue
@@ -4203,6 +4204,7 @@ foreign_dep() { # src dep
   dep=${dep%%[<>=]*}
   [[ -z $dep ]] && return 0
   [[ $dep == /usr/bin/sh ]] && dep=/bin/sh   # (Fedora 44 says it both ways, bash provides this one)
+  [[ -n $POND && $dep == glibc-langpack ]] && dep=glibc-minimal-langpack   # any one will do: not every language there is
   if [[ $dep =~ $OSPART_RE || $dep =~ $PMLIB_RE || $dep =~ $SYSTOOL_RE ]] && ! host_has "$dep" &&
      ! { [[ -n $POND ]] && [[ $dep =~ $CORE_LIB_RE || $dep == lib* || $dep == *-libs ]]; }; then   # a Pond needs libsystemd & co
     warn "not pulling $dep from $src — it's system plumbing (if this app needs it, try: gurt install --box $src/<app>)"; return 0
@@ -4245,6 +4247,8 @@ foreign_dep() { # src dep
       elif prov=$(idx_provider "$src" "$dep") && [[ -n $prov ]]; then
         host_has "$prov" || is_installed "$(pkey "$src" "$prov")" && return 0
         msg2 "pulling $prov from $src (provides $dep)"; foreign_install "$src" "$prov" dep
+      elif [[ $dep == /usr/bin/* && -n $(idx_lookup "$src" "${dep##*/}") ]]; then   # a program by its path: the package called that
+        foreign_dep "$src" "${dep##*/}"
       else
         warn "couldn't find dep '$dep' anywhere — skipping it, stuff might break"
       fi ;;
