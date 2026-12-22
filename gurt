@@ -10764,6 +10764,8 @@ cask_get() { awk -F'\t' -v k="$2" '$1 == k { print $2; exit }' <<<"$1"; }   # da
 cask_open() { # file folder → what's in it (a .dmg, .zip, tarball or .pkg, told apart by its first bytes: links often have no name)
   local f=$1 to=$2 m
   m=$(head -c 6 "$f" | od -An -tx1 | tr -d ' ')
+  # (a disk image ends in "koly" + 508 bytes, and can start like a bzip2 or xz file: that's how they're packed inside)
+  [[ $(tail -c 512 "$f" | head -c 4 | od -An -tx1 | tr -d ' ') == 6b6f6c79 ]] && m=dmg
   case $m in
     504b*)          ditto -x -k "$f" "$to" ;;
     78617221*)      cp "$f" "$to/installer.pkg" ;;                       # xar!
@@ -10936,14 +10938,16 @@ mac_pkg_remove() { # id → every file it installed, then macOS forgets it
   mac_pkg_forget "$ids"
 }
 mac_pkg_forget() { # package ids → every file macOS's installer put in for them, gone
-  local p vol rel pre f
+  local p vol rel pre f dirs
   for p in $1; do
     vol=$(pkgutil --pkg-info "$p" 2>/dev/null | sed -n 's/^volume: //p'); vol=${vol:-/}
     rel=$(pkgutil --pkg-info "$p" 2>/dev/null | sed -n 's/^location: //p')
     # (all of them at once: XQuartz has thousands, and a sudo for each took forever)
     pre="${vol%/}/${rel:+$rel/}"
-    pkgutil --only-files --files "$p" 2>/dev/null | while IFS= read -r f; do [[ -n $f ]] && printf '%s%s\0' "$pre" "$f"; done | asroot xargs -0 rm -f --
-    pkgutil --only-dirs --files "$p" 2>/dev/null | sort -r | while IFS= read -r f; do [[ -n $f ]] && printf '%s%s\0' "$pre" "$f"; done | asroot xargs -0 rmdir -- 2>/dev/null || true
+    # everything that isn't a folder: --only-files leaves symlinks out
+    dirs=$(pkgutil --only-dirs --files "$p" 2>/dev/null | LC_ALL=C sort)
+    LC_ALL=C comm -23 <(pkgutil --files "$p" 2>/dev/null | LC_ALL=C sort) <(printf '%s\n' "$dirs") | while IFS= read -r f; do [[ -n $f ]] && printf '%s%s\0' "$pre" "$f"; done | asroot xargs -0 rm -f --
+    LC_ALL=C sort -r <<<"$dirs" | while IFS= read -r f; do [[ -n $f ]] && printf '%s%s\0' "$pre" "$f"; done | asroot xargs -0 rmdir -- 2>/dev/null || true
     asroot pkgutil --forget "$p" >/dev/null || true
   done
 }

@@ -272,7 +272,7 @@ jobs:
           gurt -y remove rectangle && test ! -e /Applications/Rectangle.app
           gurt -y remove cask/iterm2 && test ! -e /Applications/iTerm.app
           gurt -y remove vlc && test ! -e /Applications/VLC.app
-          gurt -y remove cask/xquartz && test ! -e /Applications/Utilities/XQuartz.app
+          gurt -y remove cask/xquartz; if test -e /Applications/Utilities/XQuartz.app; then find /Applications/Utilities/XQuartz.app | head -20; false; fi
           gurt -y remove port/tree && ! /opt/local/bin/port -q installed tree | grep active
           T
           exit $F

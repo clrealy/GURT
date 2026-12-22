@@ -16,9 +16,10 @@ fake "$b/sudo" 'while [[ ${1:-} == -* ]]; do shift; done; echo "sudo $*" >> "$T_
 fake "$b/ditto" 'if [[ $1 == -x ]]; then exec unzip -q "$3" -d "$4"; fi; mkdir -p "$2"; exec cp -a "$1/." "$2/"'
 fake "$b/xattr" 'echo "xattr $*" >> "$T_LOG"'
 fake "$b/pkgutil" 'case $1 in --pkgs) cat "$T_PKGS" ;; --pkg-info) echo "volume: $T_ROOT"; echo "location: opt" ;;
-  --only-files) printf "tool box/a b\nsolo\n" ;; --only-dirs) printf "tool box\nyours\n" ;; --forget) : > "$T_PKGS" ;; esac'
+  --files) printf "tool box\ntool box/a b\ntool box/link\nsolo\nyours\n" ;; --only-files) printf "tool box/a b\nsolo\n" ;; --only-dirs) printf "tool box\nyours\n" ;; --forget) : > "$T_PKGS" ;; esac'
 fake "$b/installer" 'echo "installer $*" >> "$T_LOG"; echo org.toolbox.pkg >> "$T_PKGS"'
-for x in hdiutil brew limactl mas; do fake "$b/$x" 'echo "$(basename "$0") $*" >> "$T_TRAP"; exit 1'; done
+fake "$b/hdiutil" 'echo "hdiutil $*" >> "$T_LOG"; [[ $1 == attach ]] && { while [[ $1 != -mountpoint ]]; do shift; done; mkdir -p "$2/Goose.app/Contents/MacOS"; echo goose > "$2/Goose.app/Contents/MacOS/goose"; }; true'
+for x in brew limactl mas; do fake "$b/$x" 'echo "$(basename "$0") $*" >> "$T_TRAP"; exit 1'; done
 rm "$b/limactl" "$b/mas"
 # MacPorts: jq 1.7 → 1.8, everything it's told lands in a log
 fake "$mp/bin/port" 'echo "port $*" >> "$T_LOG"; while [[ ${1:-} == -* ]]; do shift; done; c=$1; shift
@@ -35,12 +36,14 @@ echo 1.7 > "$t/ports/ver"; : > "$t/log"; : > "$t/trap"; : > "$t/pkgs"
 app() { # version → a zip with Duck.app in it
   rm -rf "$t/dl/w"; mkdir -p "$t/dl/w/Duck.app/Contents/MacOS"; echo "duck $1" > "$t/dl/w/Duck.app/Contents/MacOS/duck"; (cd "$t/dl/w" && zip -qr "../duck-$1.zip" Duck.app); }
 app 1.0; app 2.0; printf 'xar!pretend' > "$t/dl/tool.pkg"
+{ printf 'BZh91AY'; head -c 600 /dev/zero; printf koly; head -c 508 /dev/zero; } > "$t/dl/goose.dmg"
 sum() { sha256sum "$t/dl/$1" | cut -d' ' -f1; }
 duck() { # version sha: the arm build at the top, Intel Sequoia's in variations (that one has to win)
   printf '{"token":"duck","desc":"A duck","version":"9-arm","url":"file://%s/dl/nope.zip","sha256":"00","depends_on":{"macos":{">=":["12"]}},"artifacts":[{"app":["Duck.app"]},{"binary":["$APPDIR/Duck.app/Contents/MacOS/duck",{"target":"gurt-selftest-duck"}]},{"zap":[{"trash":"x"}]}],"variations":{"sequoia":{"version":"%s","url":"file://%s/dl/duck-%s.zip","sha256":"%s"}}}' "$t" "$1" "$t" "$1" "$2" > "$api/cask/duck.json"; }
 duck 1.0 "$(sum duck-1.0.zip)"
 printf '{"token":"siliconly","desc":"x","version":"1","url":"file:///x","sha256":"00","depends_on":{"arch":[{"type":"arm","bits":64}]},"artifacts":[{"app":["S.app"]}]}' > "$api/cask/siliconly.json"
 printf '{"token":"toolbox","desc":"x","version":"3","url":"file://%s/dl/tool.pkg","sha256":"%s","depends_on":{},"artifacts":[{"uninstall":[{"pkgutil":"org.toolbox.pkg"}]},{"pkg":["tool.pkg"]}]}' "$t" "$(sum tool.pkg)" > "$api/cask/toolbox.json"
+printf '{"token":"goose","desc":"x","version":"1","url":"file://%s/dl/goose.dmg","sha256":"%s","artifacts":[{"app":["Goose.app"]}]}' "$t" "$(sum goose.dmg)" > "$api/cask/goose.json"
 printf '[{"token":"duck","version":"1.0","name":["Duck"],"desc":"A duck"},{"token":"pond","version":"2","name":["Pond"],"desc":"For ducks"},{"token":"goneduck","version":"1","name":["Gone"],"disabled":true}]' > "$api/cask.json"
 printf 'pkgname = coolthing\npkgver = 1\npkgdesc = cool\nmac_cask = duck\n' > "$t/repo/packages/coolthing/.gurtinfo"; touch "$t/repo/packages/coolthing/GURTBUILD"
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
@@ -66,8 +69,10 @@ if g install cask/duck; then fail "it installed over an app of yours"; fi
 [[ $(cat "$apps/Duck.app/mine") == mine ]] && grep -q "gurt didn't put it there" "$t/out" || { cat "$t/out"; fail "your own Duck.app"; }
 if g install cask/siliconly; then fail "an Apple Silicon app went on an Intel Mac"; fi
 grep -q 'only for Apple Silicon' "$t/out" || { cat "$t/out"; fail "it doesn't say why"; }
+must install cask/goose; [[ -f $apps/Goose.app/Contents/MacOS/goose ]] && grep -q '^hdiutil detach' "$t/log" || { cat "$t/out"; fail "a .dmg that starts like a bzip2 file"; }
+must remove cask/goose
 must install cask/toolbox; grep -q '^sudo installer -pkg' "$t/log" && grep -qx 'pkgid = org.toolbox.pkg' "$db/cask:toolbox/info" || { cat "$t/out"; fail "a .pkg cask"; }
-mkdir -p "$t/root/opt/tool box" "$t/root/opt/yours"; touch "$t/root/opt/tool box/a b" "$t/root/opt/solo" "$t/root/opt/yours/file"
+mkdir -p "$t/root/opt/tool box" "$t/root/opt/yours"; touch "$t/root/opt/tool box/a b" "$t/root/opt/solo" "$t/root/opt/yours/file"; ln -s nowhere "$t/root/opt/tool box/link"   # (macOS's --only-files doesn't list links)
 must remove toolbox; [[ ! -e "$t/root/opt/tool box" && ! -e $t/root/opt/solo && -e $t/root/opt/yours/file && ! -s $t/pkgs ]] || { cat "$t/out"; find "$t/root"; fail "a .pkg cask didn't come out clean"; }
 must install jq; grep -q "^sudo $mp/bin/port -N install jq" "$t/log" && [[ -d $db/port:jq ]] || { cat "$t/out"; fail "jq didn't come from MacPorts"; }
 must info jq; grep -q 'MacPorts      : jq 1.7 - Command-line JSON' "$t/out" || { cat "$t/out"; fail "gurt info jq"; }
