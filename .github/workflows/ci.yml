@@ -600,7 +600,7 @@ jobs:
           ./gurt -y remove aur/quackhello; test ! -e /opt/gurt/bin/quackhello
           # a .deb file goes in the Debian Pond, with its deps from Debian; they leave with it
           ./gurt -y install apt/jq; echo '{"duck":"John"}' | /opt/gurt/bin/jq -r .duck | grep -qx John
-          ./gurt -y remove apt/jq | tee r.txt; grep -q 'went with it' r.txt
+          ./gurt -y remove apt/jq 2>&1 | tee r.txt; grep -q 'went with it' r.txt
           test ! -d '/var/lib/pond/apt/var/lib/gurt/local/apt:libjq1'
           pool=https://deb.debian.org/debian/pool/main/f/figlet/
           deb=$(curl -fsSL "$pool" | grep -o 'figlet_[^"]*_amd64\.deb' | sort -uV | tail -n1)
