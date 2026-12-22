@@ -34,7 +34,10 @@ package() {
   make MAKEINFO=true DESTDIR="$pkgdir" install
   # libgcc_s, libstdc++ and co: next to the C library
   install -d "$pkgdir$_lib"
-  for f in "$pkgdir"/usr/lib64/* "$pkgdir"/usr/lib/lib*; do [[ -e $f && ! -d $f ]] && mv "$f" "$pkgdir$_lib/"; done
+  for f in "$pkgdir"/usr/lib64/* "$pkgdir"/usr/lib/lib*; do [[ ( -e $f || -L $f ) && ! -d $f ]] && mv "$f" "$pkgdir$_lib/"; done   # (-L: a link whose target went first)
   rm -rf "$pkgdir/usr/lib64" "$pkgdir/usr/share/info" "$pkgdir$_lib"/*-gdb.py
+  # debug info and private symbols: most of its size
+  find "$pkgdir" -type f \( -name '*.a' -o -name '*.o' -o -name '*.so*' \) -exec strip --strip-debug {} + 2>/dev/null || true
+  find "$pkgdir/usr/bin" "$pkgdir/usr/lib/gcc" -type f -perm -u+x ! -name '*.so*' ! -name '*.sh' -exec strip --strip-unneeded {} + 2>/dev/null || true
   ln -s gcc "$pkgdir/usr/bin/cc"; [[ -e $pkgdir/usr/bin/$t-gcc ]] || ln -s gcc "$pkgdir/usr/bin/$t-gcc"
 }
