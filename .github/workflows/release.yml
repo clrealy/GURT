@@ -1,15 +1,21 @@
 name: release
 # push a tag like v1.0.0 → a GitHub release with every GURTSetupWizard installer attached
+# (a release whose files never got made: run this by hand from main with its tag, and today's workflow builds that tag's code)
 on:
   push: { tags: ['v*'] }
+  workflow_dispatch:
+    inputs:
+      tag: { description: "the tag to build, like v1.6.0", required: true, type: string }
 permissions: { contents: write, actions: write }
+env: { TAG: "${{ inputs.tag || github.ref_name }}" }
 
 jobs:
   # GURT's app for macOS (Apple Silicon + Intel in one GURT.app), built where Apple's linker is
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "refs/tags/${{ env.TAG }}" }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: app }
       - name: GURT.app
@@ -24,12 +30,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "refs/tags/${{ env.TAG }}" }
       - name: tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis zstd gnupg openssl python3
       - name: the tag matches gurt's version
         run: |
           v=$(sed -n 's/^GURT_VERSION="\(.*\)"/\1/p' gurt)
-          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "::error::tag ${GITHUB_REF_NAME} but gurt says $v"; exit 1; }
+          [ "v$v" = "$TAG" ] || { echo "::error::tag $TAG but gurt says $v"; exit 1; }
       # optional: the GURT_SIGNING_KEY secret (tar czf - -C ~/.local/share/gurt signing | base64 -w0) signs
       # every package with the same key each release. without it the packages are unsigned.
       - name: signing key
@@ -66,10 +73,10 @@ jobs:
             echo "- **macOS:** GURT-macos.pkg (double-click: GURT, Grape and the gurt command), or in Terminal: curl -fsSL https://gurtproject.org/install.sh | sh (needs Homebrew)"
             echo "- **Linux:** download the GURTSetupWizard file for your distro and open it (.deb Debian/Ubuntu/Mint · .rpm Fedora/openSUSE · .pkg.tar.zst Arch · .apk Alpine · .xbps Void · .eopkg Solus · .stone AerynOS)"; } >> notes.md
           # someone already made the release by hand on GitHub? add the files to it instead of failing
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" --title "GURT ${GITHUB_REF_NAME#v}" --notes-file notes.md dist/*
+            gh release create "$TAG" --title "GURT ${TAG#v}" --notes-file notes.md dist/*
           fi
       - name: refresh the stable repo on the website (apt / zypper / dnf / pacman updates)
         env: { GH_TOKEN: "${{ github.token }}" }
