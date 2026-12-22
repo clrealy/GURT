@@ -8,6 +8,7 @@
 - Fixed: `sys/glibc` couldn't be built: the bot saved its release manager's key without the subkey that signs the releases. The bot checks every key it saves against the signature now.
 - Fixed: `sys/` sources signed by several people were refused when gurt only knew one of them. Someone the recipe trusts has to have signed it, nothing in there may be bad or revoked, and a stranger's extra signature doesn't matter.
 - Fixed: 1.6.0's release had no files to download, because GitHub retired the macOS version its Mac build ran on. It builds on macOS 15 now, and the release workflow can be run again for a tag that already exists.
+- Fixed: `gurt info` (and installs) could quit halfway on a Mac, because gurt stopped listening to Homebrew before it was done talking.
 - Fixed: Bell couldn't install anything, because GURT's release key (`sys/release-key.gpg`) wasn't in the repo to check its package list with.
 - Fixed: Ponds had no certificates, so https failed in every app in a Debian one (they get your system's now). A library like `liblz4-1` stopped a Pond install halfway. AUR builds in a Pond couldn't find gurt outside NixOS. Offline, an empty Pond counted as ready. Ubuntu 24.04 blocks the sandbox Ponds use: gurt offers to allow it (`gurt pond fix`).
 - Fixed: with no git installed, `gurt sync` / `upgrade` replaced the folder in `GURT_REPO_DIR` even when it was your own checkout. It only replaces copies it made itself now.

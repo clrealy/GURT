@@ -10633,13 +10633,14 @@ MAC_VM=${GURT_MAC_VM:-gurt}
 MAC_SHARE=${BREW_PREFIX:-/usr/local}/share/gurt
 if $MACOS; then DB="${XDG_DATA_HOME:-$HOME/.local/share}/gurt/db"; fi
 mac_brew_ok() { [[ -n ${BREW_PREFIX:-} ]] || die "gurt on macOS needs Homebrew: https://brew.sh"; }
+# (sed reads to the end: brew dies of a broken pipe when it stops early, and gurt with it. colors out: brew forces them in CI)
 mac_ver() { # cask|brew name → its version (what Homebrew would install)
   local k=--cask; [[ $1 == brew ]] && k=--formula
-  brew info "$k" "$2" 2>/dev/null | sed -n '1{s/^==> [^:]*: //;s/^stable //;s/[ ,].*//;p;q}'
+  brew info "$k" "$2" 2>/dev/null | sed -n '1{s/\x1b\[[0-9;]*m//g;s/^==> [^:]*: //;s/^stable //;s/[ ,].*//;p}'
 }
 mac_desc() { # cask|brew name → one line about it
   local k=--cask; [[ $1 == brew ]] && k=--formula
-  brew desc "$k" "$2" 2>/dev/null | sed -n '1{s/^[^:]*: //;s/^([^)]*) //;p;q}'
+  brew desc "$k" "$2" 2>/dev/null | sed -n '1{s/\x1b\[[0-9;]*m//g;s/^[^:]*: //;s/^([^)]*) //;p}'
 }
 mac_has() { local k=--cask; [[ $1 == brew ]] && k=--formula; brew info "$k" "$2" >/dev/null 2>&1; }
 mac_installed() { local k=--cask; [[ $1 == brew ]] && k=--formula; brew list "$k" --versions "$2" >/dev/null 2>&1; }

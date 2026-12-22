@@ -10,6 +10,7 @@ t=$(mktemp -d); root=$t/root
 fail() { echo "::error::pin-selftest: $*" >&2; exit 1; }
 arch=$(uname -m)
 mkdir -p "$root" "$t/home" "$t/cache/index" "$t/out"
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME   # (GitHub's runners set one: these users are pretend)
 export HOME="$t/home" GURT_CACHE="$t/cache" GURT_NO_WIZARD=1 GURT_PLAIN=1 GURT_HOOK_NET=0 GURT_ROOT="$root" GURT_ALLOW_ROOT=1
 db=$root/var/lib/gurt/local
 

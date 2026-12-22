@@ -66,6 +66,7 @@ lists
 grep -qP '^konsole\t24.0-1\tfile://.*\tsha256:[0-9a-f]{64}\t\ttest konsole\tterminal-emulator$' "$repo/bell-$arch.tsv" ||
   { cat "$repo/bell-$arch.tsv"; fail "bell-row.sh wrote a bad row"; }
 
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME   # (GitHub's runners set one: these users are pretend)
 export HOME="$t/home" GURT_CACHE="$t/cache" GURT_NO_WIZARD=1 GURT_PLAIN=1 GURT_HOOK_NET=0 BELL_OS_RELEASE="$t/os-release" \
   GURT_REPO_DIR="$t/gurtrepo" GURT_ROOT="$root" BELL_REPO="file://$repo" BELL_KEYRING="$t/key.gpg"
 "$gurt" __paths > "$t/paths"; grep -qx 'pm=bell' "$t/paths" || { cat "$t/paths"; fail "Bell isn't PM=bell"; }

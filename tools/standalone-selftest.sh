@@ -36,6 +36,7 @@ front=$(dirname "$(type -P rm)"); case $front in /bin|/usr/bin|/usr/local/bin) f
 for c in apt apt-get apt-cache dpkg dpkg-query dnf yum rpm pacman zypper apk xbps-install eopkg emerge; do
   printf '#!/bin/sh\necho "%s $*" >> "$T_TRAP"\nexit 1\n' "$c" > "$bin/$c"; chmod +x "$bin/$c"
 done
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME   # (GitHub's runners set one: these users are pretend)
 export HOME="$t/home" GURT_CACHE="$t/cache" GURT_NO_WIZARD=1 GURT_PLAIN=1 GURT_HOOK_NET=0 GURT_ROOT="$root" GURT_REPO_DIR="$t/repo" T_LOG=$t/log T_TRAP=$t/trap \
   APT_MIRROR="file://$m" APT_SUITE=stable APT_COMPONENTS=main GURT_PM=apt PATH="${front:+$front:}$bin"
 : > "$T_LOG"; : > "$T_TRAP"

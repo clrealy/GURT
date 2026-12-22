@@ -12,6 +12,7 @@ command -v jq >/dev/null || { echo "obs-nur-selftest: needs jq, skipping"; exit 
 t=$(mktemp -d); root=$t/root; bin=$t/bin; log=$t/log
 fail() { echo "::error::obs-nur-selftest: $*" >&2; exit 1; }
 mkdir -p "$root/etc" "$bin" "$t/home" "$t/inst" "$t/out"; : > "$log"
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME   # (GitHub's runners set one: these users are pretend)
 export HOME="$t/home" GURT_CACHE="$t/cache" GURT_NO_WIZARD=1 GURT_PLAIN=1 GURT_HOOK_NET=0 GURT_ROOT="$root" PATH="$bin:$PATH" T_LOG=$log T_INST=$t/inst
 db=$root/var/lib/gurt/local
 
