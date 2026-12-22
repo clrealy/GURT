@@ -164,7 +164,12 @@ def verify(d, text, sig, data, kind):
     fpr = gpgv(full, sig, data)
     if not fpr:
         raise RuntimeError(f"🚩 {data.name}: the signature doesn't check out against {kind}'s keyring — not pinning it")
-    KEYFILES[kdir / f"{fpr}.gpg"] = (subprocess.run(["gpg", "--batch", "--homedir", str(h), "--export", "--export-options", "export-minimal", fpr], capture_output=True, check=True).stdout)
+    # (not export-minimal: that leaves expired subkeys out, and GNU's keyring has old copies, so the one that signed can be one)
+    key = subprocess.run(["gpg", "--batch", "--homedir", str(h), "--export", "--export-options", "export-clean", fpr], capture_output=True, check=True).stdout
+    ring.write_bytes(key)
+    if gpgv(ring, sig, data) != fpr:   # gurt only gets this file, so it has to be enough on its own
+        raise RuntimeError(f"🚩 {data.name}: {fpr}'s exported key can't check the signature it was picked for — not pinning it")
+    KEYFILES[kdir / f"{fpr}.gpg"] = key
     uid = subprocess.run(["gpg", "--batch", "--homedir", str(h), "--list-keys", "--with-colons", fpr], capture_output=True, text=True).stdout
     who = next((l.split(":")[9] for l in uid.splitlines() if l.startswith("uid:")), "?")
     who = re.sub(r"\s*<[^>]*>", "", who) or "?"

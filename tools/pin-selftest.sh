@@ -94,18 +94,18 @@ k=$(sed -n 's/.*gets hello 2.10 from \([a-z]*\)\/ instead.*/\1/p' "$t/out/z" | h
 
 # dnf/: Fedora's build archive (Koji)
 if command -v dpkg-deb >/dev/null; then
-  kj=$t/koji/htop; mkdir -p "$kj/3.2.2/2.fc41/$arch" "$kj/3.2.2/1.fc40/$arch"
-  d=$t/deb/htop; mkdir -p "$d/DEBIAN" "$d/usr/bin"; echo "htop 3.2.2" > "$d/usr/bin/htop"
-  printf 'Package: htop\nVersion: 3.2.2-2.fc41\nArchitecture: %s\nMaintainer: t <t@t>\nDescription: top\n' "$da" > "$d/DEBIAN/control"
-  dpkg-deb -Zgzip --root-owner-group -b "$d" "$t/htop.deb" >/dev/null
-  ( cd "$t" && "$gurt" convert htop.deb rpm ) > "$t/out/cv" 2>&1 || { cat "$t/out/cv"; fail "couldn't make the test .rpm"; }
-  mv "$t"/htop*.rpm "$kj/3.2.2/2.fc41/$arch/htop-3.2.2-2.fc41.$arch.rpm"
+  kj=$t/koji/gurttop; mkdir -p "$kj/3.2.2/2.fc41/$arch" "$kj/3.2.2/1.fc40/$arch"
+  d=$t/deb/gurttop; mkdir -p "$d/DEBIAN" "$d/usr/bin"; echo "gurttop 3.2.2" > "$d/usr/bin/gurttop"
+  printf 'Package: gurttop\nVersion: 3.2.2-2.fc41\nArchitecture: %s\nMaintainer: t <t@t>\nDescription: top\n' "$da" > "$d/DEBIAN/control"
+  dpkg-deb -Zgzip --root-owner-group -b "$d" "$t/gurttop.deb" >/dev/null
+  ( cd "$t" && "$gurt" convert gurttop.deb rpm ) > "$t/out/cv" 2>&1 || { cat "$t/out/cv"; fail "couldn't make the test .rpm"; }
+  mv "$t"/gurttop*.rpm "$kj/3.2.2/2.fc41/$arch/gurttop-3.2.2-2.fc41.$arch.rpm"
   # like kojipkgs.fedoraproject.org: Apache's autoindex, with its sort links, a parent link and .el builds
   printf '<pre><a href="?C=N;O=D">Name</a> <a href="/packages/">Parent Directory</a>\n<a href="3.2.2/">3.2.2/</a>\n<a href="3.3.0/">3.3.0/</a>\n</pre>\n' > "$kj/index.html"
-  printf '<pre><a href="?C=S;O=A">Size</a> <a href="/packages/htop/">Parent Directory</a>\n<a href="1.el9/">1.el9/</a>\n<a href="1.fc40/">1.fc40/</a>\n<a href="2.fc41/">2.fc41/</a>\n</pre>\n' > "$kj/3.2.2/index.html"
-  printf 'htop\t3.3.0-1.fc42\tx/htop-3.3.0.rpm\tsha256:00\t\ttop\t\n' > "$t/cache/index/dnf.v2.tsv"
-  GURT_KOJI="file://$t/koji" "$gurt" -y --no-box install dnf/htop -v 3.2.2 > "$t/out/k" 2>&1 || { cat "$t/out/k"; fail "dnf/htop -v 3.2.2 (Koji) failed"; }
-  [[ $(cat "$root/usr/bin/htop") == "htop 3.2.2" && -f $db/dnf:htop/held ]] || { cat "$t/out/k"; fail "dnf/htop isn't Koji's 3.2.2, held"; }
+  printf '<pre><a href="?C=S;O=A">Size</a> <a href="/packages/gurttop/">Parent Directory</a>\n<a href="1.el9/">1.el9/</a>\n<a href="1.fc40/">1.fc40/</a>\n<a href="2.fc41/">2.fc41/</a>\n</pre>\n' > "$kj/3.2.2/index.html"
+  printf 'gurttop\t3.3.0-1.fc42\tx/gurttop-3.3.0.rpm\tsha256:00\t\ttop\t\n' > "$t/cache/index/dnf.v2.tsv"
+  GURT_KOJI="file://$t/koji" "$gurt" -y --no-box install dnf/gurttop -v 3.2.2 > "$t/out/k" 2>&1 || { cat "$t/out/k"; fail "dnf/gurttop -v 3.2.2 (Koji) failed"; }
+  [[ $(cat "$root/usr/bin/gurttop") == "gurttop 3.2.2" && -f $db/dnf:gurttop/held ]] || { cat "$t/out/k"; fail "dnf/gurttop isn't Koji's 3.2.2, held"; }
 fi
 
 # flatpak/: the Flathub build that was that version
