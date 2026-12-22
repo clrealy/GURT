@@ -3,6 +3,7 @@
 ## Not released yet
 
 ### New
+- **Intel Macs without Homebrew 🍎**: Homebrew's installer refuses Intel Macs now, so gurt works with MacPorts there. `install.sh` sets MacPorts up by itself, command-line tools come from it (`port/<name>`), and Mac apps come straight from their makers: gurt reads Homebrew's public cask list for the download and its checksum, puts the app in Applications, and updates and removes it, without Homebrew. It never replaces an app you put there yourself.
 - **GURT hosts its own basic tools and compiler**: sed, grep, gawk, tar, gzip, bzip2, findutils, diffutils, patch, less, file, make, m4, ncurses, readline, gmp, mpfr, mpc, the Linux headers, binutils and **gcc 16** (C and C++), next to the first 15 (zlib, xz, zstd, lz4, expat, libffi, pcre2, libjpeg-turbo, fribidi, harfbuzz, libcap, libseccomp, bubblewrap, patchelf, jq). All built from upstream's source by GURT's CI for x86_64 and ARM64 and signed. Each is built against GURT's own packages and the build fails if it needs anything from the distro it was built on. Before anything is signed it has to work in an empty root with only GURT's packages, where GURT's gcc builds GNU sed. `gurt install bell/gcc` works on every distro: it goes in a Pond made of GURT's own C library, bash and coreutils.
 - **A Pond's basic tools don't take over your system's**: `bell/sed` or `apt/tar` in a Pond leaves your own `sed` and `tar` alone (`gurt pond run bell sed` for the Pond's). Before, a Pond's `sed` on your PATH started gurt, which starts with `sed`, forever.
 - **`gurt pond run <distro> ./program`** runs a program of yours in a Pond, like one you just built in there.
@@ -12,6 +13,10 @@
 - Fixed: 1.6.0's release had no files to download, because GitHub retired the macOS version its Mac build ran on. It builds on macOS 15 now, and the release workflow can be run again for a tag that already exists.
 - Fixed: GURT's own bash, coreutils and util-linux needed libraries of the Ubuntu machine that built them (bash didn't start on Bell or in a GURT Pond). They need nothing but GURT's C library now, and CI doesn't release a base package that needs more.
 - FreeBSD: `apt/` apps come from Debian 12 there, whose apps fit its Linux layer's older glibc. An app that needs a newer one is refused with the reason, instead of going in and never starting.
+- Faster: a name that isn't a Main GURT recipe is looked up in one go instead of recipe by recipe (6 seconds → a blink on Linux, a minute and a half on a Mac). Removing a `.pkg` on a Mac takes all its files out at once.
+- Fixed: Grape's "Set up the VM" button never worked (gurt wanted a terminal to ask in; pressing the button is the answer). On an Intel Mac, Grape goes straight for the Linux VM instead of trying a native build that can't work there.
+- Fixed: the windows of Grape's VM apps didn't open when the VM had started before XQuartz did ("cannot open display"). Each app gets its own connection now. Setting the VM up is faster too: it doesn't download container tools it never uses.
+- Fixed: removing a `.pkg` on a Mac left its symlinks behind (macOS doesn't list them as files), and with them the app's folder.
 - Fixed: with Python 3.14, every `pip/` app put Python's `𝜋thon` command on your PATH, and removing the app left it there.
 - Fixed: gurt didn't start on FreeBSD (GNU's stat has another name there), and `pip/` on NetBSD couldn't find python3.
 - Fixed: Fedora Ponds broke halfway: two of Fedora's base packages (one with files even their owner can't read, one that is nothing but dependencies) and its language files, which ran into a stand-in gurt keeps there. A Pond gets the small language package now, not every language.

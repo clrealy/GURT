@@ -7,7 +7,11 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, U
 use std::time::{Duration, Instant};
 
 /// on Windows (gurt.ps1) these come first: Windows apps. the Linux ones after them go to WSL
-pub const MAC_SOURCES: [(&str, &str); 3] = [("cask", "Mac apps"), ("brew", "Homebrew"), ("mas", "App Store")];
+pub const MAC_SOURCES: [(&str, &str); 4] = [("cask", "Mac apps"), ("brew", "Homebrew"), ("port", "MacPorts"), ("mas", "App Store")];
+/// Homebrew on Apple Silicon, MacPorts on Intel Macs (Homebrew doesn't do those anymore)
+fn mac_src_ok(src: &str, pm: &str) -> bool {
+    src != if pm == "port" { "brew" } else { "port" }
+}
 pub const SOURCES: [(&str, &str); 21] = [
     ("gurt", "Main GURT"), ("aur", "Arch User Repo"), ("apt", "Debian · Ubuntu"), ("dnf", "Fedora"), ("zypper", "openSUSE"), ("pacman", "Arch"),
     ("xbps", "Void"), ("eopkg", "Solus"), ("apk", "Alpine"), ("gentoo", "Gentoo"), ("gh", "GitHub releases"), ("appimage", "AppImageHub"),
@@ -36,6 +40,7 @@ fn blurb(src: &str) -> &'static str {
         "nur" => "NUR, the Nix User Repository: people's own nix packages, into your nix profile. No Nix yet? gurt sets it up.",
         "dirt" => "DIRT is GURT's mature section (18+). Packages here install with gurt install dirt/<name>.",
         "cask" => "Mac apps from Homebrew casks: the real app, into your Applications folder.",
+        "port" => "MacPorts: command-line tools for Intel Macs, which Homebrew doesn't do anymore.",
         "mas" => "Mac App Store apps (you need to be signed in to the App Store). Recipes name them by their App Store id.",
         _ => "",
     }
@@ -430,7 +435,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
     // source buttons
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for &(src, sub) in MAC_SOURCES.iter().filter(|_| st.mac).chain(SOURCES.iter().filter(|s| !(st.mac && s.0 == "brew") && st.src_ok(s.0))) {
+        for &(src, sub) in MAC_SOURCES.iter().filter(|s| st.mac && mac_src_ok(s.0, &st.pm)).chain(SOURCES.iter().filter(|s| !(st.mac && s.0 == "brew") && st.src_ok(s.0))) {
             if src == "nix" && !st.nix {
                 continue;
             }

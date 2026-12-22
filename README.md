@@ -297,12 +297,16 @@ On Windows 10 / 11 your apps live in **WSL** (Linux inside Windows), and their w
 
 ### On macOS 🍎
 
-Get [Homebrew](https://brew.sh) first (gurt's command runs on its bash and GNU tools). Then either:
+**Apple Silicon:** get [Homebrew](https://brew.sh) first (gurt's command runs on its bash and GNU tools). Then either:
 
 - **double-click `GURT-macos.pkg`** from the [latest release](https://github.com/clrealy/GURT/releases/latest): GURT.app and Grape.app go in /Applications and `gurt` in /usr/local/bin (macOS asks for your password once), or
 - in Terminal, `curl -fsSL https://gurtproject.org/install.sh | sh`: `gurt` next to Homebrew's commands and both apps in ~/Applications, no sudo.
 
-Both work on Apple Silicon and Intel.
+**Intel Macs:** Homebrew's installer refuses them now, so gurt uses [MacPorts](https://www.macports.org) there. In Terminal, `curl -fsSL https://gurtproject.org/install.sh | sh` sets it all up: MacPorts if you don't have it (its signed installer), gurt in /usr/local/bin and both apps in ~/Applications. It asks for your password.
+
+- Mac apps (`gurt install firefox`) come straight from their makers: gurt reads Homebrew's public cask list for the download and its sha256, checks it, and puts the app in Applications. An app you put there yourself is never replaced. `gurt upgrade` and `gurt remove` work on them too.
+- Command-line tools come from MacPorts: `gurt install port/<name>`, or just the name.
+- Grape can't build apps natively there (it needs Homebrew's libraries), so Linux apps go in the Linux VM: `gurt grape setup` (or the button in Grape) sets it up, then `gurt grape install <app>`.
 
 - `gurt install firefox` gets the Mac app: a Homebrew cask first, then a formula (command-line tools), then the Mac App Store when a recipe names one (`mac_mas=<id>`, needs [mas](https://github.com/mas-cli/mas) and you signed in). Main GURT's Flathub recipes find their Mac version on their own (org.gimp.GIMP is the `gimp` cask); recipes can pin it with `mac_cask=` / `mac_brew=`, or say `mac=no`.
 - **Apps that only exist for Linux** go to Grape 🍇 (below): it builds them from source as real Mac apps. `aur/`, `apt/`… go in gurt's Linux VM ([Lima](https://lima-vm.io), Debian, with Linux gurt inside), which gurt sets up the first time you ask for one, in Terminal (it's a few GB, so it asks first). `gurt vm <anything>` runs Linux gurt in it.

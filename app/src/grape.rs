@@ -112,6 +112,10 @@ impl Grape {
     fn vm_ready(&self) -> bool {
         self.st("vmready") == "yes"
     }
+    /// an Intel Mac: building apps natively needs Homebrew's libraries, so everything goes in the VM
+    fn vm_only(&self) -> bool {
+        self.st("vmonly") == "yes"
+    }
     fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -183,7 +187,7 @@ impl Grape {
             w::heading(ui, &p, "Grape", 22.0);
             if ui.available_width() > 620.0 {
                 ui.add_space(6.0);
-                w::hint(ui, &p, "Linux apps, running natively on your Mac");
+                w::hint(ui, &p, if self.vm_only() { "Linux apps, on your Mac" } else { "Linux apps, running natively on your Mac" });
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let vm = self.st("vm").to_string();
@@ -220,7 +224,11 @@ impl Grape {
         w::panel(ui, &p, |ui| {
             w::heading(ui, &p, "Linux VM", 15.0);
             ui.add_space(2.0);
-            w::hint(ui, &p, "For apps that can't run natively (KDE apps, Electron apps, Linux-only libraries). Their windows show up through XQuartz.");
+            w::hint(ui, &p, if self.vm_only() {
+                "On an Intel Mac, Linux apps run in here. Set it up once, then get apps. Their windows show up through XQuartz."
+            } else {
+                "For apps that can't run natively (KDE apps, Electron apps, Linux-only libraries). Their windows show up through XQuartz."
+            });
             ui.add_space(6.0);
             let rows = [
                 ("XQuartz", "its installer asks for your password once", self.st("xquartz") == "yes"),
@@ -262,7 +270,15 @@ impl Grape {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
-                        w::hint(ui, &p, if self.loaded { "No Linux apps yet. Get one on the right: Grape builds it from source as a real Mac app." } else { "looking…" });
+                        w::hint(ui, &p, if !self.loaded {
+                            "looking…"
+                        } else if self.vm_only() && !self.vm_ready() {
+                            "No Linux apps yet. Set up the Linux VM first, then get one."
+                        } else if self.vm_only() {
+                            "No Linux apps yet. Get one on the right: it goes in the Linux VM."
+                        } else {
+                            "No Linux apps yet. Get one on the right: Grape builds it from source as a real Mac app."
+                        });
                     });
                 }
                 for a in self.apps.iter().filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f) || a.id.to_lowercase().contains(&f)) {
@@ -312,9 +328,18 @@ impl Grape {
 
     fn side(&mut self, ui: &mut Ui, with_vm: bool) {
         let p = self.pal;
+        let vm_first = with_vm && self.vm_only() && !self.vm_ready() && self.loaded && self.job.is_none();
+        if vm_first {
+            self.vm_panel(ui);
+            ui.add_space(10.0);
+        }
         w::heading(ui, &p, "Get a Linux app", 15.0);
         ui.add_space(2.0);
-        w::hint(ui, &p, "Grape builds it from its Flathub recipe as a real Mac app. Apps that can't be native go in the Linux VM.");
+        w::hint(ui, &p, if self.vm_only() {
+            "It goes in the Linux VM and shows up in Launchpad."
+        } else {
+            "Grape builds it from its Flathub recipe as a real Mac app. Apps that can't be native go in the Linux VM."
+        });
         ui.add_space(4.0);
         let mut go = false;
         let ready = self.ready();
@@ -367,7 +392,7 @@ impl Grape {
         }
         ui.add_space(10.0);
         self.activity(ui);
-        if with_vm && !self.vm_ready() && self.loaded && self.job.is_none() {
+        if with_vm && !vm_first && !self.vm_ready() && self.loaded && self.job.is_none() {
             ui.add_space(10.0);
             self.vm_panel(ui);
         }
@@ -427,10 +452,15 @@ impl eframe::App for Grape {
             let narrow = ui.available_width() < 760.0;
             if narrow {
                 egui::ScrollArea::vertical().id_salt("grape-narrow").show(ui, |ui| {
+                    let vm_first = self.vm_only();
+                    if vm_first && !self.vm_ready() && self.loaded && self.job.is_none() {
+                        self.vm_panel(ui);
+                        ui.add_space(10.0);
+                    }
                     self.side(ui, false);
                     ui.add_space(10.0);
                     ui.allocate_ui(vec2(ui.available_width(), 320.0), |ui| self.app_list(ui));
-                    if !self.vm_ready() && self.loaded && self.job.is_none() {
+                    if !vm_first && !self.vm_ready() && self.loaded && self.job.is_none() {
                         ui.add_space(10.0);
                         self.vm_panel(ui);
                     }
