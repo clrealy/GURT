@@ -14,6 +14,7 @@
 - Fixed: GURT's own bash, coreutils and util-linux needed libraries of the Ubuntu machine that built them (bash didn't start on Bell or in a GURT Pond). They need nothing but GURT's C library now, and CI doesn't release a base package that needs more.
 - FreeBSD: `apt/` apps come from Debian 12 there, whose apps fit its Linux layer's older glibc. An app that needs a newer one is refused with the reason, instead of going in and never starting.
 - Faster: a name that isn't a Main GURT recipe is looked up in one go instead of recipe by recipe (6 seconds → a blink on Linux, a minute and a half on a Mac). Removing a `.pkg` on a Mac takes all its files out at once.
+- Fixed: Grape's "Set up the VM" button never worked (gurt wanted a terminal to ask in; pressing the button is the answer). On an Intel Mac, Grape goes straight for the Linux VM instead of trying a native build that can't work there.
 - Fixed: removing a `.pkg` on a Mac left its symlinks behind (macOS doesn't list them as files), and with them the app's folder.
 - Fixed: with Python 3.14, every `pip/` app put Python's `𝜋thon` command on your PATH, and removing the app left it there.
 - Fixed: gurt didn't start on FreeBSD (GNU's stat has another name there), and `pip/` on NetBSD couldn't find python3.

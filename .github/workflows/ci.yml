@@ -291,6 +291,39 @@ jobs:
         if: always()
         with: { name: gurt-macos-intel, path: gurt-app-intel-mac.png, if-no-files-found: ignore }
 
+  # 🍇 Grape on an Intel Mac, for real: XQuartz, Lima from MacPorts, Debian in the VM, a Linux app's window on the Mac
+  macos-intel-grape:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh (MacPorts, then gurt), no Homebrew
+        run: |
+          sudo mv /usr/local/bin/brew /usr/local/bin/brew.away; sysctl kern.hv_support machdep.cpu.brand_string || true
+          git config --global --add safe.directory '*'
+          env -i HOME="$HOME" USER="$USER" TERM=dumb GURT_WIZARD=0 GURT_REPO_URL="file://$PWD" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh install.sh
+          { echo 'export GURT_PLAIN=1 GURT_NO_WIZARD=1 GURT_REPO_DIR="'"$PWD"'" PATH=/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'; echo 'cd "$HOME"'; } > ~/genv
+      - name: gurt grape setup (no terminal, like Grape's button)
+        run: |
+          . ~/genv; date
+          gurt -y grape setup </dev/null || { date; tail -n 60 ~/.lima/gurt/*.log; exit 1; }
+          date; gurt grape status; limactl list
+      - name: a Linux app in, its window on the Mac, and out
+        run: |
+          . ~/genv
+          gurt -y grape install apt/galculator </dev/null
+          gurt grape apps | tee a.txt; grep -qi galculator a.txt; ls ~/Applications/Grape
+          gurt grape run galculator
+          ok=; for i in $(seq 30); do sleep 4; DISPLAY=:0 /opt/X11/bin/xwininfo -root -tree > w.txt 2>&1 || true; if grep -qi galculator w.txt; then ok=1; break; fi; done
+          grep -i galculator w.txt || true; screencapture -x "$GITHUB_WORKSPACE/grape-intel.png" || true
+          [ -n "$ok" ] || { echo "::error::no window"; cat w.txt; cat ~/.local/share/gurt/grape/logs/*; exit 1; }
+          gurt -y grape remove apt/galculator </dev/null; gurt grape apps | tee a.txt; ! grep -qi galculator a.txt
+          gurt grape stop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gurt-grape-intel, path: grape-intel.png, if-no-files-found: ignore }
+
   # 🍎 gurt on a real Mac: Homebrew installs + removes (and macOS's own bash 3.2 handing over to Homebrew's), then
   # GURT's app for Apple Silicon + Intel, opened and screenshotted
   macos:   # (run by hand on a branch too: a Mac fix can be tried before it's a PR)

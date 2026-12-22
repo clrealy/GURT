@@ -81,5 +81,18 @@ must search duck; grep -qx 'cask/duck 1.0' "$t/out" && grep -qx 'cask/pond 2' "$
 must remove port/jq; [[ ! -e $t/ports/jq && ! -e $db/port:jq ]] || fail "jq is still there"
 if g install brew/jq; then fail "brew/ on an Intel Mac"; fi; grep -q 'port/jq' "$t/out" || { cat "$t/out"; fail "it doesn't point at port/"; }
 [[ ! -s $t/trap ]] || { cat "$t/trap"; fail "gurt asked Homebrew for something ^"; }
+# Grape: only the VM on an Intel Mac, and asking for it by name (Grape's button: no terminal) is the yes
+printf '{"token":"xquartz","desc":"x","version":"3","url":"file://%s/dl/tool.pkg","sha256":"%s","artifacts":[{"pkg":["tool.pkg"]}]}' "$t" "$(sum tool.pkg)" > "$api/cask/xquartz.json"
+if g install apt/hello; then fail "a Linux VM without asking"; fi
+grep -q "run the same gurt command in Terminal" "$t/out" || { cat "$t/out"; fail "apt/hello doesn't say how to get the VM"; }
+if g grape install gimp; then fail "Grape's VM without asking"; fi
+grep -q "gurt grape setup --vm" "$t/out" && ! grep -qi "can't run natively" "$t/out" || { cat "$t/out"; fail "grape install doesn't go for the VM"; }
+export LIMA_HOME="$t/lima"
+fake "$b/limactl" 'echo "limactl $*" >> "$T_LOG"; y=$LIMA_HOME/gurt/lima.yaml; st=$LIMA_HOME/gurt/status
+case $1 in list) if [[ -f $st ]]; then cat "$st"; fi ;; start) mkdir -p "$LIMA_HOME/gurt"; echo Running > "$st"; [[ -f $y ]] || echo "vmType: vz" > "$y" ;;
+  stop) echo Stopped > "$st" ;; edit) echo "  forwardX11: true" >> "$y" ;; shell) [[ $* != *" test -f "* ]] ;; esac'
+must grape setup; grep -q '^limactl start --name=gurt' "$t/log" && grep -q '^limactl edit' "$t/log" && grep -q "Linux VM is ready" "$t/out" || { cat "$t/out"; fail "Grape's VM didn't get set up without a terminal"; }
+must grape status; grep -qx vmonly=yes "$t/out" && grep -qx vm=Running "$t/out" || { cat "$t/out"; fail "gurt grape status"; }
+[[ ! -s $t/trap ]] || { cat "$t/trap"; fail "Grape asked Homebrew for something ^"; }
 chmod -R u+w "$t"; rm -rf "${t:?}"
 echo "Intel Mac: apps straight from their makers (checked, never over yours, updated, removed), tools from MacPorts, no Homebrew ✅"

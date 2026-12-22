@@ -10878,8 +10878,9 @@ mac_vm_state() { command -v limactl >/dev/null || return 1; limactl list --forma
 mac_vm_ensure() {
   local st; st=$(mac_vm_state || true)
   if [[ -z $st ]]; then
-    [[ -t 0 ]] || die "that one only exists for Linux, and gurt's Linux VM isn't set up yet. run the same gurt command in Terminal: gurt offers to set it up"
-    ask_really "that one only exists for Linux. set up a Linux VM for apps like it? (Lima running Debian: a few GB, starts when gurt needs it)" || die "no Linux VM, no Linux apps"
+    # (gurt grape setup --vm, or Grape's button, is that yes already)
+    ${GRAPE_VM_YES:-false} || [[ -t 0 ]] || die "that one only exists for Linux, and gurt's Linux VM isn't set up yet. run the same gurt command in Terminal: gurt offers to set it up"
+    ${GRAPE_VM_YES:-false} || ask_really "that one only exists for Linux. set up a Linux VM for apps like it? (Lima running Debian: a few GB, starts when gurt needs it)" || die "no Linux VM, no Linux apps"
     command -v limactl >/dev/null || { msg "getting Lima from $(mac_pm_name)"; mac_get lima || die "$(mac_pm_name) couldn't install Lima"; }
     msg "creating gurt's Linux VM (Debian, first time takes a few minutes)"
     limactl start --name="$MAC_VM" --tty=false template://debian || die "Lima couldn't create the VM"
@@ -11307,10 +11308,10 @@ grape_display() { # XQuartz's display: launchd's socket when you've logged in si
 grape_x11_on() { grep -qE '^\s*forwardX11:\s*true' "${LIMA_HOME:-$HOME/.lima}/$MAC_VM/lima.yaml" 2>/dev/null; }
 grape_ready() { [[ -f $GRAPE_STATE/ready ]] && grape_xquartz_app >/dev/null && grape_x11_on; }
 grape_setup() { # [--vm]
+  local GRAPE_VM_YES=true   # asked for by name, so mac_vm_ensure doesn't ask again
   mac_brew_ok
   mkdir -p "$GRAPE_STATE"
-  if [[ ${1:-} != --vm ]]; then
-    [[ -z $PORT_BIN ]] || die "Grape builds Linux apps as Mac apps with Homebrew's libraries, and Homebrew doesn't do Intel Macs anymore. the Linux VM works: gurt grape setup --vm"
+  if [[ ${1:-} != --vm && -z $PORT_BIN ]]; then   # (an Intel Mac only has the VM: native builds need Homebrew's libraries)
     msg "🍇 getting what Grape builds Linux apps with (GTK, libadwaita, meson…) from Homebrew"
     local f; read -ra f <<<"$GRAPE_BREW_TOOLS $GRAPE_BREW_GNOME"; grape_brew "${f[@]}" || die "Homebrew couldn't install them"
     msg "Grape is ready 🍇 gurt grape install <app> builds a Linux app as a Mac app. the Linux VM (for apps that can't): gurt grape setup --vm"
@@ -11813,6 +11814,9 @@ grape_install() { # [--vm] spec → a native Mac app when it can be, else into t
   [[ ${1:-} == --vm ]] && { vm=true; shift; }
   (( $# )) || die "install what tho"
   spec=$1
+  if [[ -n $PORT_BIN ]] && ! $vm; then   # no Homebrew, no native builds: don't try, don't warn
+    vm=true; msg2 "on an Intel Mac, Linux apps run in gurt's Linux VM (building them as Mac apps needs Homebrew)"
+  fi
   if ! $vm && id=$(grape_flathub_id "$spec"); then
     if grape_native_install "$id"; then return 0; fi
     warn "$id can't run natively on a Mac: $GRAPE_FAIL"
@@ -11837,7 +11841,7 @@ grape_remove() { # app (a native one: its id or name) or a VM spec
 grape_status() { # key=value, for GURT's app
   local st; st=$(mac_vm_state || true)
   printf '%s\n' "xquartz=$(grape_xquartz_app >/dev/null && echo yes || echo no)" "vm=${st:-none}" \
-    "x11=$(grape_x11_on && echo yes || echo no)" "vmready=$(grape_ready && echo yes || echo no)" "ready=yes" \
+    "x11=$(grape_x11_on && echo yes || echo no)" "vmready=$(grape_ready && echo yes || echo no)" "ready=yes" "vmonly=$([[ -n $PORT_BIN ]] && echo yes || echo no)" \
     "native=$(find "$GRAPE_NATIVE" -mindepth 2 -maxdepth 2 -name .grape 2>/dev/null | grep -c . || true)" \
     "display=$([[ -n ${DISPLAY:-}$(launchctl getenv DISPLAY 2>/dev/null || true) ]] && echo yes || echo no)" \
     "apps=$( { [[ -f $GRAPE_STATE/apps.tsv ]] && grep -c . "$GRAPE_STATE/apps.tsv"; } || echo 0)" \
@@ -11852,7 +11856,7 @@ grape_help() {
   gurt grape install <app>    a Linux app, built from its Flathub recipe as a real Mac app (in Launchpad)
                               can't be native? it goes in gurt's Linux VM instead (--vm: straight there)
   gurt grape remove <app>     and out again        gurt grape upgrade   rebuild the ones that updated
-  gurt grape setup [--vm]     the build tools from Homebrew (--vm: XQuartz + the Linux VM)
+  gurt grape setup [--vm]     the build tools from Homebrew (--vm, and always on an Intel Mac: XQuartz + the Linux VM)
   gurt grape search <term>    Linux apps Grape can build (Main GURT's Flathub apps, or any Flathub id)
   gurt grape apps             the Linux apps you have (id, name, what it is)
   gurt grape run <app> [file] open one (your files are at the same path in the VM)
