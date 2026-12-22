@@ -30,7 +30,7 @@ esac
 grep -qx "pm=$want" /tmp/paths.txt || fail "gurt didn'"'"'t find $want"
 ./gurt doctor > /tmp/doctor.txt 2>&1 || true; head -n 30 /tmp/doctor.txt
 ./gurt info jq
-./gurt search jq | head -n 8
+./gurt search jq | sed -n 1,8p   # (not head: it hangs up early, and pipefail makes that a failure)
 ./gurt update || true
 
 # an app from the BSD'"'"'s own repo, through gurt (it hands it to the package manager)
