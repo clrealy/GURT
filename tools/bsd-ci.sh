@@ -37,7 +37,7 @@ grep -qx "pm=$want" /tmp/paths.txt || fail "gurt didn'"'"'t find $want"
 ./gurt -y install jq; jq --version
 # a Python app, in its own venv (works everywhere)
 ./gurt -y install pip/cowsay; cowsay -t "gurt on $(uname -s)"
-./gurt -y remove pip/cowsay; ! command -v cowsay >/dev/null || fail "pip/cowsay is still there"
+./gurt -y remove pip/cowsay; hash -r; ! command -v cowsay >/dev/null || fail "pip/cowsay is still there"
 
 if [ "$(uname -s)" = FreeBSD ]; then
   # a Debian program through FreeBSD'"'"'s Linux layer

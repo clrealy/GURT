@@ -1629,7 +1629,7 @@ ar_x() { # file.deb dir → its members (a .deb is an ar archive: 60-byte header
   while (( off + 60 <= size )); do
     n=$(dd if="$f" iflag=skip_bytes,count_bytes skip="$off" count=16 bs=64K status=none); n=${n%% *}; n=${n%/}
     s=$(dd if="$f" iflag=skip_bytes,count_bytes skip=$((off + 48)) count=10 bs=64K status=none); s=${s%% *}
-    [[ $n =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $s =~ ^[0-9]+$ ]] || return 1
+    [[ $n =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && $s =~ ^[0-9]+$ ]] || return 1
     dd if="$f" of="$to/$n" iflag=skip_bytes,count_bytes skip=$((off + 60)) count="$s" bs=64K status=none || return 1
     off=$((off + 60 + s + s % 2))
   done
@@ -2341,7 +2341,8 @@ remove_pkg_files() { # key → remove_pkg, minus the Pond part
   if (( ${#rdeps[@]} )) && ! $FORCE; then die "$(pretty "$key") is needed by: ${rdeps[*]} (use --force to yeet it anyway)"; fi
   [[ -n ${INSTALL_QUIET:-} ]] || msg "removing $(pretty "$key")"
   local rel keep=""
-  [[ -z $R ]] && keep=$(sed 's|^|/|' "$dbd/files" | sys_owned)
+  # (gurt's own venvs are left out: their python is a link to your distro's, and the whole folder goes below)
+  [[ -z $R ]] && keep=$(sed 's|^|/|' "$dbd/files" | { grep -vE '/lib/gurt-(pip|npm|cargo)/' || true; } | sys_owned)
   while IFS= read -r rel; do
     [[ -n $rel ]] || continue
     if [[ -n $keep ]] && grep -qxF -- "/$rel" <<<"$keep"; then warn "kept /$rel — your distro owns it"; continue; fi
@@ -6325,11 +6326,11 @@ lang_install() { # src name reason
              { rm -rf "$work"; die "cargo couldn't build $name"; }
            rm -f "$app/.crates.toml" "$app/.crates2.json" ;;
   esac
-  # its own commands → $GURT_PREFIX/bin (pip: not python/pip/activate, the venv's own bits)
+  # its own commands → $GURT_PREFIX/bin (pip: not python/pip/activate, the venv's own bits. Python 3.14 has a 𝜋thon too)
   for e in "$app"/bin/*; do
     b=${e##*/}
     [[ -x $e && ! -d $e ]] || continue
-    if [[ $src == pip ]]; then case $b in python|python3|python3.*|pip|pip3|pip3.*|activate*|Activate*|*.py|*.pyc) continue ;; esac; fi
+    if [[ $src == pip ]]; then case $b in python|python3|python3.*|𝜋thon|pip|pip3|pip3.*|activate*|Activate*|*.py|*.pyc) continue ;; esac; fi
     ln -s "$pre/bin/$b" "$stage$GURT_PREFIX/bin/$b"; links=$((links + 1))
   done
   (( links )) || warn "$name has no commands to run (it's a library?). it's in $pre"

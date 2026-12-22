@@ -31,9 +31,9 @@ deb emptymeta "libcap-test, langs, systemd-libs"   # no files at all, only depen
 # a file its owner can't read (Fedora's setup: etc/shadow, mode 000). dpkg-deb can't make one as a normal user, so by hand
 deb lockedfile "" etc/locked=secret
 ( cd "$t/build/lockedfile" && tar --owner=0 --group=0 -cf "$t/data.tar" --no-recursion ./etc && tar --owner=0 --group=0 --mode=000 -rf "$t/data.tar" ./etc/locked &&
-  tar --owner=0 --group=0 -czf "$t/control.tar.gz" -C DEBIAN ./control ) && gzip -f "$t/data.tar" && echo 2.0 > "$t/debian-binary"
+  tar --owner=0 --group=0 -czf "$t/control.tar.gz" -C DEBIAN ./control ) && gzip -f "$t/data.tar" && echo 2.0 > "$t/debian-binary" && echo sig > "$t/_gpgorigin"   # (signed, like GURT's own .deb)
 { printf '!<arch>\n'
-  for f in debian-binary control.tar.gz data.tar.gz; do s=$(stat -c %s "$t/$f")
+  for f in debian-binary control.tar.gz data.tar.gz _gpgorigin; do s=$(stat -c %s "$t/$f")
     printf '%-16s%-12s%-6s%-6s%-8s%-10s`\n' "$f" 0 0 0 100644 "$s"; cat "$t/$f"; (( s % 2 )) && printf '\n'; done; true
 } > "$m/pool/lockedfile_1.0-1_$da.deb"
 deb xz-utils "" 'usr/bin/xz=#!/bin/sh'
