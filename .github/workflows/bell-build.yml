@@ -9,11 +9,11 @@ name: bell-build
 on:
   push:
     branches: [main]
-    paths: ["bell/**", ".github/workflows/bell-build.yml", "tools/bell-row.sh", "tools/bell-build.sh"]
-  workflow_dispatch:
+    paths: ["bell/**", ".github/workflows/bell-build.yml", "tools/bell-row.sh", "tools/bell-build.sh", "tools/bell-tryout.sh"]
+  workflow_dispatch:   # (on a branch: builds and checks, never signs or releases)
 permissions:
   contents: write
-concurrency: { group: bell-build, cancel-in-progress: false }
+concurrency: { group: "bell-build-${{ github.ref }}", cancel-in-progress: false }
 jobs:
   plan:
     runs-on: ubuntu-24.04
@@ -78,6 +78,12 @@ jobs:
         id: build
         run: tools/bell-build.sh out
         continue-on-error: true   # what did build (and is clean) still gets released
+      # a bare root with only GURT's packages: everything loads, the tools work, GURT's gcc builds GNU sed. fails = nothing released
+      - name: it all works with nothing else around
+        run: |
+          v=$(sed -n 's/^pkgver=//p' bell/sed/GURTBUILD); sum=$(sed -n 's/^_sum=//p' bell/sed/GURTBUILD)
+          curl -fsSL --retry 3 -o sed.tar.xz "https://ftp.gnu.org/gnu/sed/sed-$v.tar.xz" && echo "$sum  sed.tar.xz" | sha256sum -c -
+          sudo tools/bell-tryout.sh out "" "$PWD/sed.tar.xz"
       - name: only what's new goes on, with its line for the package list
         run: |
           mkdir -p new; shopt -s nullglob
@@ -88,6 +94,7 @@ jobs:
             tools/bell-row.sh "new/$tag/$b" "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag" | tee "new/$tag/$b.row"
           done
       - name: sign it
+        if: github.ref == 'refs/heads/main'
         env: { KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
         run: |
           [ -n "$KEY" ] || { echo "::warning::no GURT_SIGNING_KEY secret: built, but nothing gets released"; exit 0; }
@@ -104,7 +111,7 @@ jobs:
 
   release:
     needs: build
-    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
     steps:
@@ -126,7 +133,7 @@ jobs:
   # the package lists: every bell-* release's .row lines, newest version of each package, signed
   index:
     needs: [plan, release]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
     steps:

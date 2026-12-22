@@ -1,0 +1,27 @@
+pkgname=gzip
+pkgver=1.15
+_sum=9aa0cc780dec156b8282844833b342ab7cb08c25d2cd9a1869cdd0df31deff48
+pkgrel=1
+pkgdesc=".gz files"
+url="https://www.gnu.org/software/gzip/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc sed grep)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/gzip/gzip-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}

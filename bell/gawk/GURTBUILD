@@ -1,0 +1,28 @@
+pkgname=gawk
+pkgver=5.4.1
+_sum=07f6f7342b7febe4313fc2c2542ad93d64fe20ad8717200109f105a826f5fd37
+pkgrel=1
+pkgdesc="GNU awk: a small language for text in columns"
+url="https://www.gnu.org/software/gawk/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc readline ncurses)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/gawk/gawk-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking --libexecdir=/usr/lib --without-mpfr --disable-pma
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  sed -i -E 's/ -I[^ "]*bell-sysroot[^ "]*//g' "$pkgdir/usr/bin/gawkbug"   # (it notes down the flags it was built with)
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}

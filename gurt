@@ -3199,8 +3199,23 @@ pond_install() { # src name reason [key-src command…] → it, and what it need
   [[ $reason == explicit ]] && pond_export "$src" "$name" "$reason" "$ksrc"
   return 0
 }
+# tools your system (and gurt) runs on. a Pond's sed or tar only sees the Pond and your home, and gurt needs sed to start
+# a Pond's sed: when your system has its own, that one keeps the name
+POND_BASE_CMDS=" [ arch b2sum base32 base64 basename basenc cat chcon chgrp chmod chown chroot cksum comm cp csplit cut date dd df dir \
+dircolors dirname du echo env expand expr factor false fmt fold groups head hostid id install join link ln logname ls md5sum mkdir \
+mkfifo mknod mktemp mv nice nl nohup nproc numfmt od paste pathchk pinky pr printenv printf ptx pwd readlink realpath rm rmdir runcon \
+seq sha1sum sha224sum sha256sum sha384sum sha512sum shred shuf sleep sort split stat stdbuf stty sum sync tac tail tee test timeout \
+touch tr true truncate tsort tty uname unexpand uniq unlink users vdir wc who whoami yes sh bash dash sed grep egrep fgrep awk gawk mawk \
+find xargs tar gzip gunzip zcat bzip2 bunzip2 bzcat xz unxz xzcat zstd unzstd zstdcat diff cmp patch file curl wget git python3 perl \
+bwrap sudo doas mount umount unshare script flock getopt ldd ldconfig gpg gpgv openssl make cc gcc c++ g++ cpp ld as ar nm ranlib strip \
+objcopy objdump readelf m4 "
+pond_base_cmd() { # command → is it one of those, and does your system have its own?
+  local d; [[ $POND_BASE_CMDS == *" $1 "* ]] || return 1
+  while IFS= read -r -d: d; do [[ $d && $d != "$GURT_PREFIX/bin" && $d != "$OWN_BIN" && -x $d/$1 ]] && return 0; done <<<"$PATH:"
+  return 1
+}
 pond_export() { # src name reason [key-src] → on your system: a command for each of the app's programs, its menu entries + icons
-  local src=$1 name=$2 reason=$3 ksrc=${4:-$1} root key files work pfx self rel b n d icon ver desc
+  local src=$1 name=$2 reason=$3 ksrc=${4:-$1} root key files work pfx self rel b n d icon ver desc kept=()
   root=$(pond_root "$src"); key=$(pkey "$ksrc" "$name"); files="$root/var/lib/gurt/local/$key/files"
   [[ -f $files ]] || die "the Pond has no record of $ksrc/$name"
   self=$(gurt_self); pfx=$GURT_PREFIX
@@ -3210,6 +3225,7 @@ pond_export() { # src name reason [key-src] → on your system: a command for ea
       usr/bin/*|usr/games/*|bin/*|usr/local/bin/*)
         case ${rel%/*} in usr/bin|usr/games|bin|usr/local/bin) ;; *) continue ;; esac   # its own programs, not ones in subfolders
         b=${rel##*/}; [[ -e $work/pkg$pfx/bin/$b ]] && continue
+        pond_base_cmd "$b" && { kept+=("$b"); continue; }
         printf '#!/bin/sh\n# gurt: %s/%s lives in the %s Pond (%s)\nexec "%s" pond run %s "/%s" "$@"\n' "$src" "$name" "$(pond_name "$src")" "$root" "$self" "$src" "$rel" > "$work/pkg$pfx/bin/$b"
         chmod 755 "$work/pkg$pfx/bin/$b" ;;
       usr/share/applications/*.desktop|usr/local/share/applications/*.desktop)
@@ -3222,7 +3238,7 @@ pond_export() { # src name reason [key-src] → on your system: a command for ea
   done < "$files"
   # Debian names some commands figlet-figlet / vim.basic and makes `figlet` with update-alternatives (gurt runs no
   # install scripts): no command called like the app? then its own name points at that one
-  if [[ ! -e $work/pkg$pfx/bin/$name ]]; then
+  if [[ ! -e $work/pkg$pfx/bin/$name ]] && ! pond_base_cmd "$name"; then
     for b in "$work/pkg$pfx/bin/$name"-* "$work/pkg$pfx/bin/$name".*; do
       [[ -f $b ]] && { cp -p "$b" "$work/pkg$pfx/bin/$name"; break; }
     done
@@ -3235,7 +3251,9 @@ pond_export() { # src name reason [key-src] → on your system: a command for ea
   ( cd "$work/pkg" && pack_pkgdir "$work" "$BUILT_PKG" )
   rm -rf "$work"
   INSTALL_QUIET=1 install_file "$BUILT_PKG" "$reason"
-  if [[ -x $GURT_PREFIX/bin/$name ]]; then msg2 "🦆 $name runs from the Pond: it's in your app menu (if it has a window), or run: $name"
+  if (( ${#kept[@]} )); then
+    msg2 "🦆 your system has its own ${kept[*]:0:6}$( (( ${#kept[@]} > 6 )) && echo " …"), and keeps using it. the Pond's: gurt pond run $src ${kept[0]}"
+  elif [[ -x $GURT_PREFIX/bin/$name ]]; then msg2 "🦆 $name runs from the Pond: it's in your app menu (if it has a window), or run: $name"
   else msg2 "🦆 $name is in the Pond: its menu entry is in your app menu, or: gurt pond run $src <command>"; fi
 }
 # ───────────────────────── 🧱 standalone: gurt without your package manager ─────────────────────────

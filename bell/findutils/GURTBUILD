@@ -1,0 +1,27 @@
+pkgname=findutils
+pkgver=4.11.0
+_sum=bfd19cb06cc71f3352d567e90284d8cdac02ac89774bbeadf0b533b0c11432fd
+pkgrel=1
+pkgdesc="find and xargs"
+url="https://www.gnu.org/software/findutils/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/findutils/findutils-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking --libexecdir=/usr/lib --localstatedir=/var/lib/locate --without-selinux
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/var" "$pkgdir/usr/share/info/dir"
+}

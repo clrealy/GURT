@@ -1,0 +1,27 @@
+pkgname=diffutils
+pkgver=3.12
+_sum=7c8b7f9fc8609141fdea9cece85249d308624391ff61dedaf528fcb337727dfd
+pkgrel=1
+pkgdesc="diff, cmp and friends"
+url="https://www.gnu.org/software/diffutils/"
+license="GPL-3.0-or-later"
+maintainer="clrealy"
+category="system"
+arch=(x86_64 aarch64)
+depends=(sys/glibc)
+makedepends=(cc make)
+source=("https://ftp.gnu.org/gnu/diffutils/diffutils-$pkgver.tar.xz")
+sha256sums=("$_sum")
+_lib=/usr/lib/$CARCH-linux-gnu   # where the base's C library looks (sys/glibc)
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --libdir="$_lib" --disable-dependency-tracking
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm -rf "$pkgdir/usr/share/info/dir" "$pkgdir/usr/share/doc"
+}
