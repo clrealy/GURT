@@ -15,7 +15,8 @@ fake "$b/sw_vers" 'echo 15.7.1'
 fake "$b/sudo" 'while [[ ${1:-} == -* ]]; do shift; done; echo "sudo $*" >> "$T_LOG"; exec "$@"'
 fake "$b/ditto" 'if [[ $1 == -x ]]; then exec unzip -q "$3" -d "$4"; fi; mkdir -p "$2"; exec cp -a "$1/." "$2/"'
 fake "$b/xattr" 'echo "xattr $*" >> "$T_LOG"'
-fake "$b/pkgutil" 'case $1 in --pkgs) cat "$T_PKGS" ;; esac'
+fake "$b/pkgutil" 'case $1 in --pkgs) cat "$T_PKGS" ;; --pkg-info) echo "volume: $T_ROOT"; echo "location: opt" ;;
+  --only-files) printf "tool box/a b\nsolo\n" ;; --only-dirs) printf "tool box\nyours\n" ;; --forget) : > "$T_PKGS" ;; esac'
 fake "$b/installer" 'echo "installer $*" >> "$T_LOG"; echo org.toolbox.pkg >> "$T_PKGS"'
 for x in hdiutil brew limactl mas; do fake "$b/$x" 'echo "$(basename "$0") $*" >> "$T_TRAP"; exit 1'; done
 rm "$b/limactl" "$b/mas"
@@ -44,7 +45,7 @@ printf '[{"token":"duck","version":"1.0","name":["Duck"],"desc":"A duck"},{"toke
 printf 'pkgname = coolthing\npkgver = 1\npkgdesc = cool\nmac_cask = duck\n' > "$t/repo/packages/coolthing/.gurtinfo"; touch "$t/repo/packages/coolthing/GURTBUILD"
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 export HOME="$t/home" GURT_CACHE="$t/cache" GURT_REPO_DIR="$t/repo" GURT_PLAIN=1 GURT_NO_WIZARD=1 GURT_PORT_PREFIX="$mp" GURT_CASK_API="file://$api" GURT_APPDIR="$apps" \
-  T_LOG="$t/log" T_TRAP="$t/trap" T_PKGS="$t/pkgs" T_PORTS="$t/ports" PATH="$b:$PATH"
+  T_LOG="$t/log" T_TRAP="$t/trap" T_PKGS="$t/pkgs" T_ROOT="$t/root" T_PORTS="$t/ports" PATH="$b:$PATH"
 db=$t/home/.local/share/gurt/db; g() { "$gurt" -y "$@" > "$t/out" 2>&1 < /dev/null; }; must() { g "$@" || { cat "$t/out"; fail "gurt $*"; }; }
 fresh() { rm -f "$t"/cache/cask/*.json; }
 
@@ -66,6 +67,8 @@ if g install cask/duck; then fail "it installed over an app of yours"; fi
 if g install cask/siliconly; then fail "an Apple Silicon app went on an Intel Mac"; fi
 grep -q 'only for Apple Silicon' "$t/out" || { cat "$t/out"; fail "it doesn't say why"; }
 must install cask/toolbox; grep -q '^sudo installer -pkg' "$t/log" && grep -qx 'pkgid = org.toolbox.pkg' "$db/cask:toolbox/info" || { cat "$t/out"; fail "a .pkg cask"; }
+mkdir -p "$t/root/opt/tool box" "$t/root/opt/yours"; touch "$t/root/opt/tool box/a b" "$t/root/opt/solo" "$t/root/opt/yours/file"
+must remove toolbox; [[ ! -e "$t/root/opt/tool box" && ! -e $t/root/opt/solo && -e $t/root/opt/yours/file && ! -s $t/pkgs ]] || { cat "$t/out"; find "$t/root"; fail "a .pkg cask didn't come out clean"; }
 must install jq; grep -q "^sudo $mp/bin/port -N install jq" "$t/log" && [[ -d $db/port:jq ]] || { cat "$t/out"; fail "jq didn't come from MacPorts"; }
 must info jq; grep -q 'MacPorts      : jq 1.7 - Command-line JSON' "$t/out" || { cat "$t/out"; fail "gurt info jq"; }
 echo 1.8 > "$t/ports/ver"; must update; grep -q 'port/jq 1.7 -> 1.8' "$t/out" || { cat "$t/out"; fail "gurt update doesn't see jq 1.8"; }

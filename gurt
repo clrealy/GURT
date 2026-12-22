@@ -1456,11 +1456,10 @@ repo_info()     { echo "$GURT_REPO_DIR/$PKG_TREE/$1/.gurtinfo"; }
 is_gurt_pkg()   { [[ -f $(repo_info "$1") ]]; }
 # download alias → real Main GURT package name
 alias_lookup()  {
-  local f
-  for f in "$GURT_REPO_DIR/$PKG_TREE"/*/.gurtinfo; do
-    grep -qxF "alias = $1" "$f" && { basename "$(dirname "$f")"; return 0; }
-  done
-  return 1
+  local f   # (one grep over all of them: one each took a minute and a half on a Mac)
+  f=$(printf '%s\0' "$GURT_REPO_DIR/$PKG_TREE"/*/.gurtinfo | xargs -0 grep -lxF -- "alias = $1" /dev/null 2>/dev/null | sed -n 1p) || true
+  [[ -n $f ]] || return 1
+  f=${f%/.gurtinfo}; echo "${f##*/}"
 }
 is_hidden()     { grep -qx 'hidden = true' "$(repo_info "$1")" 2>/dev/null; }
 repo_ver()      { local f; f=$(repo_info "$1"); echo "$(info_get "$f" pkgver)-$(info_get "$f" pkgrel)"; }
@@ -10937,12 +10936,14 @@ mac_pkg_remove() { # id → every file it installed, then macOS forgets it
   mac_pkg_forget "$ids"
 }
 mac_pkg_forget() { # package ids → every file macOS's installer put in for them, gone
-  local p vol rel
+  local p vol rel pre f
   for p in $1; do
     vol=$(pkgutil --pkg-info "$p" 2>/dev/null | sed -n 's/^volume: //p'); vol=${vol:-/}
     rel=$(pkgutil --pkg-info "$p" 2>/dev/null | sed -n 's/^location: //p')
-    pkgutil --only-files --files "$p" 2>/dev/null | while IFS= read -r f; do asroot rm -f -- "${vol%/}/${rel:+$rel/}$f"; done
-    pkgutil --only-dirs --files "$p" 2>/dev/null | sort -r | while IFS= read -r f; do asroot rmdir -- "${vol%/}/${rel:+$rel/}$f" 2>/dev/null || true; done
+    # (all of them at once: XQuartz has thousands, and a sudo for each took forever)
+    pre="${vol%/}/${rel:+$rel/}"
+    pkgutil --only-files --files "$p" 2>/dev/null | while IFS= read -r f; do [[ -n $f ]] && printf '%s%s\0' "$pre" "$f"; done | asroot xargs -0 rm -f --
+    pkgutil --only-dirs --files "$p" 2>/dev/null | sort -r | while IFS= read -r f; do [[ -n $f ]] && printf '%s%s\0' "$pre" "$f"; done | asroot xargs -0 rmdir -- 2>/dev/null || true
     asroot pkgutil --forget "$p" >/dev/null || true
   done
 }

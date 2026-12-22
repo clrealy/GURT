@@ -264,13 +264,14 @@ jobs:
           gurt search rectangle | tee s.txt; grep -q '^cask/rectangle ' s.txt
           gurt -y install rectangle && test -x /Applications/Rectangle.app/Contents/MacOS/Rectangle && codesign --verify --deep /Applications/Rectangle.app
           gurt -y install cask/iterm2 && test -x /Applications/iTerm.app/Contents/MacOS/iTerm2
-          gurt -y install firefox && test -x /Applications/Firefox.app/Contents/MacOS/firefox && lipo -archs /Applications/Firefox.app/Contents/MacOS/firefox | grep x86_64
+          gurt -y install vlc && test -x /Applications/VLC.app/Contents/MacOS/VLC && lipo -archs /Applications/VLC.app/Contents/MacOS/VLC | grep x86_64
+          ! gurt -y install firefox && test -x /Applications/Firefox.app/Contents/MacOS/firefox   # (the runner has its own: that one stays)
           gurt -y install cask/xquartz && test -d /Applications/Utilities/XQuartz.app
           gurt list | tee l.txt; grep -q '^cask/rectangle' l.txt && grep -q '^port/tree' l.txt
           gurt update
           gurt -y remove rectangle && test ! -e /Applications/Rectangle.app
           gurt -y remove cask/iterm2 && test ! -e /Applications/iTerm.app
-          gurt -y remove firefox && test ! -e /Applications/Firefox.app
+          gurt -y remove vlc && test ! -e /Applications/VLC.app
           gurt -y remove cask/xquartz && test ! -e /Applications/Utilities/XQuartz.app
           gurt -y remove port/tree && ! /opt/local/bin/port -q installed tree | grep active
           T
