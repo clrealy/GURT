@@ -8,6 +8,13 @@
 - Fixed: `sys/glibc` couldn't be built: the bot saved its release manager's key without the subkey that signs the releases. The bot checks every key it saves against the signature now.
 - Fixed: `sys/` sources signed by several people were refused when gurt only knew one of them. Someone the recipe trusts has to have signed it, nothing in there may be bad or revoked, and a stranger's extra signature doesn't matter.
 - Fixed: 1.6.0's release had no files to download, because GitHub retired the macOS version its Mac build ran on. It builds on macOS 15 now, and the release workflow can be run again for a tag that already exists.
+- Fixed: GURT's own bash, coreutils and util-linux needed libraries of the Ubuntu machine that built them (bash didn't start on Bell or in a GURT Pond). They need nothing but GURT's C library now, and CI doesn't release a base package that needs more.
+- FreeBSD: `apt/` apps come from Debian 12 there, whose apps fit its Linux layer's older glibc. An app that needs a newer one is refused with the reason, instead of going in and never starting.
+- Fixed: with Python 3.14, every `pip/` app put Python's `𝜋thon` command on your PATH, and removing the app left it there.
+- Fixed: gurt didn't start on FreeBSD (GNU's stat has another name there), and `pip/` on NetBSD couldn't find python3.
+- Fixed: Fedora Ponds broke halfway: two of Fedora's base packages (one with files even their owner can't read, one that is nothing but dependencies) and its language files, which ran into a stand-in gurt keeps there. A Pond gets the small language package now, not every language.
+- Fixed: `install.sh` on NetBSD 11 looked for packages in a folder that doesn't exist (and on ARM, under the wrong CPU name).
+- Fixed: `gurt convert` and `gurt key` told Mac users to go use the Linux VM. They run on the Mac itself now, and tools they need come from Homebrew.
 - Fixed: `gurt info` (and installs) could quit halfway on a Mac, because gurt stopped listening to Homebrew before it was done talking.
 - Fixed: Bell couldn't install anything, because GURT's release key (`sys/release-key.gpg`) wasn't in the repo to check its package list with.
 - Fixed: Ponds had no certificates, so https failed in every app in a Debian one (they get your system's now). A library like `liblz4-1` stopped a Pond install halfway. AUR builds in a Pond couldn't find gurt outside NixOS. Offline, an empty Pond counted as ready. Ubuntu 24.04 blocks the sandbox Ponds use: gurt offers to allow it (`gurt pond fix`).

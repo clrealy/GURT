@@ -4,7 +4,10 @@
 pkgname=util-linux
 pkgver=2.42.4
 _sum=fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec   # the tarball's sha256: pkgver + _sum are pinned by the sys-update bot
-pkgrel=1
+pkgrel=2
+_nc=6.6 _xc=4.5.2   # ncurses (cfdisk, more…) + libxcrypt (sulogin), built into the programs that use them
+_ncsum=355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11
+_xcsum=71513a31c01a428bccd5367a32fd95f115d6dac50fb5b60c779d5c7942aec071
 pkgdesc="util-linux (kernel.org): mount, fdisk, lsblk, dmesg and the libraries systemd uses"
 url="https://github.com/util-linux/util-linux"
 license="GPL-2.0-or-later"
@@ -16,14 +19,30 @@ makedepends=(cc make pkg-config)
 validpgpkeys=(B0C64D14301CC6EFAEDF60E4E4B71D5EEC39C284)   # Karel Zak
 _mm=$(cut -d. -f1,2 <<<"$pkgver")   # 2.40.2 → 2.40 (the folder on kernel.org)
 source=("https://cdn.kernel.org/pub/linux/utils/util-linux/v$_mm/util-linux-$pkgver.tar.xz"
-        "https://cdn.kernel.org/pub/linux/utils/util-linux/v$_mm/util-linux-$pkgver.tar.sign")
-sha256sums=("$_sum" SKIP)
+        "https://cdn.kernel.org/pub/linux/utils/util-linux/v$_mm/util-linux-$pkgver.tar.sign"
+        "https://invisible-island.net/archives/ncurses/ncurses-$_nc.tar.gz"
+        "https://github.com/besser82/libxcrypt/releases/download/v$_xc/libxcrypt-$_xc.tar.xz")
+sha256sums=("$_sum" SKIP "$_ncsum" "$_xcsum")
 
 build() {
-  cd "util-linux-$pkgver"
-  ./configure --prefix=/usr --libdir="/usr/lib/$CARCH-linux-gnu" --bindir=/usr/bin --sbindir=/usr/sbin --runstatedir=/run \
+  local own="$srcdir/own"   # static, only for this build: the package needs nothing but the C library
+  cd "$srcdir/ncurses-$_nc"
+  ./configure --prefix="$own" --includedir="$own/include" --without-shared --without-debug --without-ada --without-cxx --without-cxx-binding \
+    --without-manpages --without-tests --without-progs --enable-widec --with-default-terminfo-dir=/usr/share/terminfo \
+    --with-terminfo-dirs=/etc/terminfo:/lib/terminfo:/usr/lib/terminfo:/usr/share/terminfo \
+    --with-fallbacks=linux,xterm,xterm-256color,screen,screen-256color,tmux,tmux-256color,vt100,vt220,rxvt,ansi,dumb
+  make -j"$(nproc)" libs; make install.libs install.includes
+  cd "$srcdir/libxcrypt-$_xc"
+  ./configure --prefix="$own" --libdir="$own/lib" --disable-shared --enable-static --with-pic --disable-obsolete-api --disable-werror
+  make -j"$(nproc)"; make install
+  cd "$srcdir/util-linux-$pkgver"
+  CPPFLAGS="${CPPFLAGS:-} -I$own/include" LDFLAGS="${LDFLAGS:-} -L$own/lib" \
+    NCURSESW_CFLAGS="-I$own/include/ncursesw -I$own/include" NCURSESW_LIBS="-L$own/lib -lncursesw" \
+    ./configure --prefix=/usr --libdir="/usr/lib/$CARCH-linux-gnu" --bindir=/usr/bin --sbindir=/usr/sbin --runstatedir=/run \
     --disable-static --without-python --disable-login --disable-su --disable-runuser --disable-chfn-chsh \
-    --disable-nologin --disable-liblastlog2 --disable-makeinstall-chown
+    --disable-nologin --disable-liblastlog2 --disable-makeinstall-chown \
+    --without-tinfo --without-selinux --without-audit --without-udev --without-systemd --without-cryptsetup --without-libmagic --without-econf \
+    --without-readline --without-cap-ng --disable-cramfs
   make -j"$(nproc)"
 }
 

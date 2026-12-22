@@ -26,7 +26,9 @@ _patchsums=(1f608434364af86b9b45c8b0ea3fb3b165fb830d27697e6cdfc7ac17dee3287f
             df217ed3a9122aa2286d9b67bbe348661b6a9db262b580c29150dae55d532896)    # their sha256, in order
 _sum=0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba        # the tarball's sha256
 pkgver=$_base.$_patchlevel; [[ $_base == 0 ]] && pkgver=0   # 0 = not pinned yet
-pkgrel=1
+pkgrel=2
+_nc=6.6   # ncurses, only its terminal part, built into bash: GURT's base needs nothing from other distros
+_ncsum=355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11
 pkgdesc="GNU bash (gnu.org) with every official patch"
 url="https://www.gnu.org/software/bash/"
 license="GPL-3.0-or-later"
@@ -39,6 +41,8 @@ validpgpkeys=(7C0135FB088AAF6C66C650B9BB5869F064EA74AB)   # Chet Ramey
 source=("https://ftp.gnu.org/gnu/bash/bash-$_base.tar.gz"
         "https://ftp.gnu.org/gnu/bash/bash-$_base.tar.gz.sig")
 sha256sums=("$_sum" SKIP)
+source+=("https://invisible-island.net/archives/ncurses/ncurses-$_nc.tar.gz")
+sha256sums+=("$_ncsum")
 for (( _i = 1; _i <= _patchlevel; _i++ )); do
   _p=$(printf 'bash%s-%03d' "${_base//./}" "$_i")
   source+=("https://ftp.gnu.org/gnu/bash/bash-$_base-patches/$_p" "https://ftp.gnu.org/gnu/bash/bash-$_base-patches/$_p.sig")
@@ -54,8 +58,16 @@ prepare() {
 }
 
 build() {
-  cd "bash-$_base"
-  ./configure --prefix=/usr --without-bash-malloc --enable-readline
+  # the common terminals are compiled in, so the prompt works without a terminfo database too (a Pond has none)
+  cd "$srcdir/ncurses-$_nc"
+  ./configure --prefix=/usr --without-shared --without-debug --without-ada --without-cxx --without-cxx-binding --without-manpages \
+    --without-tests --without-progs --disable-widec --with-termlib=tinfo --with-default-terminfo-dir=/usr/share/terminfo \
+    --with-terminfo-dirs=/etc/terminfo:/lib/terminfo:/usr/lib/terminfo:/usr/share/terminfo \
+    --with-fallbacks=linux,xterm,xterm-256color,screen,screen-256color,tmux,tmux-256color,vt100,vt220,rxvt,ansi,dumb
+  make -j"$(nproc)" libs
+  cd "$srcdir/bash-$_base"
+  mkdir -p "$srcdir/tinfo" && cp "$srcdir/ncurses-$_nc/lib/libtinfo.a" "$srcdir/tinfo/"
+  LDFLAGS="${LDFLAGS:-} -L$srcdir/tinfo" bash_cv_termcap_lib=libtinfo ./configure --prefix=/usr --without-bash-malloc --enable-readline
   make -j"$(nproc)"
 }
 

@@ -8,11 +8,11 @@ on:
   push:
     branches: [main]
     paths: ["sys/**", ".github/workflows/sys-build.yml"]
-  workflow_dispatch:
+  workflow_dispatch:   # (on a branch: builds and checks, never signs or releases)
 permissions:
   contents: write
   pull-requests: write
-concurrency: { group: sys-build, cancel-in-progress: false }
+concurrency: { group: "sys-build-${{ github.ref }}", cancel-in-progress: false }
 jobs:
   plan:
     runs-on: ubuntu-24.04
@@ -63,7 +63,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential bc bison flex perl python3 cpio xz-utils zstd gpgv libssl-dev libelf-dev \
-            gawk texinfo gettext libfreetype-dev meson ninja-build gperf pkg-config python3-jinja2 python3-pyelftools \
+            gawk texinfo gettext meson ninja-build gperf pkg-config python3-jinja2 python3-pyelftools \
             libcap-dev libmount-dev libcrypt-dev rsync kmod
       - name: build sys/${{ matrix.recipe }}${{ matrix.variant && format(':{0}', matrix.variant) || '' }}
         env: { GURT_SRC: sys, GURT_VARIANT: "${{ matrix.variant }}" }
@@ -72,7 +72,10 @@ jobs:
           ./gurt build "sys/${{ matrix.recipe }}" out
           f="out/${{ matrix.name }}-${{ matrix.ver }}-${{ matrix.rel }}-${{ matrix.arch }}.gurt"
           [ -f "$f" ] || { echo "::error::expected $f"; ls out; exit 1; }
+      - name: it needs nothing but GURT's base (no library of the distro it was built on)
+        run: tools/sys-needs.sh out/*.gurt
       - name: sign it
+        if: github.ref == 'refs/heads/main'
         env: { KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
         run: |
           [ -n "$KEY" ] || { echo "::warning::no GURT_SIGNING_KEY secret: built, but nothing gets released"; exit 0; }
@@ -89,7 +92,7 @@ jobs:
 
   release:
     needs: build
-    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}", KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
     steps:

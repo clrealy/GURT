@@ -42,7 +42,12 @@ if [[ -n $BSD ]]; then
     for _d in /usr/local/bin /usr/pkg/bin /usr/pkg/gnu/bin; do
       [[ -x $_d/g$_n ]] && { [[ $(readlink "$_gb/$_n" 2>/dev/null) == "$_d/g$_n" ]] || ln -sf "$_d/g$_n" "$_gb/$_n"; break; }
     done
+    [[ $_n == stat && -x /usr/local/bin/gnustat ]] && ln -sf /usr/local/bin/gnustat "$_gb/stat"   # (FreeBSD: its own gstat is about disks)
   done
+  if [[ $BSD == netbsd && ! -e /usr/pkg/bin/python3 ]]; then   # pkgsrc only has python3.11, python3.14…: the newest is python3
+    _v=0; for _p in /usr/pkg/bin/python3.*; do _p=${_p##*/python3.}; [[ $_p =~ ^[0-9]+$ ]] && (( _p > _v )) && _v=$_p; done
+    (( _v )) && { printf '#!/bin/sh\nexec /usr/pkg/bin/python3.%s "$@"\n' "$_v" > "$_gb/python3"; chmod 755 "$_gb/python3"; }
+  fi
   if [[ ! -x $_gb/uname ]]; then
     printf '%s\n' '#!/bin/sh' '# gurt: the BSDs say amd64 / arm64, Linux packages (and gurt) say x86_64 / aarch64' \
       'case "$1" in -m|-p) case $(/usr/bin/uname -m) in amd64) echo x86_64 ;; arm64|aarch64) echo aarch64 ;; i386) echo i686 ;; *) /usr/bin/uname "$@" ;; esac ;;' \
@@ -100,6 +105,7 @@ BELL=false; BELL_OS_RELEASE=${BELL_OS_RELEASE:-/etc/os-release}
 BELL_REPO=${BELL_REPO:-https://github.com/clrealy/GURT/releases/download/bell-repo}
 BELL_KEYRING=${BELL_KEYRING:-}   # empty: sys/release-key.gpg from Main GURT (GURT's release key)
 APT_MIRROR="${APT_MIRROR:-https://deb.debian.org/debian}"
+if [[ $BSD == freebsd ]]; then APT_SUITE="${APT_SUITE:-bookworm}"; fi   # its Linux layer has an older glibc (Rocky 9's 2.34): Debian 12's apps fit it
 APT_SUITE="${APT_SUITE:-stable}"     # several suites, the first that has a package wins; url|suite takes it from another mirror
 APT_KEY="${APT_KEY:-}"                # a keyring to check the apt mirror's signature with
 APT_COMPONENTS="${APT_COMPONENTS:-main contrib}"
@@ -1624,7 +1630,7 @@ ar_x() { # file.deb dir → its members (a .deb is an ar archive: 60-byte header
   while (( off + 60 <= size )); do
     n=$(dd if="$f" iflag=skip_bytes,count_bytes skip="$off" count=16 bs=64K status=none); n=${n%% *}; n=${n%/}
     s=$(dd if="$f" iflag=skip_bytes,count_bytes skip=$((off + 48)) count=10 bs=64K status=none); s=${s%% *}
-    [[ $n =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $s =~ ^[0-9]+$ ]] || return 1
+    [[ $n =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ && $s =~ ^[0-9]+$ ]] || return 1
     dd if="$f" of="$to/$n" iflag=skip_bytes,count_bytes skip=$((off + 60)) count="$s" bs=64K status=none || return 1
     off=$((off + 60 + s + s % 2))
   done
@@ -1705,7 +1711,11 @@ fetch_sources() {
 # write .FILES/.DIRS/.PKGINFO and tar $pkgdir up into a .gurt  (args: work outfile, cwd = pkgdir)
 pack_pkgdir() {
   local work=$1 out=$2 top=()
-  [[ -n $(find . -mindepth 1 -print | head -n1) ]] || die "nothing to package (empty \$pkgdir)"
+  # (another distro's package can be only dependencies: Fedora's fedora-release)
+  [[ -n ${EMPTY_OK:-} || -n $(find . -mindepth 1 -print -quit) ]] || die "nothing to package (empty \$pkgdir)"
+  # files nobody can read (etc/shadow in Fedora's setup, mode 000) get packed too: readable for their owner, root
+  find . -type d ! -perm -u+rx -exec chmod u+rx {} \;
+  find . -type f ! -perm -u+r -exec chmod u+r {} +
   find . -mindepth 1 ! -type d | sed 's|^\./||' | LC_ALL=C sort > "$work/.FILES"
   find . -mindepth 1 -type d   | sed 's|^\./||' | LC_ALL=C sort > "$work/.DIRS"
   mapfile -t top < <(find . -mindepth 1 -maxdepth 1 | sed 's|^\./||')
@@ -1849,6 +1859,18 @@ bsd_lx_on() { # what → Linux packages from here on go to /compat/linux (or sto
   bsd_lx_ok || die "$1 is Linux programs, and $BSD_NAME can't run those 😈 build it from source instead: Main GURT recipes do (gurt install <name>), and so does $([[ $BSD == netbsd ]] && echo pkgsrc || echo "$BSD_NAME's ports tree")"
   LX_ROOT=${GURT_LX_ROOT:-/compat/linux}; NOBOX=true
   bsd_lx_ensure
+}
+lx_glibc_ok() { # what file.gurt → FreeBSD: stop when its programs want a newer glibc than the Linux layer has (they'd never start)
+  [[ -n $BSD && -n $LX_ROOT && -z $POND ]] && ! $FORCE || return 0
+  local t f have need libc=""
+  for f in "$R$LX_ROOT/usr/lib64/libc.so.6" "$R$LX_ROOT/lib64/libc.so.6"; do [[ -e $f ]] && { libc=$f; break; }; done
+  [[ -n $libc ]] || return 0
+  have=$(LC_ALL=C grep -aoE 'GNU C Library [^,]*version 2\.[0-9]+' "$libc" | grep -oE '2\.[0-9]+$' | sort -V | tail -n1 || true)
+  t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-elf.XXXXXX"); tar -xzf "$2" -C "$t" 2>/dev/null || true
+  need=$(find "$t" -type f -print0 | while IFS= read -r -d '' f; do is_elf "$f" && LC_ALL=C grep -aoE 'GLIBC_2\.[0-9]+' "$f"; done | sed 's/GLIBC_//' | sort -Vu | tail -n1 || true)
+  rm -rf "$t"
+  [[ -n $have && -n $need && $have != "$need" && $(printf '%s\n' "$have" "$need" | sort -V | tail -n1) == "$need" ]] || return 0
+  die "$1 needs glibc $need, and $BSD_NAME's Linux layer has $have, so it wouldn't start 😈 look for it in $BSD_NAME's own packages (gurt install <name>) or an older release's (apt/ takes Debian 12's here)"
 }
 bsd_lx_ensure() { # FreeBSD's Linux layer: on, with a Linux userland in /compat/linux
   $LX_DONE && return 0
@@ -2029,6 +2051,7 @@ install_file() { # file.gurt [reason]
   while IFS= read -r rel; do
     [[ -e $R/$rel || -L $R/$rel ]] || continue
     [[ -f $dbd/files ]] && grep -qxF "$rel" "$dbd/files" && continue
+    [[ -n $POND && $rel == usr/lib/locale/locale-archive && ! -s $R/$rel ]] && continue   # pond_init's empty stand-in
     if [[ -L $R/$rel ]]; then   # the same link that's already there (merged /usr: bin → usr/bin) isn't a conflict
       [[ -n $links ]] || links=$(tar -tvzf "$f" 2>/dev/null | sed -n 's|^l.* \(\./\)\{0,1\}\([^ ]*\) -> \(.*\)$|\2\t\3|p'; echo .)
       grep -qxF "$rel"$'\t'"$(readlink "$R/$rel")" <<<"$links" && continue
@@ -2331,7 +2354,8 @@ remove_pkg_files() { # key → remove_pkg, minus the Pond part
   if (( ${#rdeps[@]} )) && ! $FORCE; then die "$(pretty "$key") is needed by: ${rdeps[*]} (use --force to yeet it anyway)"; fi
   [[ -n ${INSTALL_QUIET:-} ]] || msg "removing $(pretty "$key")"
   local rel keep=""
-  [[ -z $R ]] && keep=$(sed 's|^|/|' "$dbd/files" | sys_owned)
+  # (gurt's own venvs are left out: their python is a link to your distro's, and the whole folder goes below)
+  [[ -z $R ]] && keep=$(sed 's|^|/|' "$dbd/files" | { grep -vE '/lib/gurt-(pip|npm|cargo)/' || true; } | sys_owned)
   while IFS= read -r rel; do
     [[ -n $rel ]] || continue
     if [[ -n $keep ]] && grep -qxF -- "/$rel" <<<"$keep"; then warn "kept /$rel — your distro owns it"; continue; fi
@@ -3640,6 +3664,14 @@ need_tool() { # cmd what-needs-it
   command -v "$1" >/dev/null && return 0
   local dep
   case $1 in ar) dep=binutils ;; gpg|gpgv) dep=gnupg ;; openssl) dep=openssl-cli ;; bsdtar) dep=bsdtar ;; rpm2cpio|cpio) dep=rpm2cpio ;; *) dep=$1 ;; esac
+  if $MACOS; then   # 🍎
+    case $dep in openssl-cli) dep=openssl@3 ;; bsdtar) dep=libarchive ;; python3) dep=python ;; esac
+    $NODEPS && die "$2 needs '$1' (and --nodeps is on): brew install $dep"
+    mac_brew_ok; msg2 "$2 needs '$1' — getting $dep from Homebrew"
+    brew install "$dep" >&2 || true
+    hash -r; command -v "$1" >/dev/null || die "couldn't get '$1' for $2: brew install $dep, then try again"
+    return 0
+  fi
   $NODEPS && die "$2 needs '$1' (and --nodeps is on) — install $dep from your distro first"
   if $STANDALONE; then
     msg2 "$2 needs '$1' — getting gurt's own 🧱"
@@ -4185,6 +4217,8 @@ foreign_dep() { # src dep
   fi
   dep=${dep%%[<>=]*}
   [[ -z $dep ]] && return 0
+  [[ $dep == /usr/bin/sh ]] && dep=/bin/sh   # (Fedora 44 says it both ways, bash provides this one)
+  [[ -n $POND && $dep == glibc-langpack ]] && dep=glibc-minimal-langpack   # any one will do: not every language there is
   if [[ $dep =~ $OSPART_RE || $dep =~ $PMLIB_RE || $dep =~ $SYSTOOL_RE ]] && ! host_has "$dep" &&
      ! { [[ -n $POND ]] && [[ $dep =~ $CORE_LIB_RE || $dep == lib* || $dep == *-libs ]]; }; then   # a Pond needs libsystemd & co
     warn "not pulling $dep from $src — it's system plumbing (if this app needs it, try: gurt install --box $src/<app>)"; return 0
@@ -4227,6 +4261,8 @@ foreign_dep() { # src dep
       elif prov=$(idx_provider "$src" "$dep") && [[ -n $prov ]]; then
         host_has "$prov" || is_installed "$(pkey "$src" "$prov")" && return 0
         msg2 "pulling $prov from $src (provides $dep)"; foreign_install "$src" "$prov" dep
+      elif [[ $dep == /usr/bin/* && -n $(idx_lookup "$src" "${dep##*/}") ]]; then   # a program by its path: the package called that
+        foreign_dep "$src" "${dep##*/}"
       else
         warn "couldn't find dep '$dep' anywhere — skipping it, stuff might break"
       fi ;;
@@ -4372,7 +4408,7 @@ repack_file() { # src name ver file deps desc provides
     printf 'builddate = %s\nprefix = /usr\ngurtsource = %s\nfrom = %s\n' "$(date +%s)" "$src" "${file##*/}"
   } > "$work/.PKGINFO"
   BUILT_PKG="$GURT_CACHE/pkg/$src-$name-${ver//[:\/]/_}.gurt"
-  ( cd "$work/pkg" && pack_pkgdir "$work" "$BUILT_PKG" )
+  ( cd "$work/pkg" && EMPTY_OK=1 pack_pkgdir "$work" "$BUILT_PKG" )
   chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"
 }
 
@@ -4395,7 +4431,7 @@ foreign_install() { # src name reason
     [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
-  if [[ $name =~ $OSPART_RE ]]; then
+  if [[ $name =~ $OSPART_RE ]] && ! { [[ -n $POND ]] && [[ $name == lib* || $name == *-libs ]]; }; then   # (a library is fine in a Pond)
     die "$src/$name is part of an operating system (kernel/boot/init) — that has to come from YOUR distro, not another one or a box 💀"
   fi
   if [[ $name =~ $CORE_RE ]] && ! $FORCE && [[ -z $POND ]] && ! { [[ -n $LX_ROOT ]] && [[ $name =~ $CORE_LIB_RE ]]; }; then
@@ -4417,6 +4453,7 @@ foreign_install() { # src name reason
   if [[ -n $PIN_FILE ]]; then repack_file "$src" "$name" "$ver" "$PIN_FILE" "$deps" "$desc" "$prov"
   else repack_foreign "$src" "$name" "$ver" "$path" "$sum" "$deps" "$desc" "$prov"; fi
   local built=$BUILT_PKG
+  lx_glibc_ok "$src/$name" "$built"
   if [[ $src == apk ]] && [[ -z $POND ]] && ! host_musl && ! $FORCE && gurt_has_elf "$built"; then
     die "apk/$name's programs are built for musl (Alpine's C library) and won't run on your glibc system 💀 look for it in apt/ dnf/ pacman/ or xbps/ instead (--force if you know better)"
   fi
@@ -4619,6 +4656,7 @@ pkgfile_install() { # file-or-url reason
   VISITED[$key]=1
   repack_file file "$name" "$ver" "$f" "$deps" "$desc" "$prov"
   local built=$BUILT_PKG
+  lx_glibc_ok "${f##*/}" "$built"
   if tar -xzf "$built" -O .FILES 2>/dev/null | grep -qE "$SYSFILE_RE"; then
     warn "$name ships system services/hooks — installing them for real like you asked (no box). if it acts up: gurt remove $name"
   fi
@@ -6303,11 +6341,11 @@ lang_install() { # src name reason
              { rm -rf "$work"; die "cargo couldn't build $name"; }
            rm -f "$app/.crates.toml" "$app/.crates2.json" ;;
   esac
-  # its own commands → $GURT_PREFIX/bin (pip: not python/pip/activate, the venv's own bits)
+  # its own commands → $GURT_PREFIX/bin (pip: not python/pip/activate, the venv's own bits. Python 3.14 has a 𝜋thon too)
   for e in "$app"/bin/*; do
     b=${e##*/}
     [[ -x $e && ! -d $e ]] || continue
-    if [[ $src == pip ]]; then case $b in python|python3|python3.*|pip|pip3|pip3.*|activate*|Activate*|*.py|*.pyc) continue ;; esac; fi
+    if [[ $src == pip ]]; then case $b in python|python3|python3.*|𝜋thon|pip|pip3|pip3.*|activate*|Activate*|*.py|*.pyc) continue ;; esac; fi
     ln -s "$pre/bin/$b" "$stage$GURT_PREFIX/bin/$b"; links=$((links + 1))
   done
   (( links )) || warn "$name has no commands to run (it's a library?). it's in $pre"
@@ -11641,6 +11679,7 @@ gurt $GURT_VERSION on macOS 🍎 — every app, from wherever it is
   gurt pack <name>        a bunch of apps for one thing (gurt pack list)
   gurt gui                GURT's app          gurt self-update
   gurt vm <anything>      Linux gurt inside the VM (gurt sets the VM up the first time you need it)
+  gurt convert <file> <format>   any package into another one: gurt convert X.app pkg, gurt convert app.deb rpm
   gurt grape              🍇 Grape: Linux apps on your Mac, in Launchpad like Mac apps (gurt grape help)
 EOF
 }
@@ -11722,8 +11761,8 @@ main() {
   $ICONTD && [[ ! -t 0 ]] && NOCONFIRM=true
   set -- "${args[@]}"
   [[ ${1:-} == gpm:* ]] && set -- open "$@"   # gurt gpm://… (what the desktop hands over when there's no GURT app)
-  # 🍎 macOS: its own commands (Homebrew, the App Store, the Linux VM); the few that only touch gurt's settings run below
-  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve|open|link) ;; *) mac_main "$@"; return ;; esac; fi
+  # 🍎 macOS: its own commands (Homebrew, the App Store, the Linux VM); the few that only touch gurt's settings or files you give them run below
+  if $MACOS; then case ${1:-hi} in foss|redeem|quack|achievements|completions|__complete|__keygen|__devunlock|__achieve|open|link|convert|conv|key) ;; *) mac_main "$@"; return ;; esac; fi
   local cmd=${1:-hi}; shift || true
   [[ $cmd == __complete ]] || ensure_completions
   dev_gate "$cmd"

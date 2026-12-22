@@ -23,7 +23,19 @@ echo "own bwrap $*" >> "$T_LOG"'
 deb libcap-test "" usr/lib/libcap-test.so.1=lib
 deb coolapp "libcool1, libdeep2 | libother" 'usr/bin/coolapp=#!/bin/sh' usr/share/applications/coolapp.desktop=$'[Desktop Entry]\nName=Cool\nExec=/usr/bin/coolapp %U'
 deb libcool1 "libdeep2" usr/lib/libcool.so.1=cool
-deb libdeep2 "" usr/lib/libdeep.so.2=deep
+deb libdeep2 "emptymeta, lockedfile" usr/lib/libdeep.so.2=deep
+# a package that brings the languages, where gurt keeps an empty stand-in
+deb langs "" usr/lib/locale/locale-archive=every-language
+deb systemd-libs "" usr/lib/libsystemd.so.0=lib   # only a library: fine in a Pond (Fedora's coreutils needs it)
+deb emptymeta "libcap-test, langs, systemd-libs"   # no files at all, only dependencies (like Fedora's fedora-release)
+# a file its owner can't read (Fedora's setup: etc/shadow, mode 000). dpkg-deb can't make one as a normal user, so by hand
+deb lockedfile "" etc/locked=secret
+( cd "$t/build/lockedfile" && tar --owner=0 --group=0 -cf "$t/data.tar" --no-recursion ./etc && tar --owner=0 --group=0 --mode=000 -rf "$t/data.tar" ./etc/locked &&
+  tar --owner=0 --group=0 -czf "$t/control.tar.gz" -C DEBIAN ./control ) && gzip -f "$t/data.tar" && echo 2.0 > "$t/debian-binary" && echo sig > "$t/_gpgorigin"   # (signed, like GURT's own .deb)
+{ printf '!<arch>\n'
+  for f in debian-binary control.tar.gz data.tar.gz _gpgorigin; do s=$(stat -c %s "$t/$f")
+    printf '%-16s%-12s%-6s%-6s%-8s%-10s`\n' "$f" 0 0 0 100644 "$s"; cat "$t/$f"; (( s % 2 )) && printf '\n'; done; true
+} > "$m/pool/lockedfile_1.0-1_$da.deb"
 deb xz-utils "" 'usr/bin/xz=#!/bin/sh'
 ( cd "$m" && for f in pool/*.deb; do dpkg-deb -f "$f"; printf 'Filename: %s\nSize: %s\nSHA256: %s\n\n' "$f" "$(stat -c %s "$f")" "$(sha256sum "$f" | cut -d' ' -f1)"; done ) > "$m/dists/stable/main/binary-$da/Packages"
 gzip -kf "$m/dists/stable/main/binary-$da/Packages"
@@ -44,8 +56,9 @@ export HOME="$t/home" GURT_CACHE="$t/cache" GURT_NO_WIZARD=1 GURT_PLAIN=1 GURT_H
 "$gurt" standalone > "$t/out/st" 2>&1; grep -q 'standalone: on' "$t/out/st" || { cat "$t/out/st"; fail "it isn't on after 'on'"; }
 "$gurt" -y install apt/coolapp > "$t/out/i" 2>&1 || { cat "$t/out/i"; fail "apt/coolapp didn't install"; }
 pond=$root/var/lib/pond/apt; db=$pond/var/lib/gurt/local
-for p in coolapp libcool1 libdeep2 bubblewrap libcap-test; do [[ -d $db/apt:$p ]] || { cat "$t/out/i"; fail "$p isn't in the Pond"; }; done
+for p in coolapp libcool1 libdeep2 bubblewrap libcap-test emptymeta lockedfile langs systemd-libs; do [[ -d $db/apt:$p ]] || { cat "$t/out/i"; fail "$p isn't in the Pond"; }; done
 [[ $(cat "$pond/usr/lib/libcool.so.1") == cool && ! -e $root/usr/lib/libcool.so.1 ]] || fail "the libraries aren't in the Pond (or landed on the system)"
+[[ $(cat "$pond/etc/locked") == secret && $(stat -c %a "$pond/etc/locked") == 400 ]] || { ls -l "$pond/etc"; fail "the file nobody can read didn't make it (for its owner only)"; }
 [[ -s $T_TRAP ]] && { cat "$T_TRAP"; fail "gurt asked your package manager for something ^"; }
 [[ -x $root/usr/local/bin/coolapp && -f $root/usr/local/share/applications/coolapp.desktop ]] || { cat "$t/out/i"; fail "no command / menu entry for coolapp"; }
 [[ -x $root/var/lib/pond/.own/bin/bwrap ]] || fail "gurt's own bubblewrap has no launcher"

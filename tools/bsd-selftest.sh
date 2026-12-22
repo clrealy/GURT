@@ -35,6 +35,16 @@ grep -qx 'Exec=/usr/local/bin/hellolx' "$r/usr/local/share/applications/hellolx.
 GURT_OS=FreeBSD "$gurt" -y remove file/hellolx
 [[ ! -e $r/compat/linux/usr/bin/hellolx && ! -e $r/usr/local/bin/hellolx && ! -L $r/usr/local/bin/hellolx ]] || fail "remove left the Linux program behind"
 
+# FreeBSD: a program that wants a newer glibc than the Linux layer has is refused, an older one goes in
+mkdir -p "$r/compat/linux/usr/lib64"; echo 'GNU C Library (GNU libc) stable release version 2.34.' > "$r/compat/linux/usr/lib64/libc.so.6"
+for v in 2.99 2.17; do
+  { head -c 4 "$(type -P true)"; echo "GLIBC_2.2.5 GLIBC_$v"; } > "$t/deb/usr/bin/hellolx"; dpkg-deb -Zxz -b "$t/deb" "$t/hellolx_$v.deb" >/dev/null
+done
+if GURT_OS=FreeBSD GURT_LX_ROOT=/compat/linux "$gurt" -y install "$t/hellolx_2.99.deb" 2>"$t/err.txt"; then fail "a program for a newer glibc went into /compat/linux"; fi
+grep -q 'needs glibc 2.99, and FreeBSD.s Linux layer has 2.34' "$t/err.txt" || { cat "$t/err.txt"; fail "no word about the glibc version"; }
+GURT_OS=FreeBSD GURT_LX_ROOT=/compat/linux "$gurt" -y install "$t/hellolx_2.17.deb" >"$t/ok.txt" 2>&1 || { cat "$t/ok.txt"; fail "a program that fits the Linux layer was refused"; }
+GURT_OS=FreeBSD "$gurt" -y remove file/hellolx >/dev/null 2>&1
+
 # OpenBSD: no Linux layer, so Linux packages are refused (and nothing is installed)
 if GURT_OS=OpenBSD "$gurt" -y install "$t/hellolx_1.0.deb" 2>"$t/err.txt"; then fail "OpenBSD installed a Linux package"; fi
 grep -q "can't run those" "$t/err.txt" || { cat "$t/err.txt"; fail "OpenBSD's refusal didn't say why"; }
