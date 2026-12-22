@@ -3111,7 +3111,9 @@ pond_run() { # src command args… → runs it with the Pond's Linux and your fi
   if [[ $1 == */* ]]; then t=$1; else   # a bare name: the Pond's PATH, never yours
     t=""; for d in usr/local/bin usr/bin bin usr/sbin sbin usr/games; do [[ -e $root/$d/$1 || -L $root/$d/$1 ]] && { t=/$d/$1; break; }; done
   fi
-  [[ -n $t ]] && [[ -e $root$t || -L $root$t ]] || die "the $(pond_name "$src") Pond has no $1 (gurt install --pond $src/<the package with it>)"
+  # a program of yours (./a, something you just built in there): your files are in the Pond too
+  if [[ $1 == */* && ! -e $root$t && ! -L $root$t && -f $1 && -x $1 ]]; then t=$(readlink -f -- "$1")
+  else [[ -n $t ]] && [[ -e $root$t || -L $root$t ]]; fi || die "the $(pond_name "$src") Pond has no $1 (gurt install --pond $src/<the package with it>)"
   a=(--ro-bind "$root/usr" /usr --tmpfs /etc)
   # /etc: the Pond's (its libraries' settings), except who you are and the network, which are your system's
   local mine=" passwd group shadow hosts hostname resolv.conf localtime machine-id nsswitch.conf "
@@ -3210,7 +3212,7 @@ find xargs tar gzip gunzip zcat bzip2 bunzip2 bzcat xz unxz xzcat zstd unzstd zs
 bwrap sudo doas mount umount unshare script flock getopt ldd ldconfig gpg gpgv openssl make cc gcc c++ g++ cpp ld as ar nm ranlib strip \
 objcopy objdump readelf m4 "
 pond_base_cmd() { # command → is it one of those, and does your system have its own?
-  local d; [[ $POND_BASE_CMDS == *" $1 "* ]] || return 1
+  local d; [[ $POND_BASE_CMDS == *" $1 "* || $1 == *-linux-gnu-* || $1 == gcc-* || $1 == gcov* ]] || return 1
   while IFS= read -r -d: d; do [[ $d && $d != "$GURT_PREFIX/bin" && $d != "$OWN_BIN" && -x $d/$1 ]] && return 0; done <<<"$PATH:"
   return 1
 }
@@ -3252,7 +3254,8 @@ pond_export() { # src name reason [key-src] → on your system: a command for ea
   rm -rf "$work"
   INSTALL_QUIET=1 install_file "$BUILT_PKG" "$reason"
   if (( ${#keptcmd[@]} )); then
-    msg2 "🦆 your system has its own ${keptcmd[*]:0:6}$( (( ${#keptcmd[@]} > 6 )) && echo " …"), and keeps using it. the Pond's: gurt pond run $src ${keptcmd[0]}"
+    [[ " ${keptcmd[*]} " == *" $name "* ]] && b=$name || b=${keptcmd[0]}
+    msg2 "🦆 your system has its own ${keptcmd[*]:0:6}$( (( ${#keptcmd[@]} > 6 )) && echo " …"), and keeps using it. the Pond's: gurt pond run $src $b"
   elif [[ -x $GURT_PREFIX/bin/$name ]]; then msg2 "🦆 $name runs from the Pond: it's in your app menu (if it has a window), or run: $name"
   else msg2 "🦆 $name is in the Pond: its menu entry is in your app menu, or: gurt pond run $src <command>"; fi
 }
