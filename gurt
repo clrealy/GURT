@@ -4417,7 +4417,7 @@ foreign_install() { # src name reason
     [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
-  if [[ $name =~ $OSPART_RE ]]; then
+  if [[ $name =~ $OSPART_RE ]] && ! { [[ -n $POND ]] && [[ $name == lib* || $name == *-libs ]]; }; then   # (a library is fine in a Pond)
     die "$src/$name is part of an operating system (kernel/boot/init) — that has to come from YOUR distro, not another one or a box 💀"
   fi
   if [[ $name =~ $CORE_RE ]] && ! $FORCE && [[ -z $POND ]] && ! { [[ -n $LX_ROOT ]] && [[ $name =~ $CORE_LIB_RE ]]; }; then
