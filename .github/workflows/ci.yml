@@ -16,7 +16,7 @@ jobs:
           # not the runner's 0.9: its dataflow pass can't be turned off, needs 13GB+ on gurt and takes the runner down
           pipx install -q shellcheck-py==0.11.0.1
           export PATH="$(pipx environment --value PIPX_BIN_DIR):$PATH"; shellcheck --version | sed -n 2p
-          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/mac-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/bell-fresh.sh tools/sys-needs.sh
+          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/bell-fresh.sh tools/sys-needs.sh
       - name: BSD, pretend FreeBSD + OpenBSD (Linux packages go into /compat/linux, refused where there's no Linux layer)
         run: tools/bsd-selftest.sh "$PWD/gurt"
       - name: gpm links, good ones parse and odd ones are refused (nothing gets installed)
@@ -35,8 +35,13 @@ jobs:
         run: tools/obs-nur-selftest.sh "$PWD/gurt"
       - name: install --version (pretend Arch Archive, snapshot.debian.org and AUR)
         run: tools/pin-selftest.sh "$PWD/gurt"
-      - name: an Intel Mac, pretend (MacPorts, apps straight from their makers)
-        run: tools/mac-selftest.sh "$PWD/gurt"
+      - name: a Mac, pretend (gurt says no, and touches nothing)
+        run: |
+          m=$(mktemp -d); mkdir "$m/bin" "$m/home"; printf '#!/bin/sh\necho Darwin\n' > "$m/bin/uname"; chmod +x "$m/bin/uname"
+          for c in "$PWD/gurt install firefox" "sh $PWD/install.sh"; do
+            if PATH="$m/bin:$PATH" HOME="$m/home" $c > "$m/out" 2>&1; then cat "$m/out"; echo "::error::$c worked on a Mac"; exit 1; fi
+            grep -q "gurt doesn't do macOS" "$m/out" && [ -z "$(ls -A "$m/home")" ] || { cat "$m/out"; echo "::error::$c"; exit 1; }
+          done
       - name: standalone (a pretend Debian, every package manager on PATH is a trap)
         run: tools/standalone-selftest.sh "$PWD/gurt"
       - name: bump bot (a pretend GitHub API, real downloads)
@@ -236,189 +241,6 @@ jobs:
         if: always()
         with: { name: gurt-app-windows-screenshot, path: gurt-app-windows.png, if-no-files-found: ignore }
 
-  # 🍎 an Intel Mac on Sequoia, like people have at home: no Homebrew (its installer refuses Intel), install.sh sets up
-  # MacPorts, gurt gets a tool from it and real apps from their makers, and the release's GURT.app opens (its Intel half)
-  macos-intel:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
-    runs-on: macos-15-intel
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - name: the runner's Homebrew out of the way
-        run: sudo mv /usr/local/bin/brew /usr/local/bin/brew.away; uname -m; sw_vers
-      - name: install.sh (MacPorts, then gurt)
-        run: |
-          git config --global --add safe.directory '*'
-          env -i HOME="$HOME" USER="$USER" TERM=dumb GURT_WIZARD=0 GURT_REPO_URL="file://$PWD" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh install.sh
-      - name: gurt on it
-        run: |
-          cat > try.sh <<'EOF'
-          export GURT_PLAIN=1 GURT_NO_WIZARD=1 GURT_REPO_DIR="$PWD"; cd "$HOME"; F=0
-          # each line on its own: one that fails doesn't hide the ones after it
-          while IFS= read -r l; do [ -n "$l" ] || continue; echo "+ $l"; /bin/bash -c "$l" </dev/null || { echo "::error::$l"; F=1; }; done <<'T'
-          gurt version
-          gurt __paths > paths.txt; cat paths.txt; grep -qx 'mac=yes' paths.txt && grep -qx 'pm=port' paths.txt
-          gurt info jq | tee i.txt; grep -q '^MacPorts ' i.txt
-          gurt info firefox | tee i.txt; grep -q '^Mac app ' i.txt
-          gurt -y install port/tree && tree --version
-          gurt search rectangle | tee s.txt; grep -q '^cask/rectangle ' s.txt
-          gurt -y install rectangle && test -x /Applications/Rectangle.app/Contents/MacOS/Rectangle && codesign --verify --deep /Applications/Rectangle.app
-          gurt -y install cask/iterm2 && test -x /Applications/iTerm.app/Contents/MacOS/iTerm2
-          gurt -y install vlc && test -x /Applications/VLC.app/Contents/MacOS/VLC && lipo -archs /Applications/VLC.app/Contents/MacOS/VLC | grep x86_64
-          ! gurt -y install firefox && test -x /Applications/Firefox.app/Contents/MacOS/firefox   # (the runner has its own: that one stays)
-          gurt -y install cask/xquartz && test -d /Applications/Utilities/XQuartz.app
-          gurt list | tee l.txt; grep -q '^cask/rectangle' l.txt && grep -q '^port/tree' l.txt
-          gurt update
-          gurt -y remove rectangle && test ! -e /Applications/Rectangle.app
-          gurt -y remove cask/iterm2 && test ! -e /Applications/iTerm.app
-          gurt -y remove vlc && test ! -e /Applications/VLC.app
-          gurt -y remove cask/xquartz; if test -e /Applications/Utilities/XQuartz.app; then find /Applications/Utilities/XQuartz.app | head -20; false; fi
-          gurt -y remove port/tree && ! /opt/local/bin/port -q installed tree | grep active
-          T
-          exit $F
-          EOF
-          env -i HOME="$HOME" USER="$USER" TERM=dumb PATH=/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin /bin/bash try.sh
-      - name: GURT's app opens on an Intel Mac (the release's, from install.sh)
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p ~/.config/gurt && echo '{"wizard":"done"}' > ~/.config/gurt/gui.json
-          app=~/Applications/GURT.app/Contents/MacOS/gurt-app; lipo -archs "$app"
-          GURT_APP_SILENT=1 "$app" --gurt /usr/local/bin/gurt --size 1280x800 & P=$!
-          sleep 25; screencapture -x gurt-app-intel-mac.png || echo "::warning::no screenshot"
-          kill -0 $P || { echo "::error::GURT's app quit by itself on an Intel Mac"; exit 1; }
-          kill $P; echo "GURT's app ran on an Intel Mac ✅"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: gurt-macos-intel, path: gurt-app-intel-mac.png, if-no-files-found: ignore }
-
-  # 🍇 Grape on an Intel Mac, for real: XQuartz, Lima from MacPorts, Debian in the VM, a Linux app's window on the Mac
-  macos-intel-grape:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - name: install.sh (MacPorts, then gurt), no Homebrew
-        run: |
-          sudo mv /usr/local/bin/brew /usr/local/bin/brew.away; sysctl kern.hv_support machdep.cpu.brand_string || true
-          git config --global --add safe.directory '*'
-          env -i HOME="$HOME" USER="$USER" TERM=dumb GURT_WIZARD=0 GURT_REPO_URL="file://$PWD" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh install.sh
-          { echo 'export GURT_PLAIN=1 GURT_NO_WIZARD=1 GURT_REPO_DIR="'"$PWD"'" PATH=/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'; echo 'cd "$HOME"'; } > ~/genv
-      - name: gurt grape setup (no terminal, like Grape's button)
-        run: |
-          . ~/genv; date
-          gurt -y grape setup </dev/null || { date; tail -n 60 ~/.lima/gurt/*.log; exit 1; }
-          date; gurt grape status; limactl list
-      - name: a Linux app in, its window on the Mac, and out
-        run: |
-          . ~/genv
-          gurt -y grape install apt/galculator </dev/null
-          gurt grape apps | tee a.txt; grep -qi galculator a.txt; ls ~/Applications/Grape
-          win() { local i; for i in $(seq 30); do sleep 3; DISPLAY=:0 /opt/X11/bin/xwininfo -root -tree > w.txt 2>&1 || true; if grep -i '"galculator"' w.txt; then return 0; fi; done; echo "::error::no window: $1"; cat w.txt ~/.local/share/gurt/grape/logs/*; return 1; }
-          gurt grape run galculator; win "gurt grape run"
-          screencapture -x "$GITHUB_WORKSPACE/grape-intel.png" || true
-          limactl shell gurt pkill galculator; sleep 5; if DISPLAY=:0 /opt/X11/bin/xwininfo -root -tree | grep -i '"galculator"'; then echo "::error::it's still open"; exit 1; fi
-          open ~/Applications/Grape/Galculator.app; win "its Mac app"
-          gurt -y grape remove apt/galculator </dev/null; gurt grape apps | tee a.txt; ! grep -qi galculator a.txt
-          gurt grape stop
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: gurt-grape-intel, path: grape-intel.png, if-no-files-found: ignore }
-
-  # 🍎 gurt on a real Mac: Homebrew installs + removes (and macOS's own bash 3.2 handing over to Homebrew's), then
-  # GURT's app for Apple Silicon + Intel, opened and screenshotted
-  macos:   # (run by hand on a branch too: a Mac fix can be tried before it's a PR)
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: gurt on macOS
-        run: |
-          brew install bash coreutils gnu-sed gnu-tar findutils grep gawk >/dev/null
-          /bin/bash --version | head -n1
-          /bin/bash ./gurt version            # macOS's bash 3.2: gurt re-runs itself under Homebrew's
-          ./gurt __paths | tee paths.txt; grep -qx 'mac=yes' paths.txt; grep -qx 'pm=brew' paths.txt
-          ./gurt sync
-          ./gurt info jq
-          ./gurt -y install brew/hello
-          ./gurt list --installed | tee l.txt; grep -qx 'brew/hello' l.txt
-          hello
-          ./gurt update
-          ./gurt -y remove brew/hello
-          ./gurt list --installed | tee l.txt; ! grep -qx 'brew/hello' l.txt
-          ./gurt search jq | head -n 12
-          ./gurt pack list | head -n 3
-          ./gurt -y install aur/yay </dev/null && exit 1 || echo "a Linux-only app with no terminal: refused, like it should be"
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: app }
-      - name: GURT.app (Apple Silicon + Intel)
-        run: |
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          ( cd app && cargo build --release --locked --target aarch64-apple-darwin && cargo build --release --locked --target x86_64-apple-darwin )
-          tools/make-mac-app.sh dist-mac app/target/aarch64-apple-darwin/release/gurt-app app/target/x86_64-apple-darwin/release/gurt-app
-      - name: GURT's app opens on macOS (and stays open)
-        run: |
-          mkdir -p ~/.config/gurt && echo '{"wizard":"done"}' > ~/.config/gurt/gui.json
-          rm -rf /tmp/appt && ditto -x -k dist-mac/GURT-macos.zip /tmp/appt
-          GURT_APP_SILENT=1 /tmp/appt/GURT.app/Contents/MacOS/gurt-app --gurt "$PWD/gurt" --size 1280x800 & P=$!
-          sleep 25
-          screencapture -x gurt-app-macos.png || echo "::warning::no screenshot"
-          kill -0 $P || { echo "::error::GURT's app quit by itself on macOS"; exit 1; }
-          kill $P
-          echo "GURT's app ran on macOS ✅"
-      - name: GURT-macos.pkg + .pkg files gurt writes itself, checked by Apple's own tools
-        run: |
-          pkgutil --payload-files dist-mac/GURT-macos.pkg | tee p.txt; grep -q 'Applications/Grape.app' p.txt; grep -q 'usr/local/bin/gurt' p.txt
-          mkdir -p t/X.app/Contents/MacOS t/root/usr/bin
-          printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleName</key><string>Gurt Test</string><key>CFBundleShortVersionString</key><string>1.2</string><key>CFBundleExecutable</key><string>X</string></dict></plist>\n' > t/X.app/Contents/Info.plist
-          printf '#!/bin/sh\necho gurt test\n' > t/X.app/Contents/MacOS/X; chmod 755 t/X.app/Contents/MacOS/X
-          # gurt's own writer (the one Linux uses), not pkgbuild
-          GURT_PKG_PY=1 ./gurt -y convert t/X.app pkg -o t/out --no-sign
-          p=$(ls t/out/*.pkg); lsbom "$(pkgutil --expand "$p" t/x >/dev/null && echo t/x/base.pkg/Bom)" | tee b.txt; grep -q 'X.app/Contents/MacOS/X' b.txt
-          pkgutil --payload-files "$p"
-          ./gurt -y install "$p"
-          test -x "/Applications/X.app/Contents/MacOS/X" && /Applications/X.app/Contents/MacOS/X
-          pkgutil --pkg-info org.gurtproject.pkg.gurt-test
-          ./gurt list --installed | tee l.txt; grep -qx 'pkg/org.gurtproject.pkg.gurt-test' l.txt
-          ./gurt -y remove pkg/org.gurtproject.pkg.gurt-test
-          [ ! -e /Applications/X.app/Contents/MacOS/X ] && ! pkgutil --pkg-info org.gurtproject.pkg.gurt-test 2>/dev/null
-          echo "gurt's .pkg installs + removes with Apple's installer ✅"
-      - name: Grape (Linux apps on a Mac) opens, and gurt grape answers
-        run: |
-          test -x /tmp/appt/Grape.app/Contents/MacOS/gurt-app || { echo "::error::GURT-macos.zip has no Grape.app"; exit 1; }
-          ./gurt grape help
-          ./gurt grape status | tee g.txt; grep -qx 'vmready=no' g.txt
-          /tmp/appt/Grape.app/Contents/MacOS/gurt-app --gurt "$PWD/gurt" --size 1000x680 & P=$!
-          sleep 20
-          screencapture -x grape-macos.png || echo "::warning::no screenshot"
-          kill -0 $P || { echo "::error::Grape quit by itself on macOS"; exit 1; }
-          kill $P
-          echo "Grape ran on macOS 🍇"
-      - name: Grape builds a Linux app as a native Mac app (meson, cmake, autotools, git, patches, shared-modules)
-        run: tools/grape-selftest.sh "$PWD/gurt"
-      - name: Grape builds a real Flathub app natively (GNOME Text Editor; best effort, tells us how real apps do)
-        continue-on-error: true
-        timeout-minutes: 30
-        run: |
-          ./gurt -y grape install flatpak/org.gnome.TextEditor </dev/null
-          test -x "$HOME/Applications/Grape/Text Editor.app/Contents/MacOS/grape-launch"
-          "$HOME/Applications/Grape/Text Editor.app/Contents/MacOS/grape-launch" & P=$!; sleep 15
-          screencapture -x grape-texteditor.png || true
-          kill -0 $P && echo "GNOME Text Editor runs natively on macOS 🍇" ; kill $P || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: gurt-macos
-          path: |
-            gurt-app-macos.png
-            grape-macos.png
-            grape-texteditor.png
-            dist-mac/GURT-macos.pkg
-            ~/.local/share/gurt/grape/logs/
-            dist-mac/GURT-macos.zip
-          if-no-files-found: ignore
-
   # builds every recipe the PR touched, on a few different distros
   build:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
@@ -601,7 +423,7 @@ jobs:
           ./gurt -y remove apt/cowsay
 
   # the BSDs for real: FreeBSD (pkg + its Linux layer), OpenBSD (pkg_add), NetBSD (pkgin), each in a VM
-  bsd:   # (by hand on a branch too, like macos)
+  bsd:   # (by hand on a branch too)
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: lint
     runs-on: ubuntu-latest

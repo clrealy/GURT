@@ -17,62 +17,8 @@ elif [ -n "$ICONTD" ]; then BIN="${GURT_BIN:-/usr/bin}"; SHARE="${GURT_SHARE:-/u
 else BIN="${GURT_BIN:-/usr/local/bin}"; SHARE="${GURT_SHARE:-/usr/local/share/gurt}"; fi
 say() { printf '\033[32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31m==> nah:\033[0m %s\n' "$*" >&2; exit 1; }
-# 🍎 macOS: Homebrew does the heavy lifting, and Homebrew's folder is yours (no sudo). gurt goes next to Homebrew's
-# commands, GURT's app into ~/Applications. Intel Macs: Homebrew's installer refuses them, so MacPorts does it there
-# (set up here when it's missing, needs your password), and gurt goes to /usr/local
-if [ "$(uname -s)" = Darwin ]; then
-  BREWBIN=""; for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do if [ -x "$b" ]; then BREWBIN=$b; break; fi; done
-  PORTBIN=""; [ -x /opt/local/bin/port ] && PORTBIN=/opt/local/bin/port
-  [ "$(uname -m)" = x86_64 ] && [ -n "$PORTBIN" ] && BREWBIN=""
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-  W=""   # what writing to gurt's folder takes
-  if [ -n "$BREWBIN" ]; then
-    PFX=$("$BREWBIN" --prefix); GIT="$PFX/bin/git"
-    say "getting what gurt needs from Homebrew (bash 5, GNU's tools, git)"
-    "$BREWBIN" install bash coreutils gnu-sed gnu-tar findutils grep gawk git >/dev/null || die "Homebrew couldn't install gurt's tools"
-  elif [ -n "$PORTBIN" ] || [ "$(uname -m)" = x86_64 ]; then
-    if [ -z "$PORTBIN" ]; then
-      if ! xcode-select -p >/dev/null 2>&1; then
-        xcode-select --install >/dev/null 2>&1 || true
-        die "macOS is asking to install Apple's Command Line Tools: click Install, wait until it's done, then run this again"
-      fi
-      say "this is an Intel Mac: Homebrew doesn't do those anymore, so gurt uses MacPorts. getting it (macOS asks for your password)"
-      os=$(sw_vers -productVersion | cut -d. -f1)
-      case $os in 11) nm=BigSur ;; 12) nm=Monterey ;; 13) nm=Ventura ;; 14) nm=Sonoma ;; 15) nm=Sequoia ;; 26) nm=Tahoe ;; *) die "no MacPorts for macOS $os here: https://www.macports.org/install.php, then run this again" ;; esac
-      mv=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/macports/macports-base/releases/latest | sed 's|.*/v||')
-      curl -fL --progress-bar -o "$tmp/macports.pkg" "https://github.com/macports/macports-base/releases/download/v$mv/MacPorts-$mv-$os-$nm.pkg" || die "couldn't download MacPorts $mv: https://www.macports.org/install.php, then run this again"
-      pkgutil --check-signature "$tmp/macports.pkg" | grep -q 'signed by a developer certificate issued by Apple' || die "MacPorts' installer isn't signed like it should be, not running it"
-      sudo installer -pkg "$tmp/macports.pkg" -target / >/dev/null || die "macOS's installer couldn't install MacPorts"
-      PORTBIN=/opt/local/bin/port; [ -x "$PORTBIN" ] || die "MacPorts didn't end up in /opt/local"
-    fi
-    PFX=/usr/local; GIT=/opt/local/bin/git; W=sudo
-    say "getting what gurt needs from MacPorts (bash 5, GNU's tools, git): the first time takes a few minutes"
-    "$PORTBIN" -q info --version bash >/dev/null 2>&1 || sudo "$PORTBIN" -q selfupdate || die "MacPorts couldn't get its list of ports"
-    sudo "$PORTBIN" -N -q install bash coreutils gsed gnutar findutils grep gawk git || die "MacPorts couldn't install gurt's tools"
-  else die "gurt on macOS needs Homebrew first: https://brew.sh (one line in Terminal), then run this again"; fi
-  say "grabbing gurt"
-  "$GIT" clone -q --depth 1 "$REPO" "$tmp/gurt" || die "couldn't download gurt"
-  $W mkdir -p "$PFX/bin" "$PFX/share/gurt"
-  $W install -m755 "$tmp/gurt/gurt" "$PFX/bin/gurt"
-  for f in deps.map vibes.map gh-only.map keys.map packs.map; do $W install -m644 "$tmp/gurt/$f" "$PFX/share/gurt/$f"; done
-  $W install -m644 "$tmp/gurt/assets/wilhelm.mp3" "$PFX/share/gurt/wilhelm.mp3"
-  $W install -m644 "$tmp/gurt/site/assets/apple-touch-icon.png" "$PFX/share/gurt/gurt.png"
-  say "gurt installed to $PFX/bin/gurt 🦆"
-  # GURT's app (Apple Silicon + Intel), from the latest release, checked against the release's SHA256SUMS
-  u=https://github.com/clrealy/GURT/releases/latest/download
-  if curl -fsSL -o "$tmp/app.zip" "$u/GURT-macos.zip" 2>/dev/null && curl -fsSL -o "$tmp/sums" "$u/SHA256SUMS" 2>/dev/null &&
-     [ "$(shasum -a 256 "$tmp/app.zip" | cut -d' ' -f1)" = "$(awk '$2 == "GURT-macos.zip" { print $1 }' "$tmp/sums")" ]; then
-    mkdir -p "$HOME/Applications" && rm -rf "$HOME/Applications/GURT.app" "$HOME/Applications/Grape.app" && ditto -x -k "$tmp/app.zip" "$HOME/Applications" &&
-      say "GURT's app is in your Applications folder 🖥️ (and Grape 🍇, for Linux apps: gurt grape)"
-  else
-    say "couldn't grab GURT's app right now (gurt gui gets it later)"
-  fi
-  "$PFX/bin/gurt" yo
-  case "${GURT_WIZARD:-1}" in 0|no|off|false) echo "next: gurt install firefox · gurt gui"; exit 0 ;; esac
-  if [ -d "$HOME/Applications/GURT.app" ]; then say "🧙 opening the GURT Setup Wizard"; open -a "$HOME/Applications/GURT.app" --args --gurt "$PFX/bin/gurt" --wizard || true; fi
-  echo "next: gurt install firefox · gurt gui"
-  exit 0
-fi
+# 🪦 gurt used to do macOS
+if [ "$(uname -s)" = Darwin ]; then die "gurt doesn't do macOS 🪦 it lives on Linux, Windows, ChromeOS and the BSDs. Linus Torvalds sees you 👁️"; fi
 # ChromeOS itself (developer mode / Brunch, with Chromebrew): /usr/local is yours and the rest is read-only, so no sudo
 CROS=""; grep -qs '^CHROMEOS_RELEASE_NAME=' /etc/lsb-release && [ ! -e /dev/.cros_milestone ] && CROS=1
 if [ "$(id -u)" -eq 0 ] || { [ -n "$CROS" ] && [ -w /usr/local ]; }; then SUDO=""; elif command -v sudo >/dev/null; then SUDO=sudo; elif command -v doas >/dev/null; then SUDO=doas; else die "need sudo or doas"; fi

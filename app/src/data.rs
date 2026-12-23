@@ -73,7 +73,7 @@ pub fn gurt_out(args: &[&str]) -> String {
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 pub fn gurt_out_all(args: &[&str]) -> String {
     gurt_cmd()
         .args(args)
@@ -227,7 +227,6 @@ pub struct State {
     pub wsl: bool,
     pub cros: bool,
     pub windows: bool, // native gurt on Windows (gurt.ps1)
-    pub mac: bool,     // gurt on macOS (Homebrew, the App Store, a Linux VM)
     pub bsd: String,   // freebsd | ghostbsd | dragonfly | openbsd | netbsd, empty elsewhere
     pub nixos: bool,   // NixOS: nixpkgs, AppImages and Flathub, not other distros' packages (yet)
     pub nix: bool,
@@ -253,10 +252,6 @@ impl State {
     /// a source that works here: the BSDs have no Flatpak, Snap, Homebrew, nix or AppImages, and only
     /// FreeBSD (its Linux layer) runs the Linux distros' programs
     pub fn src_ok(&self, src: &str) -> bool {
-        // no DIRT on a Mac
-        if self.mac && src == "dirt" {
-            return false;
-        }
         // NixOS: snaps, Homebrew and Gentoo don't run there. other distros' apps (AUR builds too) go in a Pond (gurt's
         // own little Linux per distro, in /var/lib/pond), nixpkgs, AppImages, Flathub, gh/ … run as they are
         if self.nixos {
@@ -693,7 +688,7 @@ pub fn load_state() -> State {
         .filter(|(n, _)| !gurt_keys.contains(n) && !main.iter().any(|a| &a.name == n && gurt_keys.contains(&a.ikey)))
         .collect();
     State {
-        version: g("version"), pm: g("pm"), dirt: g("dirt") == "on", wsl: g("wsl") == "yes", cros: g("cros") == "yes", windows: g("windows") == "yes", mac: g("mac") == "yes",
+        version: g("version"), pm: g("pm"), dirt: g("dirt") == "on", wsl: g("wsl") == "yes", cros: g("cros") == "yes", windows: g("windows") == "yes",
         bsd: Some(g("bsd")).filter(|b| !b.is_empty() && b != "no").unwrap_or_default(),
         nixos: g("nixos") == "yes",
         nix: g("nix") == "yes", hook: g("hook") == "on", dev, unlocks, all_unlocked: all,
@@ -924,24 +919,7 @@ pub fn doctor() -> Doctor {
     let distro = if d.is_empty() { "Windows (WSL isn't set up yet)".to_string() } else { format!("Windows + {d} in WSL") };
     Doctor { distro, pm: p.get("pm").cloned().unwrap_or_else(|| "?".into()), wsl: true, cros: false, sudo: true, root: "sudo".into(), missing: vec![], notify: false }
 }
-// macOS: Homebrew (MacPorts on an Intel Mac) is all gurt needs; sudo is there, and Homebrew asks for it itself when an app's installer wants it
-#[cfg(target_os = "macos")]
-pub fn doctor() -> Doctor {
-    let p = paths();
-    let v = Command::new("sw_vers").arg("-productVersion").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-    let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew", "/opt/local/bin/port"].iter().any(|b| Path::new(b).exists());
-    Doctor {
-        distro: format!("macOS {v}").trim().to_string(),
-        pm: p.get("pm").cloned().unwrap_or_else(|| "brew".into()),
-        wsl: false,
-        cros: false,
-        sudo: true,
-        root: "sudo".into(),
-        missing: if brew { vec![] } else { vec![if cfg!(target_arch = "x86_64") { "MacPorts" } else { "Homebrew" }.into()] },
-        notify: false,
-    }
-}
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 pub fn doctor() -> Doctor {
     let out = gurt_out_all(&["utils", "list"]);
     let missing = out
