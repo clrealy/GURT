@@ -43,10 +43,6 @@ programs.gurt.apps = [ "discord" "apt/htop" "aur/yay" ];
 
 `nixos-rebuild switch` installs what's new on that list and removes what you took off it. The setup steps are on the [front page](/#pick-nixos), under NixOS.
 
-## Bell
-
-Bell is a new distro where gurt **is** the package manager. Its base system and its repo are built, signed and hosted by GURT. It's young, so what its own repo doesn't have yet comes from other distros.
-
 ## Windows
 
 Your apps live in WSL, which is Linux inside Windows, and their windows open on your desktop like any other. Type `gurt install firefox` in PowerShell and gurt handles the Linux part. If you don't have WSL, the first install offers to set it up.
