@@ -328,7 +328,7 @@ gurt.nixosModules.default
 
 `programs.gurt.apps` is your app list, kept by gurt: `nixos-rebuild switch` installs what's new on it and **removes what you took off it** (anything `gurt install` takes: Main GURT names, `apt/`, `dnf/`, `aur/`, `flatpak/`, `gh/` …). They're system-wide (Flatpak's system installation, gurt's own nix profile in `/nix/var/nix/profiles/gurt`, `/opt/gurt`, the Ponds), installed right after the switch by the `gurt-apps` service (`journalctl -u gurt-apps`). Apps you installed yourself stay yours until you list them; a listed app can only leave through the list (`gurt remove` tells you so). `gurt upgrade` updates them with everything else.
 
-Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts `/opt/gurt` on your PATH and app menu and turns on Flatpak (for Flathub apps). Updates come with `nix flake update` + `nixos-rebuild switch` (`gurt self-update` says so). Without a NixOS config: `nix profile install github:clrealy/GURT`, or try it with `nix run github:clrealy/GURT -- search firefox`. It's a flake for any distro with Nix, and macOS too (gurt itself; GURT's app is Linux-only there). On a distro other than NixOS, `gurt gui` uses the release's app (Nix's own looks for graphics drivers where NixOS keeps them).
+Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts `/opt/gurt` on your PATH and app menu and turns on Flatpak (for Flathub apps). Updates come with `nix flake update` + `nixos-rebuild switch` (`gurt self-update` says so). Without a NixOS config: `nix profile install github:clrealy/GURT`, or try it with `nix run github:clrealy/GURT -- search firefox`. It's a flake for any distro with Nix. On a distro other than NixOS, `gurt gui` uses the release's app (Nix's own looks for graphics drivers where NixOS keeps them).
 
 - **nixpkgs first.** `gurt install firefox` (any Main GURT app) gets nixpkgs' package into your nix profile, as you, no sudo, and `gurt list` / `remove` / `upgrade` handle it like everything else. A recipe can name its nixpkgs package with `native_nixos=` (or `native=no`). `nix/<attr>` picks any nixpkgs package.
 - **AppImages run through `appimage-run`** (nixpkgs' runner, which gives an AppImage the normal distro layout it expects). gurt gets appimage-run into your profile the first time, so `gurt install ./Some.AppImage`, `appimage/…` and `gh/…` apps (which prefer the AppImage on NixOS) just run. No config change, no rebuild.
@@ -703,7 +703,7 @@ gurt convert app.rpm deb -o ~/Downloads  # pick where it goes
 The files go across as-is. Dependencies get translated through `deps.map`, and any gurt doesn't know the new names for get listed instead of guessed. gurt writes `.deb`, `.rpm`, `.apk`, `.xbps`, `.eopkg` and `.pkg` itself (no rpmbuild, dpkg or a Mac needed), and `.stone` with AerynOS's own stone code, built into GURT's app (`gurt-app --stone-pack`), so moss reads it like one of its own.
 
 - **`.stone`** (AerynOS): moss only installs into /usr, so `/etc` goes to `/usr/share/defaults/etc` (`/etc/xdg` → `/usr/share/xdg`), `/opt` → `/usr/lib/opt` (links and menu entries follow), `/bin`, `/lib`… → `/usr/…`. Deps are translated to moss's names (`binary(…)`, `soname(…)` work too).
-- **`.pkg`** (macOS): a real installer, the one you double-click (product archive: Distribution + PackageInfo + Bom + Payload). macOS only lets installers into /usr/local, so `usr/…` → `usr/local/…`, and a `Foo.app` goes to /Applications (its name and version come from its Info.plist). On a Mac gurt uses Apple's `pkgbuild`; anywhere else it writes the package itself. Linux programs inside one still won't run on a Mac: gurt warns when it sees them.
+- **`.pkg`** (macOS): a real installer, the one you double-click (product archive: Distribution + PackageInfo + Bom + Payload). macOS only lets installers into /usr/local, so `usr/…` → `usr/local/…`, and a `Foo.app` goes to /Applications (its name and version come from its Info.plist). gurt writes it itself, no Mac needed. Linux programs inside one still won't run on a Mac: gurt warns when it sees them.
 
 Making AppImages uses appimagetool, which gurt downloads for you. In the app it's **The Congurter™** (📥 Install a file tab): drop a package in the hopper, pick a format, smash the 🔘, and it drops into the **Download Zone™** as `<file>-converted.<ext>`. Hit ⬇️ retrieve to put it in your Downloads.
 
@@ -898,6 +898,7 @@ packages/<name>/      Main GURT, one folder per package
 dirt/<name>/          DIRT, the opt-in 18+ section
 sys/<name>/           the base system (sys/linux-gurt, sys/glibc…): pinned, signature-checked, kept current by tools/sys-bump.py
 site/                 the package-browser website (GitHub Pages)
+docs/                 the articles on gurtproject.org/docs (tools/gen-docs.py makes the pages)
 app/                  GURT's app (Rust + egui): gurt gui, the setup wizard, GURTd, .stone files (stone.rs)
   vendor/             AerynOS's stone + astr crates (MPL-2.0), for .stone packages
 tools/build-app.sh    builds the app for x86_64 + aarch64 (glibc 2.28, cargo-zigbuild) and Windows

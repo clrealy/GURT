@@ -3,6 +3,7 @@
 ## Not released yet
 
 ### New
+- **gurtproject.org has articles 📖**: every card on the front page (Pond, Hotwyr, convert, undo…) opens a page about it at gurtproject.org/docs, instead of a README on GitHub.
 - **gurt is gone from macOS 🪦**: the Mac side of gurt, GURT.app, Grape and the Mac installer. On a Mac, gurt and install.sh say so and stop (gurt also says how to take it out). Apps it installed there stay, and Homebrew or MacPorts look after theirs. `gurt convert` still makes `.pkg` installers, and `.dmg` files still go through Darling on Linux.
 - **Bell installs apps its own repo can't build yet 🔔**: on the first real Bell machine, `bell rebuild` stopped at "Bell's repo has no base-devel". The compiler, make and patch come from Bell's repo, and what isn't in there yet (cmake, pkgconf…) comes from Arch. Run as root (`doas bell rebuild`), gurt builds as `nobody`: a build script never gets to be root. CI installs Main GURT and AUR apps on a fresh Bell now.
 - Fixed: gurt could stop halfway through an install without a word, when an app needed a library from another package gurt had installed and there was a big list of files to go through.
