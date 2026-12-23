@@ -38,7 +38,7 @@ gurt install brew/python -v 3.11              # Homebrew's own versioned formula
 gurt install firefox -v 128.0                 # Main GURT's recipe is newer? gurt finds 128.0 elsewhere
 ```
 
-When a source's own list only has the newest (Main GURT recipes, openSUSE, Alpine, Void, Solus, Gentoo, Bell, OBS), gurt looks where old versions are kept, your distro's archive first (the Arch Archive, snapshot.debian.org, Koji, the AUR's history), and says where it got it.
+When a source's own list only has the newest (Main GURT recipes, openSUSE, Alpine, Void, Solus, Gentoo, OBS), gurt looks where old versions are kept, your distro's archive first (the Arch Archive, snapshot.debian.org, Koji, the AUR's history), and says where it got it.
 
 Prefer flags? `--repo` works too, and `aur/yay` and `yay --repo aur` do the exact same thing:
 
@@ -49,7 +49,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Bell, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD) and Windows (in WSL). Not macOS.
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD) and Windows (in WSL). Not macOS.
 
 ## Sources
 
@@ -339,17 +339,6 @@ Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts 
 - **`gurt upgrade`** runs `nixos-rebuild switch --upgrade` (or `nix flake update` + `nixos-rebuild switch` when `/etc/nixos/flake.nix` is there), then your nix profile and everything gurt installed.
 - **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
 - gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d; the flake's module does it the NixOS way instead). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
-
-### Bell 🔔
-
-Bell is its own distro, and gurt is its package manager. Its base is GURT's `sys/` (kernel, glibc, coreutils, bash, systemd, grub …), and everything else comes from **Bell's repo, which GURT hosts**: recipes in [`bell/`](bell/), built by CI, each package signed with GURT's release key (`sys/release-key.gpg`) and released on GitHub (`bell-<name>-<version>-<rel>`), with signed package lists on the `bell-repo` release (`bell-x86_64.tsv`, `bell-aarch64.tsv`, `bell-any.tsv`). gurt checks the list's signature on every sync and every package's sha256 against it; anything off is refused.
-
-- `gurt install bell/<name>` (or a name a package provides), `gurt search`, `gurt upgrade`: all from Bell's repo.
-- **Other distros' apps** (`apt/…`, `dnf/…`, `aur/…`, a .deb or .rpm) go straight onto Bell, like on any distro: each library they need comes from Bell's repo when it has it (Debian's `libfoo1`, Fedora's `foo-libs` → Bell's `foo`), and only what Bell's repo doesn't have yet comes from the app's own distro. Want one kept apart anyway? `--pond` puts it in a [Pond](#pond--a-little-linux-for-other-distros-apps).
-- **Desktops:** `gurt de install kde` installs Plasma from Bell's repo (`plasma-desktop konsole dolphin`), then sets it up: login-screen users, sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers one and turns it on. `gurt de remove kde` takes it back out. More desktops land as Bell's repo grows.
-- **Bell's base is safe:** every file on disk that no gurt package put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
-- **On other distros too:** `gurt install bell/jq` puts it in the GURT Pond, a little Linux made only of what GURT hosts (its own C library, bash and coreutils from `sys/`). There's a whole toolchain in it: `gurt install bell/gcc bell/make`, then `gurt pond run bell make`. Basic tools your system has too (sed, tar, gcc …) stay in the Pond instead of taking over yours. Recipes are in [`bell/`](bell/), built in dependency order with `tools/bell-build.sh <out dir>`, which fails any package that needs a library GURT doesn't host.
-- Another mirror of Bell's repo: `BELL_REPO=https://…` in `/etc/gurt.conf` (it's still checked against GURT's key).
 
 ### Standalone 🧱: gurt without your package manager
 
