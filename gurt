@@ -1346,7 +1346,7 @@ pm_install() {
   if $BELL; then msg "from Bell's repo: $*"; else msg "installing distro deps via $PM: $*"; fi
   case $PM in
     bell)   local b r=${PM_REASON:-dep}   # 🔔 Bell's repo (what they pull in are deps, whatever these are)
-            for b; do ( PM_REASON=""; bell_install "$b" "$r" ) || return 1; done ;;
+            for b; do ( PM_REASON=""; bell_get "$b" "$r" ) || return 1; done ;;
     apt)    apt_install "$@" ;;
     dnf)    fancy "${1}" asroot dnf install -y "$@" ;;
     yum)    asroot yum install -y "$@" ;;
@@ -3555,6 +3555,28 @@ sync_bell() { # tmp → the checked package list on stdout
   done
   (( got )) || die "Bell's repo has no package lists ($BELL_REPO)"
   msg2 "signature ok 🔏 (GURT's release key)" >&2
+}
+# what a build or an app asks your package manager for, on Bell: Bell's repo when it's in there. not yet (it's young:
+# cmake, git…)? then what your system has already, else Arch's build of it (its names are upstream's, like Bell's)
+bell_has() { # name → does Bell's repo have it, or something that provides it?
+  ( ensure_idx bell ) >/dev/null 2>&1 || return 1
+  awk -F'\t' -v n="$1" '$1 == n { f = 1; exit } { split($7, a, ","); for (i in a) if (a[i] == n) { f = 1; exit } } END { exit !f }' "$(idx_file bell)"
+}
+bell_get() { # name reason
+  local n=$1 reason=${2:-dep}
+  if [[ $n == base-devel ]]; then local t; for t in $(map_dep cc); do ( bell_get "$t" "$reason" ) || return 1; done; return 0; fi
+  if [[ $reason == dep ]]; then
+    # (a program your system came with does the job: its own gcc without g++ doesn't)
+    if [[ $n == gcc ]]; then command -v gcc >/dev/null && command -v g++ >/dev/null && return 0
+    elif host_has "$n"; then return 0; fi
+    if ! bell_has "$n"; then
+      ( ensure_idx pacman ) >/dev/null 2>&1 || die "Bell's repo has no $n yet, and gurt couldn't get Arch's package list to use theirs (offline?)"
+      [[ -n $(idx_lookup pacman "$n") || -n $(idx_provider pacman "$n") ]] || die "Bell's repo has no $n yet, and neither does Arch"
+      msg2 "Bell's repo has no $n yet: getting Arch's"
+      NATIVE_Q=(); foreign_dep pacman "$n"; flush_native; return
+    fi
+  fi
+  bell_install "$n" "$reason"
 }
 bell_install() { # name reason → from Bell's repo, with what it needs (sys/ packages: Bell's base, never pulled in here)
   local name=$1 reason=${2:-explicit} key="bell:$1" row F ver url sum deps d dl=() f got
@@ -11949,8 +11971,14 @@ gurt $GURT_VERSION on macOS 🍎 — every app, from wherever it is
   gurt grape              🍇 Grape: Linux apps on your Mac, in Launchpad like Mac apps (gurt grape help)
 EOF
 }
+MAC_NO_DIRT="there's no DIRT on a Mac 🪦 you've got Homebrew money"
+mac_no_dirt() { # args… → dies when one of them is after DIRT (gurt's Linux VM on a Mac doesn't get any either). taking it out is fine
+  local a; [[ ${1:-} =~ ^(remove|rm|uninstall|yeet)$ || ( ${1:-} == @(vm|linux) && ${2:-} =~ ^(remove|rm|uninstall|yeet)$ ) ]] && return 0
+  [[ ${1:-} != dirt && ${REPO,,} != dirt ]] || die "$MAC_NO_DIRT"
+  for a; do [[ ${a,,} != dirt/* ]] || die "$MAC_NO_DIRT"; done
+}
 mac_main() { # cmd args…
-  local cmd=${1:-hi}; shift || true
+  local cmd=${1:-hi}; mac_no_dirt "$@"; shift || true
   case $cmd in
     install|i|get|add)
       (( $# )) || die "install what tho"
@@ -11970,7 +11998,7 @@ mac_main() { # cmd args…
     gui|app)           mac_gui "$@" ;;
     setup|wizard)      mac_gui --wizard ;;
     self-update)       mac_self_update ;;
-    vm|linux)          mac_vm_gurt "$@" ;;
+    vm|linux)          mac_no_dirt "$@"; mac_vm_gurt "$@" ;;
     grape)             grape_main "$@" ;;
     version|-v|hi|yo)  echo "gurt $GURT_VERSION (macOS $(sw_vers -productVersion 2>/dev/null))" ;;
     help|-h)           mac_help ;;

@@ -1,0 +1,21 @@
+name: bell-fresh
+# 🔔 gurt on a fresh Bell: things `bell rebuild` installs, from a bare root of GURT's own packages, for real
+on:
+  pull_request: { paths: [gurt, deps.map, 'tools/bell-fresh.sh', '.github/workflows/bell-fresh.yml', 'packages/fastfetch/**'] }
+  push: { branches: ['claude/gracious-carson-5m35m6'] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  fresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: a Main GURT app built from source, then two from the AUR
+        run: |
+          git config --global --add safe.directory '*'
+          sudo tools/bell-fresh.sh "$RUNNER_TEMP/bell" \
+            'gurt install -y fastfetch && fastfetch --pipe true > /tmp/f.txt; cat /tmp/f.txt; grep Bell /tmp/f.txt' \
+            'gurt install -y fetch-git -r aur' \
+            'gurt install -y helium-browser-bin -r aur' \
+            'gurt list; for f in /usr/bin/* /usr/local/bin/*; do ldd "$f" 2>/dev/null | grep "not found" && echo "$f"; done; true'
