@@ -715,6 +715,7 @@ const $ = s => document.querySelector(s);
     isMac = !isCros && !isWin && /Mac/i.test(plat + " " + ua) && !/iPhone|iPad/i.test(ua),
     isBsd = /FreeBSD|OpenBSD|NetBSD|DragonFly/i.test(plat + " " + ua),
     isLinux = !isWin && !isCros && !isMac && !isBsd && /Linux|X11/i.test(plat + " " + ua) && !/Android/i.test(ua);
+  if (isMac) $(".src.dirtbtn").hidden = true;   // no DIRT on a Mac
   const btn = (f, alt) => `<a class="dlbtn${alt ? " alt" : ""}" href="${REL}${f[1]}" data-k="${f[0]}">${f[1]}<small>${f[2]}</small></a>`;
   $("#dl-linux").innerHTML = FILES.filter(f => f[0] !== "win").map((f, i) => btn(f, i > 2)).join("");
   $("#dl-win").innerHTML = FILES.filter(f => f[0] === "win").map(f => btn(f, false)).join("");

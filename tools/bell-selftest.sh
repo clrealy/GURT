@@ -119,6 +119,29 @@ if "$gurt" sync bell > "$t/out/none" 2>&1; then fail "sync passed with no packag
 grep -q 'has no package lists' "$t/out/none" || { cat "$t/out/none"; fail "no 'has no package lists'"; }
 lists; "$gurt" sync bell >/dev/null 2>&1 || fail "sync after putting the lists back failed"
 
+# an AUR package whose download is signed: the key comes with it (keys/pgp), a bad signature always stops it, and with
+# no key to be found the recipe's checksum decides (keyservers: not reachable from here)
+if command -v python3 >/dev/null; then
+  w=$t/www; mkdir -p "$w"; tar -czf "$w/duck-1.tar.gz" -C /etc hostname; gpg --batch --quiet --yes --armor --detach-sign -o "$w/duck-1.tar.gz.asc" "$w/duck-1.tar.gz"
+  python3 -c 'import http.server, functools, sys
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1]))
+open(sys.argv[2], "w").write(str(s.server_port)); s.serve_forever()' "$w" "$t/port" 2>/dev/null & web=$!
+  for _ in $(seq 50); do [[ -s $t/port ]] && break; sleep 0.1; done; url="http://127.0.0.1:$(cat "$t/port")"
+  fpr=$(gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+  aurpkg() { # sha256 → a PKGBUILD in $t/aurpkg
+    rm -rf "$t/aurpkg" "$GURT_CACHE/sources/duck"; mkdir -p "$t/aurpkg/keys/pgp"; gpg --batch --quiet --armor --export > "$t/aurpkg/keys/pgp/$fpr.asc"
+    printf '%s\n' pkgname=duck pkgver=1 pkgrel=1 'arch=(any)' "source=($url/duck-1.tar.gz $url/duck-1.tar.gz.asc)" "sha256sums=($1 SKIP)" "validpgpkeys=($fpr)" 'package() { mkdir -p "$pkgdir/usr/share/duck"; cp "$srcdir"/duck-1.tar.gz "$pkgdir/usr/share/duck/"; }' > "$t/aurpkg/PKGBUILD"; }
+  aurbuild() { no_proxy=127.0.0.1 https_proxy=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 GURT_ALLOW_ROOT=1 GURT_SRC=aur timeout 30 "$gurt" build "$t/aurpkg" "$t/aurout" > "$t/out/aur" 2>&1 < <(sleep 31); }   # (nothing may wait for you to type)
+  good=$(sha256sum "$w/duck-1.tar.gz" | cut -d' ' -f1)
+  aurpkg "$good"; aurbuild && grep -q "signature ok" "$t/out/aur" || { cat "$t/out/aur"; fail "a signed AUR download, with its key in keys/pgp"; }
+  aurpkg "$good"; rm -r "$t/aurpkg/keys"; aurbuild && grep -q "going by its checksums" "$t/out/aur" || { cat "$t/out/aur"; fail "no key to be found, but the checksum matches"; }
+  aurpkg SKIP; rm -r "$t/aurpkg/keys"; if aurbuild; then cat "$t/out/aur"; fail "no key and no checksum, and it built"; fi
+  echo junk >> "$w/duck-1.tar.gz"
+  aurpkg SKIP; if aurbuild; then cat "$t/out/aur"; fail "a tampered download with a bad signature built"; fi
+  grep -q "BAD signature" "$t/out/aur" || { cat "$t/out/aur"; fail "it doesn't say the signature is bad"; }
+  kill $web 2>/dev/null || true
+fi
+
 # another distro's package goes straight on Bell, like on any distro: Bell's own libraries first, the rest from its distro
 if command -v dpkg-deb >/dev/null; then
   m=$t/debian; da=$(dpkg --print-architecture 2>/dev/null || echo amd64); mkdir -p "$m/pool" "$m/dists/trixie/main/binary-$da"

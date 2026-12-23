@@ -1345,8 +1345,10 @@ pm_install() {
   if $STANDALONE; then own_get "$@"; return; fi   # 🧱 never your package manager
   if $BELL; then msg "from Bell's repo: $*"; else msg "installing distro deps via $PM: $*"; fi
   case $PM in
-    bell)   local b r=${PM_REASON:-dep}   # 🔔 Bell's repo (what they pull in are deps, whatever these are)
-            for b; do ( PM_REASON=""; bell_install "$b" "$r" ) || return 1; done ;;
+    bell)   local b r=${PM_REASON:-dep} mine=() rest=()   # 🔔 Bell's repo (what they pull in are deps, whatever these are)
+            # (its own first: Arch's need the C++ library that comes with Bell's gcc)
+            for b; do if [[ $b == base-devel ]] || bell_has "$b"; then mine+=("$b"); else rest+=("$b"); fi; done
+            for b in "${mine[@]}" "${rest[@]}"; do ( PM_REASON=""; bell_get "$b" "$r" ) || return 1; done ;;
     apt)    apt_install "$@" ;;
     dnf)    fancy "${1}" asroot dnf install -y "$@" ;;
     yum)    asroot yum install -y "$@" ;;
@@ -1735,12 +1737,28 @@ pack_pkgdir() {
 
 # build a recipe dir (GURTBUILD or PKGBUILD) into a .gurt package (never needs root)
 BUILT_PKG=""
+build_unroot() { # dir outdir → root asked for it: the build itself runs as nobody, in a folder of its own, sets BUILT_PKG
+  local rdir=$1 outdir=$2 t f=() out
+  t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-unroot.XXXXXX"); mkdir "$t"/{home,cache,out,tmp}
+  cp -r "$rdir" "$t/recipe"; install -m755 "$(readlink -f "$0")" "$t/gurt"; chown -R 65534:65534 "$t"
+  $NOCHECK && f+=(--nocheck); $KEEP && f+=(--keep)
+  # (nobody can't install the tools gurt unpacks things with)
+  if grep -qiE '\.(zip|rpm)([^a-z]|$)' "$rdir"/{GURTBUILD,PKGBUILD} 2>/dev/null; then need_tool bsdtar "unpacking its source"; fi
+  msg2 "you're root: building as nobody (a build script never gets to be root)"
+  ( cd "$t" && chroot --userspec=65534:65534 --groups=65534 --skip-chdir / /usr/bin/env HOME="$t/home" TMPDIR="$t/tmp" GURT_CACHE="$t/cache" \
+      GURT_SRC="${GURT_SRC:-}" WANT_PKG="${WANT_PKG:-}" GURT_PREFIX="$GURT_PREFIX" GURT_EXTRA_INFO="${GURT_EXTRA_INFO:-}" \
+      bash "$t/gurt" "${f[@]}" build "$t/recipe" "$t/out" >&2 ) || { $KEEP || rm -rf "$t"; return 1; }
+  out=$(newest_first "$t/out"/*.gurt | sed -n 1p); [[ -f $out ]] || { rm -rf "$t"; die "it built, but gurt can't find the package"; }
+  BUILT_PKG=$outdir/${out##*/}; install -m644 "$out" "$BUILT_PKG"
+  if $KEEP; then msg2 "kept build dir: $t"; else rm -rf "$t"; fi
+}
 build_pkg() {
   local rdir outdir work
   rdir=$(cd "$1" && pwd)
   mkdir -p "${2:-$PWD}"; outdir=$(cd "${2:-$PWD}" && pwd)
   if (( EUID == 0 )) && [[ -z ${GURT_ALLOW_ROOT:-} ]]; then
     $ICONTD && [[ -n ${PKEXEC_UID:-} ]] && die "this one gets built from source, and gurt never builds as root (GURT's app runs gurt as root on icontd). install it from a terminal as you: gurt install $(basename "$rdir")"
+    if $BELL; then build_unroot "$rdir" "$outdir"; return; fi   # 🔔 `doas bell rebuild` runs gurt as root
     die "don't build as root fr. run gurt as your normal user — it'll ask for sudo when it needs it (or set GURT_ALLOW_ROOT=1 in containers)"
   fi
   work=$(mktemp -d "${TMPDIR:-/tmp}/gurt-build.XXXXXX")
@@ -2224,7 +2242,8 @@ fix_rpaths() { # key
     [[ $(head -c4 "/$f" 2>/dev/null | od -An -c | tr -d ' ') == 177ELF ]] || continue
     (( n++ > 300 )) && break
     while IFS= read -r lib; do
-      hit=$(cat "$DB"/*/files 2>/dev/null | awk -v l="/$lib" 'length($0) >= length(l) && substr($0, length($0) - length(l) + 1) == l { print; exit }')
+      # (awk reads the lists itself: a cat in front of it dies of SIGPIPE when awk is done early, and gurt with it)
+      hit=$(awk -v l="/$lib" 'length($0) >= length(l) && substr($0, length($0) - length(l) + 1) == l { print; exit }' "$DB"/*/files)
       [[ -n $hit ]] && need+=("$f|/$(dirname "$hit")")
     done < <(ldd "/$f" 2>/dev/null | awk '/=> not found/ {print $1}')
   done < "$DB/$key/files"
@@ -2858,17 +2877,39 @@ sys_search() { # [term]
 }
 # a recipe's .sig / .sign / .asc sources check the file they're for (kernel.org signs the .tar inside the .tar.xz),
 # and the signer has to be one of the recipe's validpgpkeys. the keys come with the recipe (keys/*.gpg)
+# an AUR package doesn't bring them that way: keys/pgp/*.asc (the AUR's habit), else a keyserver, asked for the exact
+# fingerprint in validpgpkeys (so what it answers can't be somebody else's key: only a signature by that one counts)
+unarmor() { awk '/^-----BEGIN PGP/ { b = 1; h = 1; next } /^-----END PGP/ { b = 0; next } b && h { if ($0 ~ /^[[:space:]]*$/) h = 0; next } b && !/^=/ { print }' "$1" | base64 -d 2>/dev/null; }
+aur_sig_keys() { # out.gpg
+  local k f u
+  for f in "$startdir"/keys/pgp/*.asc; do [[ -f $f ]] && { unarmor "$f" >> "$1" || true; }; done
+  [[ -s $1 ]] && return 0
+  f=$(mktemp)
+  for k in "${validpgpkeys[@]}"; do
+    k=${k// /}; k=${k^^}; [[ $k =~ ^[0-9A-F]{40}([0-9A-F]{24})?$ ]] || { warn "$pkgname lists $k as a signing key: that's not a full fingerprint, skipping it"; continue; }
+    for u in "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$k" "https://keys.openpgp.org/vks/v1/by-fingerprint/$k"; do
+      curl -fsSL --max-time 30 -o "$f" "$u" 2>/dev/null && grep -q 'BEGIN PGP PUBLIC KEY' "$f" && { unarmor "$f" >> "$1" || true; break; }
+    done
+  done
+  rm -f "$f"
+}
 verify_source_sigs() {
-  local s name sigs=() target w st fpr k ok
-  for s in "${source[@]}"; do
+  local s name sigs=() target w st fpr k ok i pinned=true
+  for i in "${!source[@]}"; do
+    s=${source[$i]}
     if [[ $s == *::* ]]; then name=${s%%::*}; else name=${s%%#*}; name=${name##*/}; fi
-    case $name in *.sig|*.sign|*.asc) sigs+=("$name") ;; esac
+    case $name in *.sig|*.sign|*.asc) sigs+=("$name") ;; *) [[ ${sums[$i]:-SKIP} == SKIP ]] && pinned=false ;; esac
   done
   (( ${#sigs[@]} )) || return 0
   (( ${#validpgpkeys[@]} )) || die "$pkgname has signatures but no validpgpkeys"
   need_tool gpgv "checking source signatures"
   w=$(mktemp -d "${TMPDIR:-/tmp}/gurt-sig.XXXXXX")
-  cat "$startdir"/keys/*.gpg > "$w/kr.gpg" 2>/dev/null || true
+  for k in "$startdir"/keys/*.gpg; do [[ -f $k ]] && cat "$k"; done > "$w/kr.gpg" || true   # (nullglob: a bare cat would wait for you to type)
+  if [[ ! -s $w/kr.gpg && $RECIPE == PKGBUILD ]]; then
+    aur_sig_keys "$w/kr.gpg"
+    if [[ ! -s $w/kr.gpg ]] && $pinned; then   # every download matched the checksum in the recipe already
+      rm -rf "$w"; warn "couldn't get the key that signs $pkgname's downloads: going by its checksums (they match)"; return 0; fi
+  fi
   [[ -s $w/kr.gpg ]] || { rm -rf "$w"; die "$pkgname has no signing keys next to its recipe (keys/*.gpg)"; }
   for s in "${sigs[@]}"; do
     target=${s%.*}
@@ -2888,8 +2929,8 @@ verify_source_sigs() {
       rm -rf "$w"; die "🚩 BAD signature on ${target##*/} — not building it"; fi
     ok=0; fpr=""
     while IFS= read -r fpr; do
-      for k in "${validpgpkeys[@]}"; do [[ ${k// /} == "$fpr" ]] && { ok=1; break 2; }; done
-    done < <(awk '$2 == "VALIDSIG" { print $NF }' <<<"$st")
+      for k in "${validpgpkeys[@]}"; do k=${k// /}; [[ ${k^^} == "$fpr" ]] && { ok=1; break 2; }; done
+    done < <(awk '$2 == "VALIDSIG" { print $3; print $NF }' <<<"$st")   # (the key that signed, or the one it belongs to)
     if ! grep -q ' VALIDSIG ' <<<"$st"; then rm -rf "$w"
       die "🚩 nobody whose key is in $pkgname's keys/ signed ${target##*/} (signed by $(awk '$2 == "NO_PUBKEY" { print $3 }' <<<"$st" | paste -sd' ' -)) — not building it"; fi
     (( ok )) || { rm -rf "$w"; die "🚩 ${target##*/} is signed by $fpr, who isn't in $pkgname's validpgpkeys"; }
@@ -3555,6 +3596,28 @@ sync_bell() { # tmp → the checked package list on stdout
   done
   (( got )) || die "Bell's repo has no package lists ($BELL_REPO)"
   msg2 "signature ok 🔏 (GURT's release key)" >&2
+}
+# what a build or an app asks your package manager for, on Bell: Bell's repo when it's in there. not yet (it's young:
+# cmake, git…)? then what your system has already, else Arch's build of it (its names are upstream's, like Bell's)
+bell_has() { # name → does Bell's repo have it, or something that provides it?
+  ( ensure_idx bell ) >/dev/null 2>&1 || return 1
+  awk -F'\t' -v n="$1" '$1 == n { f = 1; exit } { split($7, a, ","); for (i in a) if (a[i] == n) { f = 1; exit } } END { exit !f }' "$(idx_file bell)"
+}
+bell_get() { # name reason
+  local n=$1 reason=${2:-dep}
+  if [[ $n == base-devel ]]; then local t; for t in $(map_dep cc); do ( bell_get "$t" "$reason" ) || return 1; done; return 0; fi
+  if [[ $reason == dep ]]; then
+    # (a program your system came with does the job: its own gcc without g++ doesn't)
+    if [[ $n == gcc ]]; then command -v gcc >/dev/null && command -v g++ >/dev/null && return 0
+    elif host_has "$n"; then return 0; fi
+    if ! bell_has "$n"; then
+      ( ensure_idx pacman ) >/dev/null 2>&1 || die "Bell's repo has no $n yet, and gurt couldn't get Arch's package list to use theirs (offline?)"
+      [[ -n $(idx_lookup pacman "$n") || -n $(idx_provider pacman "$n") ]] || die "Bell's repo has no $n yet, and neither does Arch"
+      msg2 "Bell's repo has no $n yet: getting Arch's"
+      NATIVE_Q=(); foreign_dep pacman "$n"; flush_native; return
+    fi
+  fi
+  bell_install "$n" "$reason"
 }
 bell_install() { # name reason → from Bell's repo, with what it needs (sys/ packages: Bell's base, never pulled in here)
   local name=$1 reason=${2:-explicit} key="bell:$1" row F ver url sum deps d dl=() f got
@@ -4251,11 +4314,19 @@ foreign_dep() { # src dep
   [[ -z $dep ]] && return 0
   [[ $dep == /usr/bin/sh ]] && dep=/bin/sh   # (Fedora 44 says it both ways, bash provides this one)
   [[ -n $POND && $dep == glibc-langpack ]] && dep=glibc-minimal-langpack   # any one will do: not every language there is
+  # 🔔 Bell runs OpenRC, and other distros' apps still link systemd's little libraries: those, never systemd itself
+  if $BELL && [[ -z $POND && $dep =~ ^(systemd-libs|libsystemd|libsystemd0|libudev|libudev1)(\.so.*)?$ ]]; then
+    if $NODEPS || is_installed pacman:systemd-libs || { ld_has libsystemd.so.0 && ld_has libudev.so.1; }; then return 0; fi
+    ( ensure_idx pacman ) >/dev/null 2>&1 || { warn "couldn't get $dep (Arch's package list isn't reachable)"; return 0; }
+    msg2 "$dep: just systemd's libraries from Arch, not systemd"; foreign_install pacman systemd-libs dep; return
+  fi
   if [[ $dep =~ $OSPART_RE || $dep =~ $PMLIB_RE || $dep =~ $SYSTOOL_RE ]] && ! host_has "$dep" &&
      ! { [[ -n $POND ]] && [[ $dep =~ $CORE_LIB_RE || $dep == lib* || $dep == *-libs ]]; }; then   # a Pond needs libsystemd & co
     warn "not pulling $dep from $src — it's system plumbing (if this app needs it, try: gurt install --box $src/<app>)"; return 0
   fi
   if $NODEPS; then host_has "$dep" || warn "--nodeps: not getting $dep"; return 0; fi
+  # 🔔 Bell's base has no C++ library: it comes with Bell's gcc
+  if $BELL && [[ -z $POND && $dep =~ ^(gcc-libs|libgcc|libstdc\+\+)([-_]?s?[0-9.]*)$ ]] && ! ld_has libstdc++.so.6; then NATIVE_Q+=(gcc); return 0; fi
   host_has "$dep" && return 0
   is_installed "$(pkey "$src" "$dep")" && return 0
   g=""; $nat_ok && g=$(rev_map "$(src_pm "$src")" "$dep")
@@ -4463,10 +4534,11 @@ foreign_install() { # src name reason
     [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
-  if [[ $name =~ $OSPART_RE ]] && ! { [[ -n $POND ]] && [[ $name == lib* || $name == *-libs ]]; }; then   # (a library is fine in a Pond)
+  local belllib=false; $BELL && [[ $src/$name/$reason == pacman/systemd-libs/dep ]] && belllib=true   # (see foreign_dep)
+  if [[ $name =~ $OSPART_RE ]] && ! $belllib && ! { [[ -n $POND ]] && [[ $name == lib* || $name == *-libs ]]; }; then   # (a library is fine in a Pond)
     die "$src/$name is part of an operating system (kernel/boot/init) — that has to come from YOUR distro, not another one or a box 💀"
   fi
-  if [[ $name =~ $CORE_RE ]] && ! $FORCE && [[ -z $POND ]] && ! { [[ -n $LX_ROOT ]] && [[ $name =~ $CORE_LIB_RE ]]; }; then
+  if [[ $name =~ $CORE_RE ]] && ! $FORCE && ! $belllib && [[ -z $POND ]] && ! { [[ -n $LX_ROOT ]] && [[ $name =~ $CORE_LIB_RE ]]; }; then
     die "$src/$name is a core system package — another distro's copy of it would wreck your install 💀"
   fi
   local why=""
@@ -11949,8 +12021,14 @@ gurt $GURT_VERSION on macOS 🍎 — every app, from wherever it is
   gurt grape              🍇 Grape: Linux apps on your Mac, in Launchpad like Mac apps (gurt grape help)
 EOF
 }
+MAC_NO_DIRT="there's no DIRT on a Mac 🪦 you've got Homebrew money"
+mac_no_dirt() { # args… → dies when one of them is after DIRT (gurt's Linux VM on a Mac doesn't get any either). taking it out is fine
+  local a; [[ ${1:-} =~ ^(remove|rm|uninstall|yeet)$ || ( ${1:-} == @(vm|linux) && ${2:-} =~ ^(remove|rm|uninstall|yeet)$ ) ]] && return 0
+  [[ ${1:-} != dirt && ${REPO,,} != dirt ]] || die "$MAC_NO_DIRT"
+  for a; do [[ ${a,,} != dirt/* ]] || die "$MAC_NO_DIRT"; done
+}
 mac_main() { # cmd args…
-  local cmd=${1:-hi}; shift || true
+  local cmd=${1:-hi}; mac_no_dirt "$@"; shift || true
   case $cmd in
     install|i|get|add)
       (( $# )) || die "install what tho"
@@ -11970,7 +12048,7 @@ mac_main() { # cmd args…
     gui|app)           mac_gui "$@" ;;
     setup|wizard)      mac_gui --wizard ;;
     self-update)       mac_self_update ;;
-    vm|linux)          mac_vm_gurt "$@" ;;
+    vm|linux)          mac_no_dirt "$@"; mac_vm_gurt "$@" ;;
     grape)             grape_main "$@" ;;
     version|-v|hi|yo)  echo "gurt $GURT_VERSION (macOS $(sw_vers -productVersion 2>/dev/null))" ;;
     help|-h)           mac_help ;;

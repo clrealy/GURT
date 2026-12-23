@@ -3,7 +3,7 @@ on:
   push: { branches: [main] }
   pull_request:
   workflow_dispatch:   # the release workflow runs this, so the stable repo picks up a new release right away
-permissions: { contents: read, pages: write, id-token: write }
+permissions: { contents: read, pages: write, deployments: read, id-token: write }
 
 jobs:
   lint:
@@ -16,7 +16,7 @@ jobs:
           # not the runner's 0.9: its dataflow pass can't be turned off, needs 13GB+ on gurt and takes the runner down
           pipx install -q shellcheck-py==0.11.0.1
           export PATH="$(pipx environment --value PIPX_BIN_DIR):$PATH"; shellcheck --version | sed -n 2p
-          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/mac-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/sys-needs.sh
+          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/grape-selftest.sh tools/make-mac-app.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/mac-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/bell-fresh.sh tools/sys-needs.sh
       - name: BSD, pretend FreeBSD + OpenBSD (Linux packages go into /compat/linux, refused where there's no Linux layer)
         run: tools/bsd-selftest.sh "$PWD/gurt"
       - name: gpm links, good ones parse and odd ones are refused (nothing gets installed)
@@ -801,8 +801,26 @@ jobs:
             rm -f site/repo/*.sig site/repo/*.asc
             ./gurt -y repo publish site/repo gurt
           else echo "::warning::no release yet, so no stable repo"; fi
+      # two merges close together: the older one's build can finish last, and mustn't put the older site back
+      - name: is a newer commit's site up already?
+        id: newer
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          git fetch -q origin main
+          for sha in $(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=10" --jq '.[].sha' | sort -u); do
+            [ "$sha" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$sha" 2>/dev/null || continue
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&sha=$sha" --jq '.[].id'); do
+              case $(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq '.[0].state') in
+                success) echo "::notice::${sha::7} is newer and its site is up: not deploying this one"; echo "skip=yes" >> "$GITHUB_OUTPUT"; exit 0 ;;
+              esac
+            done
+          done
       - uses: actions/configure-pages@v5
+        if: steps.newer.outputs.skip != 'yes'
       - uses: actions/upload-pages-artifact@v3
-        with: { path: site }
+        if: steps.newer.outputs.skip != 'yes'
+        with: { path: site, name: "github-pages-${{ github.run_attempt }}" }   # (a re-run keeps the first try's, and deploy-pages refuses two of a name)
       - id: deploy
+        if: steps.newer.outputs.skip != 'yes'
         uses: actions/deploy-pages@v4
+        with: { artifact_name: "github-pages-${{ github.run_attempt }}" }

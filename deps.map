@@ -8,7 +8,7 @@
 # recipes ONLY use the generic names on the left. PRs adding more mappings are goated 🙏
 
 # ── toolchains & build systems ──
-cc          apt=build-essential  dnf=gcc,gcc-c++,make  pacman=base-devel  zypper=gcc,gcc-c++,make  apk=build-base  xbps=base-devel  emerge=-  eopkg=gcc,make  gobo=GCC,Make  moss=binary(gcc),binary(g++),binary(make)  pkg=-  pkg_add=-  pkgin=-  nixos=gcc
+cc          apt=build-essential  dnf=gcc,gcc-c++,make  pacman=base-devel  zypper=gcc,gcc-c++,make  apk=build-base  xbps=base-devel  emerge=-  eopkg=gcc,make  gobo=GCC,Make  moss=binary(gcc),binary(g++),binary(make)  pkg=-  pkg_add=-  pkgin=-  nixos=gcc  bell=gcc,make,binutils,patch,pkgconf
 make        emerge=dev-build/make  pkg=gmake  pkg_add=gmake  pkgin=gmake  nixos=gnumake
 cmake       emerge=dev-build/cmake  pkg=cmake  pkg_add=cmake  pkgin=cmake
 meson       emerge=dev-build/meson  pkg=meson  pkg_add=meson  pkgin=meson
