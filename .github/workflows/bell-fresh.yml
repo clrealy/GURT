@@ -18,4 +18,6 @@ jobs:
             'gurt install -y fastfetch && fastfetch --pipe true > /tmp/f.txt; cat /tmp/f.txt; grep Bell /tmp/f.txt' \
             'gurt install -y fetch-git -r aur' \
             'gurt install -y helium-browser-bin -r aur' \
+            'b=$(gurt files aur/helium-browser-bin | grep -m1 "bin/helium"); echo "$b"; "/${b#/}" --version --no-sandbox' \
+            'gurt remove -y aur/helium-browser-bin && gurt remove -y fastfetch && ! command -v fastfetch' \
             'gurt list; for f in /usr/bin/* /usr/local/bin/*; do ldd "$f" 2>/dev/null | grep "not found" && echo "$f"; done; true'

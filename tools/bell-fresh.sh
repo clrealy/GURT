@@ -33,11 +33,13 @@ ldd /usr/bin/{curl,git,gpgv} /usr/lib/git-core/git-remote-https | awk '$3 ~ /^\/
 chroot "$r" /usr/bin/ldconfig
 mkdir "$r/repo"; (cd "$here" && git ls-files -z | grep -zv '^site/\|^app/' | tar --null -T - -cf -) | tar -xf - -C "$r/repo"
 install -m755 "$here/gurt" "$r/usr/local/bin/gurt"
-for cmd; do
+bad=0
+for cmd; do   # (one that fails doesn't hide the ones after it)
   echo "🔔 $cmd"
   # shellcheck disable=SC2016
   R=$r CMD=$cmd unshare -m bash -c 'mount --make-rprivate /; mount -t proc proc "$R/proc"; mount --rbind /dev "$R/dev"
     exec chroot "$R" /usr/bin/env -i HOME=/root PATH=/usr/local/bin:/usr/bin TERM=dumb LANG=C ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} \
       SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt \
-      GURT_REPO_DIR=/repo GURT_PLAIN=1 bash -c "$CMD"' </dev/null || { echo "::error::a fresh Bell: $cmd"; exit 1; }
+      GURT_REPO_DIR=/repo GURT_PLAIN=1 bash -c "$CMD"' </dev/null || { echo "::error::a fresh Bell: $cmd"; bad=1; }
 done
+exit $bad

@@ -2240,7 +2240,8 @@ fix_rpaths() { # key
     [[ $(head -c4 "/$f" 2>/dev/null | od -An -c | tr -d ' ') == 177ELF ]] || continue
     (( n++ > 300 )) && break
     while IFS= read -r lib; do
-      hit=$(cat "$DB"/*/files 2>/dev/null | awk -v l="/$lib" 'length($0) >= length(l) && substr($0, length($0) - length(l) + 1) == l { print; exit }')
+      # (awk reads the lists itself: a cat in front of it dies of SIGPIPE when awk is done early, and gurt with it)
+      hit=$(awk -v l="/$lib" 'length($0) >= length(l) && substr($0, length($0) - length(l) + 1) == l { print; exit }' "$DB"/*/files)
       [[ -n $hit ]] && need+=("$f|/$(dirname "$hit")")
     done < <(ldd "/$f" 2>/dev/null | awk '/=> not found/ {print $1}')
   done < "$DB/$key/files"
