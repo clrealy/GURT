@@ -2,7 +2,6 @@ name: bell-fresh
 # 🔔 gurt on a fresh Bell: things `bell rebuild` installs, from a bare root of GURT's own packages, for real
 on:
   pull_request: { paths: [gurt, deps.map, 'tools/bell-fresh.sh', '.github/workflows/bell-fresh.yml', 'packages/fastfetch/**'] }
-  push: { branches: ['claude/gracious-carson-5m35m6'] }
   workflow_dispatch:
 permissions: { contents: read }
 jobs:
