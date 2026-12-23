@@ -5,6 +5,7 @@
 ### New
 - **Real packages 📦** (`gurt real on`): what gurt installs becomes a real package of your own package manager. apt, dnf, zypper, pacman, apk and xbps list it, know what it needs, and `sudo apt remove yay` works as well as `gurt remove yay`. Off by default; `gurt real all` turns what you already have into packages
 - Fixed: `gurt remove` could take a library an app still needed, now and then, when that app had more than one dependency
+- Fixed (Void): `gurt remove` left another distro's app's files behind, thinking they were Void's
 - **gurtproject.org has articles 📖**: every card on the front page (Pond, Hotwyr, convert, undo…) opens a page about it at gurtproject.org/docs, instead of a README on GitHub.
 - **gurt is gone from macOS 🪦**: the Mac side of gurt, GURT.app, Grape and the Mac installer. On a Mac, gurt and install.sh say so and stop (gurt also says how to take it out). Apps it installed there stay, and Homebrew or MacPorts look after theirs. `gurt convert` still makes `.pkg` installers, and `.dmg` files still go through Darling on Linux.
 - Fixed: gurt could stop halfway through an install without a word, when an app needed a library from another package gurt had installed and there was a big list of files to go through.

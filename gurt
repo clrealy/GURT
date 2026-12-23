@@ -1409,7 +1409,7 @@ sys_owned() {
     pacman) pacman -Qo -- "${paths[@]}" 2>/dev/null | sed -n 's/ is owned by .*//p' ;;
     apt)    dpkg -S -- "${paths[@]}" 2>/dev/null | sed -n 's|^.*: \(/.*\)$|\1|p' ;;
     dnf|yum|zypper) for p in "${paths[@]}"; do rpm -qf -- "$p" >/dev/null 2>&1 && echo "$p"; done ;;
-    xbps)   for p in "${paths[@]}"; do xbps-query -o "$p" >/dev/null 2>&1 && echo "$p"; done ;;
+    xbps)   for p in "${paths[@]}"; do [[ -n $(xbps-query -o "$p" 2>/dev/null) ]] && echo "$p"; done ;;
     apk)    for p in "${paths[@]}"; do apk info -qW "$p" 2>/dev/null | grep -q . && echo "$p"; done ;;
     crew)   cat /usr/local/etc/crew/meta/*.filelist 2>/dev/null | grep -Fx -f <(printf '%s\n' "${paths[@]}") ;;
     emerge) find "$GENTOO_DB" -mindepth 3 -maxdepth 3 -name CONTENTS -exec cat {} + 2>/dev/null |
@@ -2161,7 +2161,8 @@ real_build() ( # file.gurt workdir(.PKGINFO .DIRS newdirs in it) key name reason
   case $reason:$PM:$key in explicit:pacman:aur:*|explicit:pacman:pacman:*|explicit:apt:apt:*)
     mapfile -t CV_PROV < <(info_get "$info" provides | grep -E '^[a-z0-9][A-Za-z0-9.+_-]*(=[A-Za-z0-9.:+~_-]+)?$' | grep -vxF -- "$name") ;; esac
   CV_GONE=$(real_gone "$key" "$w/.DIRS" "$w/newdirs")
-  export CV_FAST CV_GONE
+  CV_SHARED=$(real_shared "$w/.DIRS" "$w/newdirs")
+  export CV_FAST CV_GONE CV_SHARED
   case $PM in
     apt)
       CV_TARCH=$(conv_arch_for deb "$CARCH"); conv_tver deb; mkdir "$tree/DEBIAN"
@@ -2172,7 +2173,7 @@ real_build() ( # file.gurt workdir(.PKGINFO .DIRS newdirs in it) key name reason
       printf '#!/bin/sh\n%s\n' "$CV_GONE" > "$tree/DEBIAN/postrm"; chmod 755 "$tree/DEBIAN/postrm"
       # (by hand and not with dpkg-deb: that one always lists every folder, and dpkg removes /opt after the postrm ran)
       ( cd "$tree/DEBIAN" && tar --owner=0 --group=0 --numeric-owner -czf "$w/real/control.tar.gz" . ) && rm -rf -- "${tree:?}/DEBIAN" || exit 1
-      real_shared "$w/.DIRS" "$w/newdirs" | sed 's|^|./|' > "$w/real/shared"; echo / >> "$w/real/shared"
+      sed 's|^|./|' <<<"$CV_SHARED" > "$w/real/shared"; echo / >> "$w/real/shared"
       ( cd "$tree" && find . -print0 | { grep -zvxF -f "$w/real/shared" || true; } | LC_ALL=C sort -z |
           tar --owner=0 --group=0 --numeric-owner --no-recursion --null -cf "$w/real/data.tar" -T - ) || exit 1
       echo 2.0 > "$w/real/debian-binary"
@@ -5473,13 +5474,15 @@ def rsa_sig(data):   # RSA + sha256 with the plain key (Alpine, Void)
     return r.stdout
 fmt, tree, out = sys.argv[1:4]
 m = json.loads(os.environ["CV_META"])
+skip = set(os.environ.get("CV_SHARED", "").split("\n")) if fmt == "xbps" else set()   # folders that were there before (xbps would take them along)
 gone = os.environ.get("CV_GONE", "")   # a shell script for when the package is removed (gurt real)
 level = 1 if os.environ.get("CV_FAST") else 9
 def walk():
     for root, dirs, files in os.walk(tree):
         dirs.sort()
         for n in sorted(dirs) + sorted(files):
-            p = os.path.join(root, n); yield os.path.relpath(p, tree), p
+            p = os.path.join(root, n); rel = os.path.relpath(p, tree)
+            if rel not in skip: yield rel, p
 def tarinfo(rel, full, pre):
     t = tarfile.TarInfo(pre + rel); st = os.lstat(full)
     t.mode = st.st_mode & 0o7777; t.mtime = int(st.st_mtime); t.uid = t.gid = 0; t.uname = t.gname = "root"

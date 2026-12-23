@@ -96,9 +96,13 @@ g add "$t/reallib-2.0.gurt" || fail "installing it again"; has reallib || fail "
 g remove reallib || fail "removing it again"
 
 # a name your distro already uses stays your distro's, and odd names get cleaned up
-pack aur bash 9.9 "" usr/share/notbash/x=1; g add "$out" || fail "an app called bash"
-has gurt-bash || fail "it isn't gurt-bash"; [[ $(bash -c 'echo ok') == ok ]] || fail "bash!?"
-g remove aur/bash || fail "removing the app called bash"; bash -c : || fail "it took the real bash"
+taken=bash; has bash || taken=xbps   # (a Void with no bash package)
+pack aur "$taken" 9.9 "" usr/share/notyours/x=1; g add "$out" || fail "an app called $taken"
+has "gurt-$taken" || fail "it isn't gurt-$taken"; [[ $(bash -c 'echo ok') == ok ]] || fail "bash!?"
+g remove "aur/$taken" || fail "removing the app called $taken"; has "$taken" && bash -c : || fail "it took the real $taken"
+# an app gurt unpacked itself: gurt remove takes its files too (xbps-query -o says yes to everything)
+g real off; pack aur realplain 1.0 "" usr/share/realplain/x=1; g add "$out" && g remove realplain || fail "a plain app, in and out"
+[[ ! -e /usr/share/realplain ]] || fail "gurt left the plain app's files"; g real on
 pack npm Real_Tool 1.0+x "" "usr/bin/real-tool=$(say npm)"; g add "$out" || fail "an odd name"; has real-tool || fail "an odd name didn't become real-tool"
 
 # the ones from before: gurt real all. what was only pulled in by something else gets a gurt- name
