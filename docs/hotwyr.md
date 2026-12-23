@@ -1,8 +1,6 @@
 title: Hotwyr
 desc: Keep typing apt, dnf or pacman. When it can't find something, gurt steps in.
-button: get GURT | /#get
-row: Your package manager with gurt as its backup: sudo apt install yay can't find yay, so gurt offers aur/yay. Upgrades, searches and "command not found" include gurt too.
-more: how Hotwyr works
+button: get GURT | /download/
 
 You've typed `sudo apt install` a thousand times. Hotwyr lets you keep doing that. Your package manager goes first, like always, and gurt only shows up when it can't find what you asked for.
 

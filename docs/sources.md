@@ -1,8 +1,6 @@
 title: Every distro's repos
 desc: The 22 places gurt installs from, how a Fedora package ends up working on Debian, and when it doesn't.
-button: search the packages | /#packages
-row: The AUR, apt, dnf, zypper, pacman, Alpine, Void, Solus and Gentoo, plus Flathub, Snap, nixpkgs, GitHub releases, AppImageHub, PyPI, npm, crates.io and Homebrew. On whatever distro you run.
-more: how the sources work
+button: search the packages | /packages/
 
 Put a source in front of a name and gurt gets the app from there, whatever distro you're on:
 

@@ -48,7 +48,7 @@ jobs:
         run: tools/bump-selftest.sh
       - name: lint recipes
         run: ./tools/lint.sh
-      - name: the site's articles (links and anchors go somewhere, the front page's cards match)
+      - name: the site (links and anchors go somewhere, every page has the same bar + footer)
         run: python3 tools/gen-docs.py --check
       - name: sys/ recipes (every variant parses, pinned ones pin every download, local files' sums are current)
         run: |

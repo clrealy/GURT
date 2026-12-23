@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds site/packages.json (Main GURT) and site/dirt.json (DIRT, shown behind the 18+ gate) from .gurtinfo files (never executes recipes)."""
+"""Builds site/packages.json (Main GURT), site/recent.json (the front page's "just updated") and site/dirt.json (DIRT, shown behind the 18+ gate) from .gurtinfo files (never executes recipes)."""
 import json, pathlib, subprocess, time
 root = pathlib.Path(__file__).resolve().parent.parent
 LIST = {"arch", "depends", "makedepends", "source", "alias"}
@@ -31,3 +31,6 @@ for tree, fname in (("packages", "packages.json"), ("dirt", "dirt.json")):
     out = root / "site" / fname
     out.write_text(json.dumps({"generated": int(time.time()), "packages": pkgs}, indent=1))
     print(f"wrote {len(pkgs)} {tree} -> {out.relative_to(root)}")
+    if tree == "packages":   # apps with a version of their own (Flathub and official repos have theirs), newest first
+        new = sorted((p for p in pkgs if not p.get("via_repo") and p.get("secret") != "true"), key=lambda p: (-p["updated"], p["pkgname"]))[:11]
+        (root / "site/recent.json").write_text(json.dumps({"count": len(pkgs), "recent": [[p["pkgname"], p["pkgver"]] for p in new]}))

@@ -2,7 +2,8 @@
 # makes the gurt wordmark: g u r t traced from Liberation Serif Bold (SIL OFL), each letter its color,
 # a solid offset shadow (no blur, no glow), and a little bounce. writes:
 #   assets/gurt-logo.svg, site/assets/gurt-logo.svg   → the logo
-#   site/index.html (between <!--logo--> markers) → the same, themeable (the g follows the text color); app/assets/logo.svg for the app
+#   site/assets/site-logo.svg                         → the site's, with a yellow g
+#   app/assets/logo.svg for the app, themeable (the g follows the text color)
 #   site/assets/favicon.svg                           → the icon (g + the color stripe)
 # then tools/render-logo.js turns them into the PNGs.  needs: pip install fonttools
 import os
@@ -37,25 +38,21 @@ for ch, fill, dy, rot in LETTERS:
     x += adv + TRACK
 W, H = maxx - minx, maxy - miny
 
-def svg(ink=INK, themed=False):
+def svg(ink=INK, themed=False, gold=False):   # gold: a yellow g with a dark shadow like the other letters (the site, which is gray)
     out = []
     for ch, fill, tf, d in parts:   # the g's shadow is gold: a black g on a black shadow is just a blob
-        out.append(f'<path transform="translate({SH} {SH}) {tf}" d="{d}" fill="{GOLD if ch == "g" else SHADOW}"/>')
+        out.append(f'<path transform="translate({SH} {SH}) {tf}" d="{d}" fill="{GOLD if ch == "g" and not gold else SHADOW}"/>')
     for ch, fill, tf, d in parts:
         if ch == "g" and themed:
             out.append(f'<path class="logo-g" transform="{tf}" d="{d}" fill="{ink}" stroke="{SHADOW}" stroke-width="18"/>')
         else:
-            out.append(f'<path transform="{tf}" d="{d}" fill="{fill}" stroke="{SHADOW}" stroke-width="18"/>')
+            out.append(f'<path transform="{tf}" d="{d}" fill="{GOLD if ch == "g" and gold else fill}" stroke="{SHADOW}" stroke-width="18"/>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{minx:.0f} {miny:.0f} {W:.0f} {H:.0f}" role="img" aria-label="gurt">'
             + "".join(out) + "</svg>")
 
 for p in ("assets/gurt-logo.svg", "site/assets/gurt-logo.svg"):
     open(os.path.join(ROOT, p), "w").write(svg() + "\n")
-# the site has the logo inline (between <!--logo--> markers) so the g can follow its text color
-for page in ("site/index.html",):
-    path = os.path.join(ROOT, page); g = open(path).read()
-    a, b = g.index("<!--logo-->") + len("<!--logo-->"), g.index("<!--/logo-->")
-    open(path, "w").write(g[:a] + svg("var(--logo-ink)", themed=True) + g[b:])
+open(os.path.join(ROOT, "site/assets/site-logo.svg"), "w").write(svg(gold=True) + "\n")
 # the app swaps var(--logo-ink) for the skin's ink when it draws it (app/src/icons.rs)
 app_svg = svg("var(--logo-ink)", themed=True).replace(' role="img" aria-label="gurt"', "").replace("<svg ", '<svg width="3791" height="1805" ', 1)
 open(os.path.join(ROOT, "app/assets/logo.svg"), "w").write(app_svg)

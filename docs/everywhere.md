@@ -1,14 +1,12 @@
 title: Runs everywhere
 desc: What gurt does on each distro, on Windows, on a Chromebook, on the BSDs and on NixOS.
-button: download | /#get
-row: Every Linux distro (Gentoo, GoboLinux, AerynOS, NixOS and ChromeOS included), Windows (apps in WSL, GURT's app as a Windows program), and the BSDs (pkg, pkg_add, pkgin, and Linux apps through FreeBSD's Linux layer). Android apps through Waydroid or your Chromebook's own Android.
-more: where gurt runs
+button: download | /download/
 
 gurt is the same command everywhere, but it isn't blind to what it's running on. It uses your system's own package manager for what your system should handle, and only does the rest itself.
 
 ## Linux
 
-Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Solus, Gentoo, and whatever is built on one of those. [Download the Setup Wizard](/#get) as your distro's own kind of package and open it like any other app.
+Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Solus, Gentoo, and whatever is built on one of those. [Download the Setup Wizard](/download/) as your distro's own kind of package and open it like any other app.
 
 `gurt upgrade` updates everything in one go: first your system, the way your distro does it, then what gurt installed.
 
@@ -41,7 +39,7 @@ programs.gurt.enable = true;
 programs.gurt.apps = [ "discord" "apt/htop" "aur/yay" ];
 ```
 
-`nixos-rebuild switch` installs what's new on that list and removes what you took off it. The setup steps are on the [front page](/#pick-nixos), under NixOS.
+`nixos-rebuild switch` installs what's new on that list and removes what you took off it. The setup steps are on the [download page](/download/#pick-nixos), under NixOS.
 
 ## Windows
 

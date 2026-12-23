@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packages · GURT</title>
+<meta name="description" content="Search about 2,700 Linux apps in Main GURT, plus the AUR, Debian, Fedora, openSUSE, Arch, Flathub and the rest of gurt's 22 sources.">
+<link rel="canonical" href="https://gurtproject.org/packages/">
+<meta name="theme-color" content="#34363c">
+<meta property="og:type" content="website"><meta property="og:site_name" content="GURT"><meta property="og:url" content="https://gurtproject.org/packages/">
+<meta property="og:title" content="Packages · GURT"><meta property="og:description" content="Search about 2,700 Linux apps in Main GURT, plus the AUR, Debian, Fedora, openSUSE, Arch, Flathub and the rest of gurt's 22 sources.">
+<meta property="og:image" content="https://gurtproject.org/assets/social-card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="the GURT logo: every Linux distro's apps, on every distro">
+<meta name="twitter:card" content="summary_large_image">
+<!--head-->
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=4"><link rel="icon" type="image/png" href="/assets/favicon.png?v=4">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=4">
+<script>document.documentElement.dataset.theme = "dark"; try { if (localStorage.getItem("gurt-theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}</script>
+<link rel="stylesheet" href="/assets/site.css?v=25ac052e">
+<!--/head-->
+</head>
+<body>
+<!--top-->
+<div class="top"><div class="in">
+  <a href="/" aria-label="GURT, home"><img class="lg" src="/assets/site-logo.svg" alt="gurt" width="105" height="50"></a>
+  <nav aria-label="Site"><a href="/">Home</a><a href="/download/">Download</a><a href="/packages/" aria-current="page">Packages</a><a href="/setup/">Build your setup</a><a href="/docs/">Docs</a><a href="https://github.com/clrealy/GURT">GitHub</a></nav>
+</div></div>
+<!--/top-->
+<main class="page mixed">
+<div>
+  <section class="box" id="browse"><h1><span id="secttitle">Main GURT packages</span></h1>
+    <p class="dirtnote" id="dirtnote" hidden style="padding:8px 12px">DIRT is GURT's mature section. It's off in the CLI until you run <code>gurt dirt on</code>, then <code>gurt install dirt/&lt;name&gt;</code>. <a href="https://github.com/clrealy/GURT/blob/main/dirt/README.md">the rules</a></p>
+    <div id="mainlist">
+      <form class="s" id="mainsearch"><input id="q" name="q" type="search" placeholder="search Main GURT…" autocomplete="off" aria-label="Search packages"></form>
+      <div class="meta"><span id="count" role="status">loading…</span><label title="hide closed-source apps (gurt foss on does it on your computer)"><input type="checkbox" id="fossonly"> free software only</label></div>
+    </div>
+    <div class="list" id="list"></div>
+    <button class="more" id="more" type="button" hidden></button>
+    <div id="srcpanel" hidden>
+      <p id="srcblurb"></p>
+      <div class="s" style="margin-top:9px"><input id="sq" type="search" placeholder="search…" autocomplete="off" aria-label="Search this source"></div>
+      <div class="cmd"><code id="scmd"></code><button class="btn" id="scopy" type="button" data-copies>copy</button></div>
+      <p class="note" id="slink"></p>
+    </div>
+    <div class="list plain" id="slist"></div>
+  </section>
+  <section class="box" id="profile" hidden><h2><span>maintainer</span><button class="chip" id="pback" type="button">all packages</button></h2>
+    <div class="pcard"><img id="pav" alt="" width="72" height="72"><div><p class="big" id="pname" style="margin:0"></p><p class="note" id="pmeta"></p><a id="plink" target="_blank" rel="noopener"></a></div></div>
+    <div class="list" id="plist"></div>
+    <button class="more" id="pmore" type="button" hidden></button>
+  </section>
+</div>
+<div>
+  <section class="box sourcebox first"><h2>sources</h2><div class="t">
+    <button class="src on" type="button" aria-pressed="true" data-src="gurt">gurt/ <small>Main GURT</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="aur">aur/ <small>Arch User Repo</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="apt">apt/ <small>Debian · Ubuntu</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="dnf">dnf/ <small>Fedora</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="zypper">zypper/ <small>openSUSE</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="pacman">pacman/ <small>Arch</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="xbps">xbps/ <small>Void</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="eopkg">eopkg/ <small>Solus</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="apk">apk/ <small>Alpine</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="gentoo">gentoo/ <small>Gentoo</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="gh">gh/ <small>GitHub releases</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="appimage">appimage/ <small>AppImageHub</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="pip">pip/ <small>PyPI</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="npm">npm/ <small>npm</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="cargo">cargo/ <small>crates.io</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="brew">brew/ <small>Homebrew</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="flatpak">flatpak/ <small>Flathub</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="snap">snap/ <small>Snap Store</small></button>
+    <button class="src" type="button" aria-pressed="false" data-src="dirt">dirt/ <small>18+</small></button>
+  </div></section>
+  <section class="box"><h2>add yours</h2><div>
+    <p>Main GURT is made by people like you. Fill in a form, and it writes the recipe and opens the pull request.</p>
+    <p><button class="btn" id="upbtn" type="button">upload a package</button></p>
+  </div></section>
+  <section class="box"><h2>before you install</h2><div><p>Recipes come from users. Click an app to read its GURTBUILD first. gurt <a href="/docs/safety/">checks it too</a>.</p></div></section>
+</div>
+</main>
+<!--foot-->
+<footer class="foot">
+  <img class="john" src="/assets/john.svg" alt="John, GURT's duck" width="36" height="40">
+  <p>GURT is MIT licensed and independent: it isn't part of any distro, or endorsed by one.</p>
+  <p><a href="https://github.com/clrealy/GURT">source code</a> · <a href="https://github.com/clrealy/GURT/issues">report a bug</a> · <a href="https://github.com/clrealy/GURT/blob/main/CHANGELOG.md">what's new</a> · <a href="https://github.com/clrealy/GURT/blob/main/CONTRIBUTING.md">submit a package</a></p>
+  <p><button id="themebtn" type="button">light mode</button> · <button id="sfxbtn" type="button">sounds: on</button> · <button id="musicbtn" type="button">music: off</button></p>
+</footer>
+<script src="/assets/site.js?v=5027e907"></script>
+<!--/foot-->
+<div id="cmptray" class="tray" hidden><div>
+  <span class="note">compare</span><span id="cmpnames" class="names"></span>
+  <button class="btn" id="cmpgo">compare</button><button class="btn ghost" id="cmpclear">clear</button>
+</div></div>
+
+<dialog id="cmpdlg" aria-labelledby="cmptitle">
+  <div class="dhead"><div><h2 id="cmptitle">Compare</h2><div class="desc">side by side, straight from the recipes</div></div><button class="x" type="button" onclick="this.closest('dialog').close()" aria-label="Close">×</button></div>
+  <div class="dbody">
+    <div class="cmpwrap"><table id="cmptable" class="grid2"></table></div>
+    <div class="cmd"><code id="cmpcmd"></code><button class="btn" id="cmpcopy" data-copies>copy</button><button class="btn ghost" id="cmplink" data-copies title="a link that opens this comparison">copy link</button></div>
+  </div>
+</dialog>
+
+<dialog id="gate" aria-labelledby="gtitle"><div class="dbody">
+  <div class="g18">18+</div>
+  <h2 id="gtitle">Are you sure?</h2>
+  <p>This section of the GURT Repository is 18+ ONLY. Explore at your own risk.</p>
+  <div class="row2"><button class="btn nah" id="gnah" type="button">Nah</button><button class="btn" id="gyeah" type="button">Yeah</button></div>
+</div></dialog>
+<dialog id="dlg" aria-labelledby="dname">
+  <div class="dhead"><span id="dicon"></span><div><h2 id="dname"></h2><div class="desc" id="ddesc"></div></div><button class="x" type="button" onclick="this.closest('dialog').close()" aria-label="Close">×</button></div>
+  <div class="dbody">
+    <div class="cmd"><code id="dcmd"></code><button class="btn" id="copy" data-copies>copy</button><a class="btn ghost" id="dopen" title="have GURT? this opens it in GURT's app, which asks before it installs anything">open in GURT</a><button class="btn ghost" id="dcmp" title="see it side by side with up to 3 others">compare</button></div>
+    <table id="dtable" class="grid2"></table>
+    <pre id="dsrc">loading GURTBUILD…</pre>
+    <div class="social">
+      <div class="row2"><h3>votes & comments</h3><span class="row2"><a class="btn ghost small" id="dedit" target="_blank" rel="noopener">edit this package</a><a class="btn ghost small" id="dflag" target="_blank" rel="noopener">flag out of date</a></span></div>
+      <div id="giscus"></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="up" class="up" aria-label="Upload a package">
+  <div class="dhead"><div><h2>Upload a package</h2><div class="desc">Make a GURTBUILD here (or drop one you wrote), then send it to GitHub. It opens a pull request and CI builds it on 5 distros.</div></div><button class="x" id="upx" aria-label="Close">×</button></div>
+  <div class="dbody">
+    <div class="chips"><button type="button" class="chip tab on" data-t="make">make one</button><button type="button" class="chip tab" data-t="file">upload a GURTBUILD</button></div>
+
+    <div id="t-make" class="grid">
+      <div class="f"><label>build type</label>
+        <select id="u-tpl">
+          <option value="make">Makefile</option><option value="cmake">CMake</option><option value="meson">Meson</option>
+          <option value="cargo">Rust (cargo)</option><option value="go">Go</option><option value="script">script / prebuilt binary</option>
+        </select></div>
+      <div class="f"><label>package name *</label><input id="u-name" placeholder="cool-app" autocomplete="off"></div>
+      <div class="f"><label>version *</label><input id="u-ver" placeholder="1.2.0" autocomplete="off"></div>
+      <div class="f"><label>license</label><input id="u-lic" placeholder="MIT" autocomplete="off"></div>
+      <div class="f full"><label>description *</label><input id="u-desc" placeholder="does cool stuff" autocomplete="off"></div>
+      <div class="f"><label>homepage</label><input id="u-url" placeholder="https://github.com/someone/cool-app" autocomplete="off"></div>
+      <div class="f"><label>your GitHub username</label><input id="u-me" placeholder="your-github-username" autocomplete="off"></div>
+      <div class="f full"><label>source (tarball URL, or git+https://…#tag=v1.2.0)</label><input id="u-src" placeholder="git+https://github.com/someone/cool-app.git#tag=v$pkgver" autocomplete="off"></div>
+      <div class="f full"><label>sha256 of the tarball (SKIP for git — run <code>gurt checksum</code> to get it)</label><input id="u-sum" placeholder="SKIP" autocomplete="off"></div>
+      <div class="f"><label>runtime deps (generic names, spaces)</label><input id="u-dep" placeholder="ncurses openssl" autocomplete="off"></div>
+      <div class="f"><label>build deps</label><input id="u-mdep" placeholder="(filled from build type)" autocomplete="off"></div>
+      <div class="f"><label>download aliases (other names, spaces)</label><input id="u-alias" placeholder="code vs-code" autocomplete="off"></div>
+      <div class="f"><label>store visibility</label><div class="checks"><label><input type="checkbox" id="u-hidden"> hide from the store (still installable by name)</label></div></div>
+      <div class="f full"><label>arch</label><div class="checks">
+        <label><input type="checkbox" class="u-arch" value="x86_64" checked> x86_64</label>
+        <label><input type="checkbox" class="u-arch" value="aarch64" checked> aarch64</label>
+        <label><input type="checkbox" class="u-arch" value="any"> any (scripts)</label></div></div>
+    </div>
+
+    <div id="t-file" hidden>
+      <label class="drop" id="drop"><input type="file" id="u-file" hidden>drop a GURTBUILD here, or click to pick one</label>
+    </div>
+
+    <div class="f"><label>GURTBUILD (edit away)</label><textarea id="recipe" spellcheck="false"></textarea></div>
+    <div class="err" id="u-err"></div>
+    <div class="row2">
+      <button class="btn" id="u-send">upload to GitHub</button>
+      <button class="btn ghost" id="u-dl">download</button>
+      <span class="hint">GitHub asks you to sign in, forks the repo for you, and opens a pull request.</span>
+    </div>
+  </div>
+</dialog>
+
+<script src="/assets/apps.js?v=b359aeed"></script>
+<script src="/assets/packages.js?v=1a0d1291"></script>
+</body>
+</html>

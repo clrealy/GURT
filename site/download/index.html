@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download · GURT</title>
+<meta name="description" content="Get GURT for Linux (.deb, .rpm, Arch, Alpine, Void, Solus, AerynOS, NixOS), Windows, ChromeOS, FreeBSD, OpenBSD and NetBSD. Free and open source.">
+<link rel="canonical" href="https://gurtproject.org/download/">
+<meta name="theme-color" content="#34363c">
+<meta property="og:type" content="website"><meta property="og:site_name" content="GURT"><meta property="og:url" content="https://gurtproject.org/download/">
+<meta property="og:title" content="Download · GURT"><meta property="og:description" content="Get GURT for Linux (.deb, .rpm, Arch, Alpine, Void, Solus, AerynOS, NixOS), Windows, ChromeOS, FreeBSD, OpenBSD and NetBSD. Free and open source.">
+<meta property="og:image" content="https://gurtproject.org/assets/social-card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="the GURT logo: every Linux distro's apps, on every distro">
+<meta name="twitter:card" content="summary_large_image">
+<!--head-->
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=4"><link rel="icon" type="image/png" href="/assets/favicon.png?v=4">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=4">
+<script>document.documentElement.dataset.theme = "dark"; try { if (localStorage.getItem("gurt-theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}</script>
+<link rel="stylesheet" href="/assets/site.css?v=25ac052e">
+<!--/head-->
+</head>
+<body>
+<!--top-->
+<div class="top"><div class="in">
+  <a href="/" aria-label="GURT, home"><img class="lg" src="/assets/site-logo.svg" alt="gurt" width="105" height="50"></a>
+  <nav aria-label="Site"><a href="/">Home</a><a href="/download/" aria-current="page">Download</a><a href="/packages/">Packages</a><a href="/setup/">Build your setup</a><a href="/docs/">Docs</a><a href="https://github.com/clrealy/GURT">GitHub</a></nav>
+</div></div>
+<!--/top-->
+<main class="page">
+<div>
+  <section class="box" id="pick-linux"><h1>gurt for linux</h1>
+    <div><p>Pick your distro's file and open it like any other package. It installs GURT and its app, then the GURT Setup Wizard helps you choose sources and first apps. New versions come with your system's updates.</p></div>
+    <div class="t line"><table class="rows dl">
+      <tr><td>Debian, Ubuntu, Mint</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.deb"><span class="w">GURTSetupWizard</span>.deb</a></td></tr>
+      <tr><td>Fedora, openSUSE, RHEL</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.rpm"><span class="w">GURTSetupWizard</span>.rpm</a></td></tr>
+      <tr><td>Arch, CachyOS, Manjaro</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.pkg.tar.zst"><span class="w">GURTSetupWizard</span>.pkg.tar.zst</a></td></tr>
+      <tr><td>Alpine</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.apk"><span class="w">GURTSetupWizard</span>.apk</a></td></tr>
+      <tr><td>Void</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.xbps"><span class="w">GURTSetupWizard</span>.xbps</a></td></tr>
+      <tr><td>Solus</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.eopkg"><span class="w">GURTSetupWizard</span>.eopkg</a></td></tr>
+      <tr><td>AerynOS</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.stone"><span class="w">GURTSetupWizard</span>.stone</a></td></tr>
+      <tr><td>NixOS</td><td><a href="#pick-nixos">flake + module</a></td></tr>
+      <tr><td>Gentoo</td><td><a href="#install-sh">install.sh</a></td></tr>
+      <tr><td>GoboLinux</td><td><a href="#install-sh">install.sh</a></td></tr>
+      <tr><td>Linux From Scratch</td><td><a href="#install-sh">install.sh</a></td></tr>
+    </table></div>
+  </section>
+  <section class="box" id="install-sh"><h2>gentoo, gobolinux, linux from scratch, anything else</h2><div>
+    <p>One command, and it works on every distro in the list above too:</p>
+    <div class="cmdbox"><pre tabindex="0">curl -fsSL https://gurtproject.org/install.sh | sh</pre><button type="button" class="copy">copy</button></div>
+    <p>On Gentoo gurt uses Portage, and on GoboLinux it uses InstallPackage and Compile. With no package manager at all, like on Linux From Scratch, gurt is <a href="/docs/pond/">its own</a>.</p>
+  </div></section>
+  <section class="box" id="pick-nixos"><h2>nixos</h2><div>
+    <p>Apps come from nixpkgs first, AppImages run through appimage-run, and other distros' apps go in a <a href="/docs/pond/">Pond</a>. With the flake, Nix builds GURT and its app.</p>
+    <h3>1. Your <code>/etc/nixos/flake.nix</code></h3>
+    <div class="cmdbox"><pre tabindex="0">inputs.gurt = {
+  url = "github:clrealy/GURT";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+
+# and in nixosSystem's modules:
+gurt.nixosModules.default</pre><button type="button" class="copy">copy</button></div>
+    <h3>2. Your <code>configuration.nix</code></h3>
+    <div class="cmdbox"><pre tabindex="0">programs.gurt.enable = true;
+
+# optional: apps gurt keeps installed
+# (off the list = removed on rebuild)
+programs.gurt.apps = [
+  "sober" "discord" "apt/htop"
+];</pre><button type="button" class="copy">copy</button></div>
+    <h3>3. Rebuild</h3>
+    <div class="cmdbox"><pre tabindex="0">sudo nixos-rebuild switch</pre><button type="button" class="copy">copy</button></div>
+    <p>GURT is in your app menu then. To update it: <code>nix flake update gurt</code>, and rebuild.</p>
+    <h3>No flakes?</h3>
+    <p>This puts GURT in <code>/opt/gurt</code>:</p>
+    <div class="cmdbox"><pre tabindex="0">nix-shell -p git curl --run \
+  'curl -fsSL https://gurtproject.org/install.sh | sh'</pre><button type="button" class="copy">copy</button></div>
+    <p>Just trying it out: <code>nix run github:clrealy/GURT -- search firefox</code></p>
+  </div></section>
+  <section class="box" id="pick-win"><h2>windows 10 and 11</h2><div>
+    <p><a class="btn" href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.exe">GURTSetupWizard.exe</a></p>
+    <p>Your apps live in WSL (Linux inside Windows), and their windows open right on your desktop. <code>gurt install firefox</code> in PowerShell runs gurt inside WSL, and the first app sets WSL up if you don't have it. You get a <code>gurt</code> command and the GURT app in your Start menu, no admin needed.</p>
+    <h3 id="smartscreen">Windows says "Windows protected your PC"?</h3>
+    <p>GURTSetupWizard.exe isn't code-signed yet (that costs money), and Windows warns about every new unsigned app. Click <b>More info</b>, then <b>Run anyway</b>.</p>
+    <p>Only do that with the file from <a href="https://github.com/clrealy/GURT/releases/latest">GURT's GitHub releases</a>. If Windows Defender says it found a <b>virus</b>, and not just an unrecognized app, stop and don't run it. You can check your file against <code>SHA256SUMS</code> on the release page with <code>Get-FileHash GURTSetupWizard.exe</code> in PowerShell.</p>
+  </div></section>
+  <section class="box" id="pick-cros"><h2>chromeos: chromebooks, and brunch on any pc</h2><div>
+    <h3>In Linux on ChromeOS</h3>
+    <ol><li>Turn on Linux: Settings, About ChromeOS, Developers, Linux development environment</li>
+      <li>Download <a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.deb">GURTSetupWizard.deb</a>, open it in Files and pick <b>Install with Linux</b></li></ol>
+    <p>Apps land in your launcher, Flathub works, and Android apps go into your Chromebook's own Android.</p>
+    <h3>On ChromeOS itself</h3>
+    <p>This one needs developer mode or Brunch, and Chromebrew. GURT lives in <code>/usr/local</code>, needs no sudo and uses <code>crew</code> for what apps need. ChromeOS won't run a script file from your home folder, so pipe it into bash in the shell:</p>
+    <div class="cmdbox"><pre tabindex="0">curl -fsSL https://gurtproject.org/install.sh | bash</pre><button type="button" class="copy">copy</button></div>
+  </div></section>
+  <section class="box" id="pick-bsd"><h2>freebsd, ghostbsd, dragonfly, openbsd, netbsd</h2><div>
+    <p>As root, or with sudo or doas:</p>
+    <div class="cmdbox"><pre tabindex="0">fetch -o - https://gurtproject.org/install.sh | sh</pre><button type="button" class="copy">copy</button></div>
+    <p>On OpenBSD and NetBSD it's <code>ftp -o - https://gurtproject.org/install.sh | sh</code>.</p>
+    <p>gurt uses your BSD's own package manager (<code>pkg</code>, <code>pkg_add</code>, <code>pkgin</code>), and an app your BSD has comes from there first. On FreeBSD and GhostBSD, Linux apps run through FreeBSD's Linux layer, in <code>/compat/linux</code>. The others build from source instead. GURT's app builds itself with Rust the first time you run <code>gurt gui</code>.</p>
+  </div></section>
+  <section class="box" id="first"><h2>once it's installed</h2><div>
+    <pre class="cmds">gurt install btop             <i># Main GURT</i>
+gurt install aur/yay          <i># the AUR, anywhere</i>
+gurt install apt/cowsay       <i># Debian's repos, anywhere</i>
+gurt install flatpak/gimp     <i># Flathub, set up for you</i>
+gurt install gh/neovim/neovim <i># a GitHub release, the right file for you</i>
+gurt install pip/httpie       <i># Python apps, each in its own venv</i>
+gurt outsource user/repo      <i># any git repo: clone, build, install</i>
+gurt hotwyr on                <i># apt asks gurt when it can't find something</i>
+gurt gui                      <i># GURT's app</i></pre>
+    <p class="note" style="margin-top:8px">All 22 places gurt installs from: <a href="/docs/sources/">every distro's repos</a>.</p>
+  </div></section>
+</div>
+<div>
+  <section class="box"><h2>jump to</h2><div class="l links">
+    <a href="#pick-linux" data-sys="linux">Linux</a><a href="#install-sh">install.sh</a><a href="#pick-nixos">NixOS</a><a href="#pick-win" data-sys="win">Windows</a><a href="#pick-cros" data-sys="cros">ChromeOS</a><a href="#pick-bsd" data-sys="bsd">The BSDs</a><a href="#first">Once it's installed</a>
+  </div><p class="yours" id="yours" hidden style="margin-bottom:12px"></p></section>
+  <section class="box"><h2>every file</h2><div class="l links">
+    <a href="https://github.com/clrealy/GURT/releases/latest">The newest release</a><a href="https://github.com/clrealy/GURT/releases/latest/download/SHA256SUMS">SHA256SUMS</a><a href="https://github.com/clrealy/GURT/releases">Older releases</a><a href="https://github.com/clrealy/GURT/blob/main/CHANGELOG.md">What's new</a>
+  </div></section>
+  <section class="box"><h2>changed your mind?</h2><div><p><code>gurt uninstall</code> takes GURT off again, and asks what to do with the apps it installed.</p></div></section>
+</div>
+</main>
+<!--foot-->
+<footer class="foot">
+  <img class="john" src="/assets/john.svg" alt="John, GURT's duck" width="36" height="40">
+  <p>GURT is MIT licensed and independent: it isn't part of any distro, or endorsed by one.</p>
+  <p><a href="https://github.com/clrealy/GURT">source code</a> · <a href="https://github.com/clrealy/GURT/issues">report a bug</a> · <a href="https://github.com/clrealy/GURT/blob/main/CHANGELOG.md">what's new</a> · <a href="https://github.com/clrealy/GURT/blob/main/CONTRIBUTING.md">submit a package</a></p>
+  <p><button id="themebtn" type="button">light mode</button> · <button id="sfxbtn" type="button">sounds: on</button> · <button id="musicbtn" type="button">music: off</button></p>
+</footer>
+<script src="/assets/site.js?v=5027e907"></script>
+<!--/foot-->
+<script>
+"use strict";
+// your system's part gets marked
+(() => {
+  const a = $(`[data-sys="${SYSTEM}"]`), y = $("#yours");
+  if (SYSTEM === "mac") { y.textContent = "You're on a Mac, and GURT doesn't do those. Linus Torvalds sees you."; y.hidden = false; return; }
+  if (!a) return;
+  const b = $(a.getAttribute("href")); b.classList.add("is-mine"); b.firstElementChild.insertAdjacentHTML("beforeend", `<span class="tagged">your system</span>`);
+  a.setAttribute("aria-current", "true");
+})();
+</script>
+</body>
+</html>

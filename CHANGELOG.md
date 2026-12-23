@@ -4,6 +4,7 @@
 
 ### New
 - **Real packages 📦** (`gurt real on`): what gurt installs becomes a real package of your own package manager. apt, dnf, zypper, pacman, apk and xbps list it, know what it needs, and `sudo apt remove yay` works as well as `gurt remove yay`. Off by default; `gurt real all` turns what you already have into packages
+- **gurtproject.org has a new look 🖥️**: gray boxes, yellow links, two columns, like a Linux distro's site. The front page is short now: Download, Packages and Build your setup have their own pages, and lists load 100 apps at a time. Old links still work
 - Fixed: `gurt remove` could take a library an app still needed, now and then, when that app had more than one dependency
 - Fixed (Void): `gurt remove` left another distro's app's files behind, thinking they were Void's
 - **gurtproject.org has articles 📖**: every card on the front page (Pond, Hotwyr, convert, undo…) opens a page about it at gurtproject.org/docs, instead of a README on GitHub.

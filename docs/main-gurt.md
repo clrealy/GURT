@@ -1,8 +1,6 @@
 title: Main GURT
 desc: gurt's own list of about 2,700 apps: what a recipe is, where the apps really come from, and how to add one.
-button: browse the packages | /#packages
-row: 2,500+ community recipes built for your distro: official vendor repos, prebuilt downloads with pinned checksums, Flathub apps.
-more: how Main GURT works
+button: browse the packages | /packages/
 
 When you type `gurt install firefox` with no prefix, gurt looks in Main GURT. It's a list of about 2,700 apps that lives in the same place as gurt itself, and anyone can add to it.
 
@@ -57,6 +55,6 @@ Main GURT is mostly free and open source. Closed-source apps are allowed, but th
 
 ## Add your own
 
-Hit **upload a package** in the [package browser](/#packages). It writes the recipe with you and opens the pull request, no git needed. In a terminal, `gurt new` starts one. The rules are in [CONTRIBUTING.md](https://github.com/clrealy/GURT/blob/main/CONTRIBUTING.md).
+Hit **upload a package** in the [package browser](/packages/). It writes the recipe with you and opens the pull request, no git needed. In a terminal, `gurt new` starts one. The rules are in [CONTRIBUTING.md](https://github.com/clrealy/GURT/blob/main/CONTRIBUTING.md).
 
 Looking for something Main GURT doesn't have? It's probably in [another distro's repos](/docs/sources/).

@@ -1,8 +1,6 @@
 title: Convert anything
 desc: Turn a .deb into an .rpm, an AppImage into a pacman package, or a folder of packages into a signed repo.
-button: get GURT | /#get
-row: A .deb into an .rpm, an AppImage into a pacman package, a folder into a signed repo. Every file comes out signed.
-more: how gurt convert works
+button: get GURT | /download/
 
 Someone only ships a .deb and you're on Fedora. Installing it doesn't need a conversion, `gurt install ./app.deb` works on any distro. But when you want a real .rpm, to keep, to share or to install with dnf, that's `gurt convert`:
 

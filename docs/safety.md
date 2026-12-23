@@ -1,8 +1,6 @@
 title: Safe by default
 desc: What gurt checks before something lands on your computer, what it refuses, and what it can't promise.
-button: get GURT | /#get
-row: Signatures get checked, build scripts get a sus check before anything runs, btrfs systems get a snapshot before big upgrades.
-more: trust and safety
+button: get GURT | /download/
 
 gurt installs software from a lot of places, and not all of them deserve the same trust. This is what it checks by itself, without you turning anything on.
 
