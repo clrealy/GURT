@@ -781,19 +781,6 @@ impl eframe::App for App {
         self.poll_job();
         self.poll_sizes();
         self.poll_dialogs();
-        // 🔗 GURT.app: a gpm:// link macOS sent while GURT is open (or that launched it)
-        #[cfg(target_os = "macos")]
-        if self.loaded {
-            if let Some(l) = crate::maclinks::take().and_then(|u| data::parse_link(&u)) {
-                match self.wiz.take() {
-                    Some(mut wz) => {
-                        wz.take_link(&l, self);
-                        self.wiz = Some(wz);
-                    }
-                    None => self.open_link(l),
-                }
-            }
-        }
         self.width = ctx.content_rect().width();
         // the quiet update check, right after opening
         if let Some(t) = self.bg_started {
@@ -886,7 +873,7 @@ impl App {
                 (Tab::Files, "Install a file"),
             ]
             .into_iter()
-            .filter(|(t, _)| *t != Tab::Desktops || !(self.st.wsl || self.st.cros || self.st.windows || self.st.mac || !self.st.bsd.is_empty() || self.st.nixos))
+            .filter(|(t, _)| *t != Tab::Desktops || !(self.st.wsl || self.st.cros || self.st.windows || !self.st.bsd.is_empty() || self.st.nixos))
             .filter(|(t, _)| *t != Tab::Files || self.width > 900.0)
             .collect();
             let logo_row = |this: &mut App, ui: &mut Ui| {
@@ -898,8 +885,6 @@ impl App {
                         v += " · Windows";
                     } else if this.st.cros {
                         v += " · ChromeOS";
-                    } else if this.st.mac {
-                        v += " · macOS";
                     }
                     ui.label(egui::RichText::new(v).font(mono(11.0)).color(if matches!(p.skin, Skin::Xp) { hex(0xc9dbff) } else if p.skin == Skin::W95 { hex(0xffffff) } else { p.muted }));
                 });

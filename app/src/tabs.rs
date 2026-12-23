@@ -6,12 +6,7 @@ use crate::widgets::{self as w, ChipKind, Kind};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, UiBuilder};
 use std::time::{Duration, Instant};
 
-/// on Windows (gurt.ps1) these come first: Windows apps. the Linux ones after them go to WSL
-pub const MAC_SOURCES: [(&str, &str); 4] = [("cask", "Mac apps"), ("brew", "Homebrew"), ("port", "MacPorts"), ("mas", "App Store")];
-/// Homebrew on Apple Silicon, MacPorts on Intel Macs (Homebrew doesn't do those anymore)
-fn mac_src_ok(src: &str, pm: &str) -> bool {
-    src != if pm == "port" { "brew" } else { "port" }
-}
+/// every source, in the order of the buttons (`State::src_ok` hides the ones that don't work here)
 pub const SOURCES: [(&str, &str); 21] = [
     ("gurt", "Main GURT"), ("aur", "Arch User Repo"), ("apt", "Debian · Ubuntu"), ("dnf", "Fedora"), ("zypper", "openSUSE"), ("pacman", "Arch"),
     ("xbps", "Void"), ("eopkg", "Solus"), ("apk", "Alpine"), ("gentoo", "Gentoo"), ("gh", "GitHub releases"), ("appimage", "AppImageHub"),
@@ -39,9 +34,6 @@ fn blurb(src: &str) -> &'static str {
         "nix" => "nixpkgs, into your own nix profile. no sudo.",
         "nur" => "NUR, the Nix User Repository: people's own nix packages, into your nix profile. No Nix yet? gurt sets it up.",
         "dirt" => "DIRT is GURT's mature section (18+). Packages here install with gurt install dirt/<name>.",
-        "cask" => "Mac apps from Homebrew casks: the real app, into your Applications folder.",
-        "port" => "MacPorts: command-line tools for Intel Macs, which Homebrew doesn't do anymore.",
-        "mas" => "Mac App Store apps (you need to be signed in to the App Store). Recipes name them by their App Store id.",
         _ => "",
     }
 }
@@ -58,8 +50,6 @@ pub fn trust(k: &str) -> Option<(ChipKind, &'static str, &'static str)> {
         "prebuilt" => (ChipKind::Mid, "official download", "the app maker's own release download, checked against a checksum pinned in Main GURT"),
         "source" => (ChipKind::Mid, "built from source", "built on your computer from the project's own code, at a pinned version"),
         "gurt" => (ChipKind::Mid, "Main GURT", "a Main GURT recipe (every change is reviewed and CI-tested)"),
-        "cask" => (ChipKind::Hi, "Homebrew", "a Homebrew cask: the app's official download, its checksum checked, the cask reviewed by Homebrew"),
-        "mas" => (ChipKind::Hi, "App Store", "from Apple's Mac App Store: reviewed and signed by Apple"),
         "aur" => (ChipKind::Lo, "user upload", "the AUR: anyone can upload, nobody reviews it. gurt shows you the build script and checks it for red flags first"),
         "git" => (ChipKind::Lo, "random repo", "built straight from a git repo you picked. gurt checks the build script for red flags first"),
         "file" => (ChipKind::Lo, "your file", "a file you installed yourself"),
@@ -435,7 +425,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
     // source buttons
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for &(src, sub) in MAC_SOURCES.iter().filter(|s| st.mac && mac_src_ok(s.0, &st.pm)).chain(SOURCES.iter().filter(|s| !(st.mac && s.0 == "brew") && st.src_ok(s.0))) {
+        for &(src, sub) in SOURCES.iter().filter(|s| st.src_ok(s.0)) {
             if src == "nix" && !st.nix {
                 continue;
             }
@@ -497,7 +487,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
     }
     // a full spec typed in: install it straight away
     let q = app.q.trim().to_string();
-    let direct = q.contains('/') && !q.starts_with("http") && data::spec_ok(&q) && q.split('/').next().is_some_and(|s| SOURCES.iter().chain(MAC_SOURCES.iter()).any(|x| x.0 == s) || s == "gh");
+    let direct = q.contains('/') && !q.starts_with("http") && data::spec_ok(&q) && q.split('/').next().is_some_and(|s| SOURCES.iter().any(|x| x.0 == s) || s == "gh");
     if direct && w::btn_ex(ui, &p, &format!("install {q}"), Kind::Primary, false, false, !app.busy()).clicked() {
         app.go(verb(&["-y", "install", &q], "Install", &q));
     }
@@ -908,7 +898,7 @@ pub fn setup(app: &mut App, ui: &mut Ui) {
             ui.add_space(8.0);
         }
         // Android + Hotwyr bars (Linux things: not on Windows)
-        if !st.windows && !st.mac {
+        if !st.windows {
         w::panel(ui, &p, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {

@@ -58,6 +58,6 @@ stdenvNoCC.mkDerivation {
     homepage = "https://gurtproject.org";
     license = lib.licenses.mit;
     mainProgram = "gurt";
-    platforms = lib.platforms.linux ++ lib.platforms.darwin;
+    platforms = lib.platforms.linux;
   };
 }

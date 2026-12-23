@@ -7,7 +7,7 @@
     let
       lib = nixpkgs.lib;
       linux = [ "x86_64-linux" "aarch64-linux" ];
-      systems = linux ++ [ "x86_64-darwin" "aarch64-darwin" ];
+      systems = linux;
       forAll = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       # the version releases tag: GURT_VERSION="…" at the top of gurt
       version = let
