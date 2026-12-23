@@ -1742,6 +1742,8 @@ build_unroot() { # dir outdir → root asked for it: the build itself runs as no
   t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-unroot.XXXXXX"); mkdir "$t"/{home,cache,out,tmp}
   cp -r "$rdir" "$t/recipe"; install -m755 "$(readlink -f "$0")" "$t/gurt"; chown -R 65534:65534 "$t"
   $NOCHECK && f+=(--nocheck); $KEEP && f+=(--keep)
+  # (nobody can't install the tools gurt unpacks things with)
+  if grep -qiE '\.(zip|rpm)([^a-z]|$)' "$rdir"/{GURTBUILD,PKGBUILD} 2>/dev/null; then need_tool bsdtar "unpacking its source"; fi
   msg2 "you're root: building as nobody (a build script never gets to be root)"
   ( cd "$t" && chroot --userspec=65534:65534 --groups=65534 --skip-chdir / /usr/bin/env HOME="$t/home" TMPDIR="$t/tmp" GURT_CACHE="$t/cache" \
       GURT_SRC="${GURT_SRC:-}" WANT_PKG="${WANT_PKG:-}" GURT_PREFIX="$GURT_PREFIX" GURT_EXTRA_INFO="${GURT_EXTRA_INFO:-}" \
@@ -2875,17 +2877,39 @@ sys_search() { # [term]
 }
 # a recipe's .sig / .sign / .asc sources check the file they're for (kernel.org signs the .tar inside the .tar.xz),
 # and the signer has to be one of the recipe's validpgpkeys. the keys come with the recipe (keys/*.gpg)
+# an AUR package doesn't bring them that way: keys/pgp/*.asc (the AUR's habit), else a keyserver, asked for the exact
+# fingerprint in validpgpkeys (so what it answers can't be somebody else's key: only a signature by that one counts)
+unarmor() { awk '/^-----BEGIN PGP/ { b = 1; h = 1; next } /^-----END PGP/ { b = 0; next } b && h { if ($0 ~ /^[[:space:]]*$/) h = 0; next } b && !/^=/ { print }' "$1" | base64 -d 2>/dev/null; }
+aur_sig_keys() { # out.gpg
+  local k f u
+  for f in "$startdir"/keys/pgp/*.asc; do [[ -f $f ]] && { unarmor "$f" >> "$1" || true; }; done
+  [[ -s $1 ]] && return 0
+  f=$(mktemp)
+  for k in "${validpgpkeys[@]}"; do
+    k=${k// /}; k=${k^^}; [[ $k =~ ^[0-9A-F]{40}([0-9A-F]{24})?$ ]] || { warn "$pkgname lists $k as a signing key: that's not a full fingerprint, skipping it"; continue; }
+    for u in "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$k" "https://keys.openpgp.org/vks/v1/by-fingerprint/$k"; do
+      curl -fsSL --max-time 30 -o "$f" "$u" 2>/dev/null && grep -q 'BEGIN PGP PUBLIC KEY' "$f" && { unarmor "$f" >> "$1" || true; break; }
+    done
+  done
+  rm -f "$f"
+}
 verify_source_sigs() {
-  local s name sigs=() target w st fpr k ok
-  for s in "${source[@]}"; do
+  local s name sigs=() target w st fpr k ok i pinned=true
+  for i in "${!source[@]}"; do
+    s=${source[$i]}
     if [[ $s == *::* ]]; then name=${s%%::*}; else name=${s%%#*}; name=${name##*/}; fi
-    case $name in *.sig|*.sign|*.asc) sigs+=("$name") ;; esac
+    case $name in *.sig|*.sign|*.asc) sigs+=("$name") ;; *) [[ ${sums[$i]:-SKIP} == SKIP ]] && pinned=false ;; esac
   done
   (( ${#sigs[@]} )) || return 0
   (( ${#validpgpkeys[@]} )) || die "$pkgname has signatures but no validpgpkeys"
   need_tool gpgv "checking source signatures"
   w=$(mktemp -d "${TMPDIR:-/tmp}/gurt-sig.XXXXXX")
-  cat "$startdir"/keys/*.gpg > "$w/kr.gpg" 2>/dev/null || true
+  for k in "$startdir"/keys/*.gpg; do [[ -f $k ]] && cat "$k"; done > "$w/kr.gpg" || true   # (nullglob: a bare cat would wait for you to type)
+  if [[ ! -s $w/kr.gpg && $RECIPE == PKGBUILD ]]; then
+    aur_sig_keys "$w/kr.gpg"
+    if [[ ! -s $w/kr.gpg ]] && $pinned; then   # every download matched the checksum in the recipe already
+      rm -rf "$w"; warn "couldn't get the key that signs $pkgname's downloads: going by its checksums (they match)"; return 0; fi
+  fi
   [[ -s $w/kr.gpg ]] || { rm -rf "$w"; die "$pkgname has no signing keys next to its recipe (keys/*.gpg)"; }
   for s in "${sigs[@]}"; do
     target=${s%.*}
@@ -2905,8 +2929,8 @@ verify_source_sigs() {
       rm -rf "$w"; die "🚩 BAD signature on ${target##*/} — not building it"; fi
     ok=0; fpr=""
     while IFS= read -r fpr; do
-      for k in "${validpgpkeys[@]}"; do [[ ${k// /} == "$fpr" ]] && { ok=1; break 2; }; done
-    done < <(awk '$2 == "VALIDSIG" { print $NF }' <<<"$st")
+      for k in "${validpgpkeys[@]}"; do k=${k// /}; [[ ${k^^} == "$fpr" ]] && { ok=1; break 2; }; done
+    done < <(awk '$2 == "VALIDSIG" { print $3; print $NF }' <<<"$st")   # (the key that signed, or the one it belongs to)
     if ! grep -q ' VALIDSIG ' <<<"$st"; then rm -rf "$w"
       die "🚩 nobody whose key is in $pkgname's keys/ signed ${target##*/} (signed by $(awk '$2 == "NO_PUBKEY" { print $3 }' <<<"$st" | paste -sd' ' -)) — not building it"; fi
     (( ok )) || { rm -rf "$w"; die "🚩 ${target##*/} is signed by $fpr, who isn't in $pkgname's validpgpkeys"; }
@@ -4290,6 +4314,12 @@ foreign_dep() { # src dep
   [[ -z $dep ]] && return 0
   [[ $dep == /usr/bin/sh ]] && dep=/bin/sh   # (Fedora 44 says it both ways, bash provides this one)
   [[ -n $POND && $dep == glibc-langpack ]] && dep=glibc-minimal-langpack   # any one will do: not every language there is
+  # 🔔 Bell runs OpenRC, and other distros' apps still link systemd's little libraries: those, never systemd itself
+  if $BELL && [[ -z $POND && $dep =~ ^(systemd-libs|libsystemd|libsystemd0|libudev|libudev1)(\.so.*)?$ ]]; then
+    if $NODEPS || is_installed pacman:systemd-libs || { ld_has libsystemd.so.0 && ld_has libudev.so.1; }; then return 0; fi
+    ( ensure_idx pacman ) >/dev/null 2>&1 || { warn "couldn't get $dep (Arch's package list isn't reachable)"; return 0; }
+    msg2 "$dep: just systemd's libraries from Arch, not systemd"; foreign_install pacman systemd-libs dep; return
+  fi
   if [[ $dep =~ $OSPART_RE || $dep =~ $PMLIB_RE || $dep =~ $SYSTOOL_RE ]] && ! host_has "$dep" &&
      ! { [[ -n $POND ]] && [[ $dep =~ $CORE_LIB_RE || $dep == lib* || $dep == *-libs ]]; }; then   # a Pond needs libsystemd & co
     warn "not pulling $dep from $src — it's system plumbing (if this app needs it, try: gurt install --box $src/<app>)"; return 0
@@ -4504,10 +4534,11 @@ foreign_install() { # src name reason
     [[ $reason == explicit ]] && msg "$(pretty "$key") $(inst_ver "$key") is already installed and up to date 👍"
     return 0
   fi
-  if [[ $name =~ $OSPART_RE ]] && ! { [[ -n $POND ]] && [[ $name == lib* || $name == *-libs ]]; }; then   # (a library is fine in a Pond)
+  local belllib=false; $BELL && [[ $src/$name/$reason == pacman/systemd-libs/dep ]] && belllib=true   # (see foreign_dep)
+  if [[ $name =~ $OSPART_RE ]] && ! $belllib && ! { [[ -n $POND ]] && [[ $name == lib* || $name == *-libs ]]; }; then   # (a library is fine in a Pond)
     die "$src/$name is part of an operating system (kernel/boot/init) — that has to come from YOUR distro, not another one or a box 💀"
   fi
-  if [[ $name =~ $CORE_RE ]] && ! $FORCE && [[ -z $POND ]] && ! { [[ -n $LX_ROOT ]] && [[ $name =~ $CORE_LIB_RE ]]; }; then
+  if [[ $name =~ $CORE_RE ]] && ! $FORCE && ! $belllib && [[ -z $POND ]] && ! { [[ -n $LX_ROOT ]] && [[ $name =~ $CORE_LIB_RE ]]; }; then
     die "$src/$name is a core system package — another distro's copy of it would wreck your install 💀"
   fi
   local why=""
