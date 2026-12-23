@@ -1345,8 +1345,10 @@ pm_install() {
   if $STANDALONE; then own_get "$@"; return; fi   # 🧱 never your package manager
   if $BELL; then msg "from Bell's repo: $*"; else msg "installing distro deps via $PM: $*"; fi
   case $PM in
-    bell)   local b r=${PM_REASON:-dep}   # 🔔 Bell's repo (what they pull in are deps, whatever these are)
-            for b; do ( PM_REASON=""; bell_get "$b" "$r" ) || return 1; done ;;
+    bell)   local b r=${PM_REASON:-dep} mine=() rest=()   # 🔔 Bell's repo (what they pull in are deps, whatever these are)
+            # (its own first: Arch's need the C++ library that comes with Bell's gcc)
+            for b; do if [[ $b == base-devel ]] || bell_has "$b"; then mine+=("$b"); else rest+=("$b"); fi; done
+            for b in "${mine[@]}" "${rest[@]}"; do ( PM_REASON=""; bell_get "$b" "$r" ) || return 1; done ;;
     apt)    apt_install "$@" ;;
     dnf)    fancy "${1}" asroot dnf install -y "$@" ;;
     yum)    asroot yum install -y "$@" ;;
@@ -1735,12 +1737,26 @@ pack_pkgdir() {
 
 # build a recipe dir (GURTBUILD or PKGBUILD) into a .gurt package (never needs root)
 BUILT_PKG=""
+build_unroot() { # dir outdir → root asked for it: the build itself runs as nobody, in a folder of its own, sets BUILT_PKG
+  local rdir=$1 outdir=$2 t f=() out
+  t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-unroot.XXXXXX"); mkdir "$t"/{home,cache,out,tmp}
+  cp -r "$rdir" "$t/recipe"; install -m755 "$(readlink -f "$0")" "$t/gurt"; chown -R 65534:65534 "$t"
+  $NOCHECK && f+=(--nocheck); $KEEP && f+=(--keep)
+  msg2 "you're root: building as nobody (a build script never gets to be root)"
+  ( cd "$t" && chroot --userspec=65534:65534 --groups=65534 --skip-chdir / /usr/bin/env HOME="$t/home" TMPDIR="$t/tmp" GURT_CACHE="$t/cache" \
+      GURT_SRC="${GURT_SRC:-}" WANT_PKG="${WANT_PKG:-}" GURT_PREFIX="$GURT_PREFIX" GURT_EXTRA_INFO="${GURT_EXTRA_INFO:-}" \
+      bash "$t/gurt" "${f[@]}" build "$t/recipe" "$t/out" >&2 ) || { $KEEP || rm -rf "$t"; return 1; }
+  out=$(newest_first "$t/out"/*.gurt | sed -n 1p); [[ -f $out ]] || { rm -rf "$t"; die "it built, but gurt can't find the package"; }
+  BUILT_PKG=$outdir/${out##*/}; install -m644 "$out" "$BUILT_PKG"
+  if $KEEP; then msg2 "kept build dir: $t"; else rm -rf "$t"; fi
+}
 build_pkg() {
   local rdir outdir work
   rdir=$(cd "$1" && pwd)
   mkdir -p "${2:-$PWD}"; outdir=$(cd "${2:-$PWD}" && pwd)
   if (( EUID == 0 )) && [[ -z ${GURT_ALLOW_ROOT:-} ]]; then
     $ICONTD && [[ -n ${PKEXEC_UID:-} ]] && die "this one gets built from source, and gurt never builds as root (GURT's app runs gurt as root on icontd). install it from a terminal as you: gurt install $(basename "$rdir")"
+    if $BELL; then build_unroot "$rdir" "$outdir"; return; fi   # 🔔 `doas bell rebuild` runs gurt as root
     die "don't build as root fr. run gurt as your normal user — it'll ask for sudo when it needs it (or set GURT_ALLOW_ROOT=1 in containers)"
   fi
   work=$(mktemp -d "${TMPDIR:-/tmp}/gurt-build.XXXXXX")
@@ -4278,6 +4294,8 @@ foreign_dep() { # src dep
     warn "not pulling $dep from $src — it's system plumbing (if this app needs it, try: gurt install --box $src/<app>)"; return 0
   fi
   if $NODEPS; then host_has "$dep" || warn "--nodeps: not getting $dep"; return 0; fi
+  # 🔔 Bell's base has no C++ library: it comes with Bell's gcc
+  if $BELL && [[ -z $POND && $dep =~ ^(gcc-libs|libgcc|libstdc\+\+)([-_]?s?[0-9.]*)$ ]] && ! ld_has libstdc++.so.6; then NATIVE_Q+=(gcc); return 0; fi
   host_has "$dep" && return 0
   is_installed "$(pkey "$src" "$dep")" && return 0
   g=""; $nat_ok && g=$(rev_map "$(src_pm "$src")" "$dep")

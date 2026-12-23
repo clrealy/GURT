@@ -81,6 +81,11 @@ must search duck; grep -qx 'cask/duck 1.0' "$t/out" && grep -qx 'cask/pond 2' "$
 must remove port/jq; [[ ! -e $t/ports/jq && ! -e $db/port:jq ]] || fail "jq is still there"
 if g install brew/jq; then fail "brew/ on an Intel Mac"; fi; grep -q 'port/jq' "$t/out" || { cat "$t/out"; fail "it doesn't point at port/"; }
 [[ ! -s $t/trap ]] || { cat "$t/trap"; fail "gurt asked Homebrew for something ^"; }
+# no DIRT on a Mac, however it's asked for
+for x in "install dirt/x" "dirt on" "install x -r dirt" "vm install dirt/x"; do
+  # shellcheck disable=SC2086
+  if g $x; then fail "gurt $x worked on a Mac"; fi; grep -q "no DIRT on a Mac" "$t/out" || { cat "$t/out"; fail "gurt $x"; }
+done
 # Grape: only the VM on an Intel Mac, and asking for it by name (Grape's button: no terminal) is the yes
 printf '{"token":"xquartz","desc":"x","version":"3","url":"file://%s/dl/tool.pkg","sha256":"%s","artifacts":[{"pkg":["tool.pkg"]}]}' "$t" "$(sum tool.pkg)" > "$api/cask/xquartz.json"
 if g install apt/hello; then fail "a Linux VM without asking"; fi
