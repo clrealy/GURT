@@ -1409,7 +1409,7 @@ sys_owned() {
     pacman) pacman -Qo -- "${paths[@]}" 2>/dev/null | sed -n 's/ is owned by .*//p' ;;
     apt)    dpkg -S -- "${paths[@]}" 2>/dev/null | sed -n 's|^.*: \(/.*\)$|\1|p' ;;
     dnf|yum|zypper) for p in "${paths[@]}"; do rpm -qf -- "$p" >/dev/null 2>&1 && echo "$p"; done ;;
-    xbps)   for p in "${paths[@]}"; do xbps-query -o "$p" >/dev/null 2>&1 && echo "$p"; done ;;
+    xbps)   for p in "${paths[@]}"; do [[ -n $(xbps-query -o "$p" 2>/dev/null) ]] && echo "$p"; done ;;
     apk)    for p in "${paths[@]}"; do apk info -qW "$p" 2>/dev/null | grep -q . && echo "$p"; done ;;
     crew)   cat /usr/local/etc/crew/meta/*.filelist 2>/dev/null | grep -Fx -f <(printf '%s\n' "${paths[@]}") ;;
     emerge) find "$GENTOO_DB" -mindepth 3 -maxdepth 3 -name CONTENTS -exec cat {} + 2>/dev/null |
@@ -1422,7 +1422,7 @@ sys_owned() {
               case $(readlink -f -- "$p" 2>/dev/null || echo "$p") in /usr/local/*|/opt/*|/var/lib/gurt/*) ;; *) echo "$p" ;; esac
             done ;;
     *)      return 0 ;;
-  esac | while IFS= read -r line; do if [[ -n ${back[$line]:-} ]]; then printf '%s' "${back[$line]}"; fi; done | sed '/^$/d' | sort -u; } || true
+  esac | while IFS= read -r line; do if [[ -n ${back[$line]:-} ]]; then printf '%s' "${back[$line]}"; fi; done | sed '/^$/d' | sort -u | grep -vxF -f <(real_files; echo /); } || true   # (real_files: 📦 gurt handed those to it)
   return 0
 }
 
@@ -2022,6 +2022,252 @@ case \":\${XDG_DATA_DIRS:-}:\" in *\":$o/share:\"*) ;; *) export XDG_DATA_DIRS=\
   [[ ":$PATH:" == *":$o/bin:"* ]] || export PATH="$PATH:$o/bin"
   return 0
 }
+# ── 📦 real packages (gurt real on): what gurt installs goes in through YOUR package manager, as a package it knows.
+#    `apt list --installed` shows it, `apt remove yay` takes it off (and gurt forgets it), its libraries are real
+#    dependencies. gurt writes a .deb / .rpm / .pkg.tar / .apk / .xbps from the .gurt it was about to unpack, with the
+#    same files, and hands it over. the db entry says `real = <package name>` + `real_ver = <version>`; once an app is
+#    a real package it stays one. if the package manager doesn't want it, gurt unpacks it itself like always ──
+REAL_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/gurt/real"
+real_pm() { # does gurt make real packages for this system?
+  [[ -z $R && -z $BSD && -z $POND && -z ${GURT_POND:-} && ! -e /run/ostree-booted ]] && ! $CROS_NATIVE && ! $NIXOS && ! $BELL || return 1
+  case $PM in apt|dnf|yum|zypper|pacman|apk|xbps) return 0 ;; *) return 1 ;; esac
+}
+real_on() { real_pm && ! $STANDALONE && case ${GURT_REAL:-$(cat "$REAL_CONF" 2>/dev/null)} in 1|on|yes) return 0 ;; *) return 1 ;; esac; }
+real_of() { info_get "$DB/$1/info" real 2>/dev/null || true; }   # key → its package's name (nothing: gurt unpacked it itself)
+real_keys() { local f; for f in $(grep -ls '^real = ' "$DB"/*/info /dev/null); do f=${f%/info}; echo "${f##*/}"; done; return 0; }
+real_mine() { grep -qsxF "real = $1" "$DB"/*/info /dev/null; }   # is this package name one gurt made?
+pm_theirs() { pm_has "$1" && ! real_mine "$1"; }   # your distro's own, not one gurt handed over
+real_files() { local k; for k in $(real_keys); do sed 's|^|/|' "$DB/$k/files"; done; return 0; }
+real_ver_of() { # package name → the version your package manager has of it (nothing: not installed)
+  local v
+  case $PM in
+    apt)    v=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$1" 2>/dev/null) || return 0; if [[ $v == "installed "* ]]; then echo "${v#* }"; fi ;;
+    dnf|yum|zypper) if v=$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}\n' "$1" 2>/dev/null); then tail -n1 <<<"$v"; fi ;;
+    pacman) v=$(pacman -Q "$1" 2>/dev/null) || return 0; echo "${v#* }" ;;
+    apk)    if apk info -e "$1" >/dev/null 2>&1; then apk info -v -e "$1" 2>/dev/null | head -n1; fi ;;
+    xbps)   xbps-query -p pkgver "$1" 2>/dev/null || true ;;
+  esac
+}
+real_ours() { # key → is that package still the one gurt handed over?
+  local n; n=$(real_of "$1"); [[ -n $n && $(real_ver_of "$n") == "$(info_get "$DB/$1/info" real_ver)" ]]
+}
+real_tidy() { # packages that went away behind gurt's back, or that your distro replaced with its own: gurt forgets them
+  local k n v
+  for k in $(real_keys); do
+    real_ours "$k" && continue
+    n=$(real_of "$k"); v=$(real_ver_of "$n")
+    if [[ -n $v ]]; then msg2 "$n is your distro's own package now ($PM has $v), so gurt leaves it to $PM"
+    else msg2 "$(pretty "$k") was removed with $PM"; fi
+    asroot rm -rf -- "${DB:?}/$k"
+  done
+  for k in "$DB"/gh:*/; do   # a GitHub app whose package is gone
+    k=${k%/}; k=${k##*/}; n=$(info_get "$DB/$k/info" inner); [[ -n $n ]] || continue
+    for v in $n; do is_installed "$v" && continue 2; done
+    asroot rm -rf -- "${DB:?}/$k"
+  done
+  return 0
+}
+real_repo_has() { # name → does your distro have a package called that? (gurt's own removed ones don't count)
+  case $PM in apt) [[ -n $(apt-cache madison "$1" 2>/dev/null) ]] ;; *) pm_available "$1" ;; esac
+}
+real_pick() { # key reason → what the package is called: the app's own name when that's free, else gurt-<name>
+  local key=$1 n src=gurt c
+  n=$(real_of "$key"); [[ -n $n ]] && { echo "$n"; return 0; }
+  [[ $key == *:* ]] && src=${key%%:*}
+  n=${key#*:}; n=${n,,}; n=${n//[^a-z0-9.+-]/-}; while [[ $n == [^a-z0-9]* ]]; do n=${n:1}; done
+  (( ${#n} >= 2 )) || n="gurt-${n:-app}"
+  # a library from another distro never gets a name your distro's packages could be asking for
+  local names=("gurt-$n" "gurt-$src-$n"); [[ $2 == explicit ]] && names=("$n" "${names[@]}")
+  for c in "${names[@]}"; do
+    case $c in gurt|gurt-dev) continue ;; esac
+    pm_has "$c" || real_mine "$c" || real_repo_has "$c" || { echo "$c"; return 0; }
+  done
+  return 1
+}
+real_deps() { # .PKGINFO key → the installed packages it needs, by your package manager's names
+  local info=$1 key=$2 src=gurt fam d a k n alts found
+  [[ $key == *:* ]] && src=${key%%:*}
+  case $src in aur) fam=pacman ;; file|git|gh) fam=$(info_get "$info" from); if is_os_file "https://x/$fam"; then fam=$(pkgfile_fam "$fam"); else fam=gurt; fi ;;
+               gurt|dirt|pip|npm|cargo) fam=gurt ;; *) fam=$src ;; esac
+  while IFS= read -r d; do
+    IFS='|' read -ra alts <<<"$d"; found=""
+    for a in "${alts[@]}"; do
+      a=${a%%[<>=(:]*}; a=${a// /}; [[ -n $a ]] || continue
+      for k in "$fam:$a" "$src:$a" "${a/\//:}" "$a"; do
+        is_installed "$k" && n=$(real_of "$k") && [[ -n $n && $k != "$key" ]] && { echo "$n"; found=1; break 2; }
+      done
+      CV_DEPS=$a; conv_deps "$fam" "${PM/yum/dnf}"
+      for n in "${CV_TDEPS[@]}" "$a"; do
+        [[ $n =~ ^[A-Za-z0-9][A-Za-z0-9.+_-]*$ ]] || continue
+        case $PM in pacman) pacman -T "$n" >/dev/null 2>&1 ;; *) pm_has "$n" ;; esac && { echo "$n"; found=1; }
+        [[ -n $found && $n == "$a" ]] && break
+      done
+      [[ -n $found ]] && break
+    done
+  done < <(info_get "$info" depends) | LC_ALL=C sort -u
+}
+real_shared() { # .DIRS newdirs → /opt and the /usr/local folders that were there before: package managers take empty folders
+  local d       # with them, and these aren't the app's
+  while IFS= read -r d; do
+    [[ $d == opt || $d == usr/local || $d == usr/local/* ]] && ! grep -qxF -- "$d" "$2" && echo "$d"
+  done < "$1"
+  return 0
+}
+real_gone() { # key .DIRS newdirs → what the package runs once your package manager removed it: gurt forgets it too
+  local key=$1 d q="'" shared=() lang=""
+  case $PM in
+    apt)  echo '[ "$1" = remove ] || exit 0' ;;
+    dnf|yum|zypper) echo '[ "$1" = 0 ] || exit 0' ;;
+    xbps) echo '[ "$1" = post ] && [ "$4" != yes ] || exit 0' ;;
+  esac
+  printf "d='%s'\n" "$DB/$key"
+  cat <<'SH'
+if [ -d "$d" ]; then
+  if [ -f "$d/desktop" ]; then while IFS= read -r f; do if [ -n "$f" ]; then rm -f -- "$f"; fi; done < "$d/desktop"; fi
+  if [ -f "$d/dirs" ]; then LC_ALL=C sort -r "$d/dirs" | while IFS= read -r f; do if [ -n "$f" ]; then rmdir -- "/$f" 2>/dev/null || :; fi; done; fi
+  rm -rf -- "$d"
+fi
+SH
+  case $key in pip:*|npm:*|cargo:*) lang="$GURT_PREFIX/lib/gurt-${key%%:*}/${key#*:}"; printf "rm -rf -- '%s'\n" "$lang" ;; esac   # its caches
+  while IFS= read -r d; do [[ $d == *"$q"* ]] || shared+=("'/$d'"); done < <(real_shared "$2" "$3")
+  (( ${#shared[@]} )) && [[ $PM != apt ]] && echo "mkdir -p -- ${shared[*]}"
+  echo ':'
+}
+real_settle() { # tree — folders that are links on your system (/lib → usr/lib, /usr/lib64 → lib): the files go where those lead
+  local tree=$1 d to again=true
+  while $again; do
+    again=false
+    while IFS= read -r d; do
+      if [[ -L $tree/$d ]]; then   # the same link (merged /usr): your system has it already
+        [[ -L /$d && $d =~ ^(usr/)?(s?bin|lib(32|64|x32)?)$ ]] && rm -f -- "${tree:?}/$d"; continue
+      fi
+      [[ -d $tree/$d && -L /$d && -d /$d ]] || continue
+      to=$(readlink -f -- "/$d"); mkdir -p "$tree$to" && cp -a -- "$tree/$d/." "$tree$to/" && rm -rf -- "${tree:?}/$d" || return 1
+      again=true; break   # that moved things: look again from the top
+    done < <(cd "$tree" && find . -mindepth 1 \( -type d -o -type l \) | sed 's|^\./||' | LC_ALL=C sort)
+  done
+}
+real_build() ( # file.gurt workdir(.PKGINFO .DIRS newdirs in it) key name reason → <workdir>/real/<file>
+  f=$1 w=$2 key=$3 name=$4 reason=$5 tree=$2/real/tree info=$2/.PKGINFO
+  umask 022; mkdir -p "$tree"
+  tar -xpzf "$f" -C "$tree" --no-same-owner --exclude=./.PKGINFO --exclude=.PKGINFO --exclude=.FILES --exclude=.DIRS || exit 1
+  chmod 755 "$tree"; real_settle "$tree" || exit 1
+  CV_NAME=$name CV_FROM="$(pretty "$key")" CV_FAST=1 CV_PROV=() SIGN_FPR="" SIGN_RSA=""
+  CV_DESC=$(info_get "$info" pkgdesc | head -n1 | tr -d '\000-\037'); [[ -n ${CV_DESC// /} ]] || CV_DESC="$(pretty "$key"), installed by gurt"
+  v=$(info_get "$info" pkgver); r=$(info_get "$info" pkgrel); [[ $r =~ ^[0-9]+$ ]] && v+="-$r"
+  conv_ver "$v"; CVU=${CVU//[^A-Za-z0-9.+~]/.}
+  mapfile -t deps < <(real_deps "$info" "$key"); CV_TDEPS=("${deps[@]}")
+  # what it stands in for (yay-bin → yay): only when it's from your own kind of distro, and you asked for it
+  case $reason:$PM:$key in explicit:pacman:aur:*|explicit:pacman:pacman:*|explicit:apt:apt:*)
+    mapfile -t CV_PROV < <(info_get "$info" provides | grep -E '^[a-z0-9][A-Za-z0-9.+_-]*(=[A-Za-z0-9.:+~_-]+)?$' | grep -vxF -- "$name") ;; esac
+  CV_GONE=$(real_gone "$key" "$w/.DIRS" "$w/newdirs")
+  CV_SHARED=$(real_shared "$w/.DIRS" "$w/newdirs")
+  export CV_FAST CV_GONE CV_SHARED
+  case $PM in
+    apt)
+      CV_TARCH=$(conv_arch_for deb "$CARCH"); conv_tver deb; mkdir "$tree/DEBIAN"
+      { printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: gurt <gurt@localhost>\nInstalled-Size: %s\n' "$name" "$CV_TVER" "$CV_TARCH" "$(du -sk "$tree" | cut -f1)"
+        d=$(printf '%s, ' "${CV_TDEPS[@]}"); [[ -n ${CV_TDEPS[*]} ]] && printf 'Depends: %s\n' "${d%, }"
+        d=$(printf '%s, ' "${CV_PROV[@]%%=*}"); [[ -n ${CV_PROV[*]} ]] && printf 'Provides: %s\n' "${d%, }"
+        printf 'Section: misc\nPriority: optional\nDescription: %s\n installed by gurt (%s). gurt remove or apt remove, both work.\n' "$CV_DESC" "$CV_FROM"; } > "$tree/DEBIAN/control"
+      printf '#!/bin/sh\n%s\n' "$CV_GONE" > "$tree/DEBIAN/postrm"; chmod 755 "$tree/DEBIAN/postrm"
+      # (by hand and not with dpkg-deb: that one always lists every folder, and dpkg removes /opt after the postrm ran)
+      ( cd "$tree/DEBIAN" && tar --owner=0 --group=0 --numeric-owner -czf "$w/real/control.tar.gz" . ) && rm -rf -- "${tree:?}/DEBIAN" || exit 1
+      sed 's|^|./|' <<<"$CV_SHARED" > "$w/real/shared"; echo / >> "$w/real/shared"
+      ( cd "$tree" && find . -print0 | { grep -zvxF -f "$w/real/shared" || true; } | LC_ALL=C sort -z |
+          tar --owner=0 --group=0 --numeric-owner --no-recursion --null -cf "$w/real/data.tar" -T - ) || exit 1
+      echo 2.0 > "$w/real/debian-binary"
+      { printf '!<arch>\n'
+        for f in debian-binary control.tar.gz data.tar; do
+          d=$(stat -c %s "$w/real/$f"); printf '%-16s%-12s%-6s%-6s%-8s%-10s`\n' "$f" "$(date +%s)" 0 0 100644 "$d"
+          cat "$w/real/$f" || exit 1; (( d % 2 )) && printf '\n'; true
+        done; } > "$w/real/$name.deb" || exit 1
+      rm -f "$w"/real/{control.tar.gz,data.tar,shared,debian-binary} ;;
+    dnf|yum|zypper) CV_TARCH=$(conv_arch_for rpm "$CARCH"); conv_tver rpm; conv_pack rpm "$tree" "$w/real/$name.rpm" "$w" || exit 1 ;;
+    pacman) CV_TARCH=$(conv_arch_for pacman "$CARCH"); conv_tver pacman; conv_pack pacman "$tree" "$w/real/$name.pkg.tar" "$w" || exit 1 ;;
+    apk)    CV_GONE=$'#!/bin/sh\n'$CV_GONE; CV_TARCH=$(conv_arch_for apk "$CARCH"); conv_tver apk; conv_pack apk "$tree" "$w/real/$name-$CV_TVER.apk" "$w" || exit 1 ;;
+    xbps)   CV_GONE=$'#!/bin/sh\n'$CV_GONE; CV_TARCH=$(xbps-uhelper arch 2>/dev/null || echo "$CARCH"); conv_tver xbps; conv_pack xbps "$tree" "$w/real/$name-$CV_TVER.$CV_TARCH.xbps" "$w" || exit 1 ;;
+  esac
+  chmod -R u+w "$tree" 2>/dev/null; rm -rf -- "${tree:?}"
+)
+real_put() { # package-file name reason → your package manager installs it (an older version than you have is fine too)
+  local f=$1 n=$2 dep=false; [[ $3 == dep ]] && dep=true
+  case $PM in
+    apt)    asroot env DEBIAN_FRONTEND=noninteractive dpkg -i "$f" || return 1
+            if $dep; then asroot apt-mark auto "$n"; else asroot apt-mark manual "$n"; fi || true ;;
+    dnf|yum|zypper) asroot rpm -U --oldpackage --replacepkgs --nosignature "$f" || return 1
+            if [[ $PM == dnf ]]; then   # (dnf5 says dependency / user, dnf4 remove / install)
+              if $dep; then asroot dnf -y mark dependency "$n" || asroot dnf -y mark remove "$n"; else asroot dnf -y mark user "$n" || asroot dnf -y mark install "$n"; fi || true
+            fi ;;
+    pacman) asroot pacman -U --noconfirm --overwrite '*' "$($dep && echo --asdeps || echo --asexplicit)" "$f" || return 1 ;;
+    apk)    asroot apk add --no-network --allow-untrusted "$f" || return 1 ;;   # (all it needs is here already)
+    xbps)   local a=(); $dep && a=(-A); asroot xbps-rindex -a "$f" && asroot xbps-install -y -f "${a[@]}" --repository="${f%/*}" "$n" || return 1 ;;
+  esac
+}
+REAL_NAME="" REAL_VER=""
+real_install() { # file.gurt workdir key reason → 0: your package manager has it (REAL_NAME, REAL_VER) · 1: gurt unpacks it itself
+  local w=$2 key=$3 reason=$4 had pkg=(); had=$(real_of "$key")
+  REAL_NAME="" REAL_VER=""
+  if [[ -z $had ]]; then
+    real_on && [[ $key =~ ^[A-Za-z0-9:@._+/~-]+$ && $key != sys:* && $key != bell:* && -z $(info_get "$w/.PKGINFO" pond) ]] || return 1
+  fi
+  REAL_NAME=$(real_pick "$key" "$reason") || { warn "$PM already has everything gurt could call $(pretty "$key"), so gurt installs this one itself"; return 1; }
+  case $PM in apt|pacman) ;; *) ( need_tool python3 "making packages" ) || true ;; esac
+  if real_build "$1" "$w" "$key" "$REAL_NAME" "$reason" 2>"$w/real.log" </dev/null; then
+    pkg=("$w"/real/"$REAL_NAME"*); chmod 755 "$w" "$w/real"   # (pacman reads it as its own user)
+    [[ -f ${pkg[0]:-} ]] && real_put "${pkg[0]}" "$REAL_NAME" "$reason" >"$w/real.log" 2>&1 && REAL_VER=$(real_ver_of "$REAL_NAME")
+  fi
+  rm -rf -- "${w:?}/real"
+  if [[ -n $REAL_VER ]]; then [[ -n ${INSTALL_QUIET:-} ]] || msg2 "it's a real $PM package: $REAL_NAME $REAL_VER 📦"; return 0; fi
+  sed 's/^/     /' "$w/real.log" | tail -n 8 >&2
+  [[ -z $had ]] || die "$PM couldn't take the new $REAL_NAME ^ (what you have stays)"
+  [[ $PM == apt && -n $(dpkg-query -W -f='${db:Status-Status}' "$REAL_NAME" 2>/dev/null) ]] && { asroot dpkg --force-remove-reinstreq -P "$REAL_NAME" >/dev/null 2>&1 || true; }
+  warn "$PM didn't take it as a package ^ so gurt installs $(pretty "$key") itself, like before"
+  return 1
+}
+real_remove() { # name → your package manager removes it (it says no when something else needs it; --force doesn't ask)
+  local f=()
+  case $PM in
+    apt)    $FORCE && f=(--force-depends); asroot dpkg "${f[@]}" -P "$1" ;;
+    dnf|yum|zypper) $FORCE && f=(--nodeps); asroot rpm -e "${f[@]}" "$1" ;;
+    pacman) $FORCE && f=(-dd); asroot pacman -R --noconfirm "${f[@]}" "$1" ;;
+    apk)    asroot apk --no-network del "$1" ;;
+    xbps)   $FORCE && f=(-F); asroot xbps-remove -y "${f[@]}" "$1" ;;
+  esac >/dev/null
+}
+cmd_real() { # on | off | all | status
+  local k n=0 left=() f failed=0 keep
+  for k in "$DB"/*/; do k=${k%/}; k=${k##*/}; [[ -s $DB/$k/files && $k != sys:* && -z $(real_of "$k") && -z $(info_get "$DB/$k/info" pond) ]] && left+=("$k"); done
+  case ${1:-status} in
+    on)
+      real_pm || die "gurt can't make real packages here$( [[ -e /run/ostree-booted ]] && echo " (your system is read-only)" || echo " ($PM isn't one it does this for: apt, dnf, zypper, pacman, apk, xbps)")"
+      $STANDALONE && die "you're in standalone mode 🧱 where gurt never asks $PM for anything (gurt standalone off first)"
+      mkdir -p "${REAL_CONF%/*}"; echo on > "$REAL_CONF"
+      msg "real packages on 📦 what gurt installs is a real $PM package now: $PM lists it, and removing it with $PM or gurt is the same thing"
+      (( ${#left[@]} )) && msg2 "what you already have (${#left[@]}) turns real with its next update. all of it now: gurt real all"
+      return 0 ;;
+    off)
+      rm -f "$REAL_CONF"; msg "real packages off: gurt unpacks new apps itself again (the ones that are $PM packages stay that way)" ;;
+    all)
+      real_pm && ! $STANDALONE || die "gurt can't make real packages here (gurt real on says why)"
+      (( ${#left[@]} )) || { msg "nothing to do, everything's a real $PM package already ✨"; return 0; }
+      ask "turn ${#left[@]} app(s) and libraries into $PM packages?" || die "aborted"
+      # what they need goes first, so it can be a dependency
+      mapfile -t left < <(printf '%s\n' "${left[@]}" | while IFS= read -r f; do echo "$(cat "$DB/$f/reason" 2>/dev/null || echo explicit) $f"; done | sort | cut -d' ' -f2-)
+      for k in "${left[@]}"; do
+        f=$(cat "$DB/$k/pkgfile" 2>/dev/null || true)
+        [[ -f $f ]] || { msg2 "$(pretty "$k"): gurt has no copy of its package anymore, so it turns real with its next update"; continue; }
+        keep=$(grep -E '^(origin|recipe|gh_by) = ' "$DB/$k/info" || true)
+        if ( GURT_REAL=1 GURT_DESKTOP_ICONS=0 install_file "$f" "$(cat "$DB/$k/reason" 2>/dev/null || echo explicit)" ) && [[ -n $(real_of "$k") ]]; then n=$((n + 1)); else failed=$((failed + 1)); fi
+        [[ -z $keep ]] || grep -qF "$keep" "$DB/$k/info" || printf '%s\n' "$keep" | asroot tee -a "$DB/$k/info" >/dev/null
+      done
+      msg "$n of ${#left[@]} are real $PM packages now 📦"; (( ! failed )) || warn "$failed stayed the way they were (scroll up for why). they still work" ;;
+    status)
+      if real_on; then echo "real packages: on (what gurt installs goes in through $PM)"; else echo "real packages: off (gurt unpacks apps itself)$(real_pm || echo ". not for this system")"; fi
+      for k in $(real_keys); do printf '  %s %s  (%s)\n' "$(real_of "$k")" "$(info_get "$DB/$k/info" real_ver)" "$(pretty "$k")"; done ;;
+    *) die "usage: gurt real [on | off | all | status]" ;;
+  esac
+}
 install_file() { # file.gurt [reason]
   local f reason=${2:-explicit} tmp name src key dbd
   f=$(readlink -f "$1")
@@ -2101,6 +2347,7 @@ install_file() { # file.gurt [reason]
     printf '%s\n' "${sysold[@]}" | asroot tar -cf - -C "${R:-/}" -T - 2>/dev/null | { asroot mkdir -p "$bk" && asroot tar -xf - -C "$bk"; }
   fi
   if [[ $skind == libc && -z $R ]]; then sys_atomic "$f" "$key" "$(info_get "$tmp/.PKGINFO" pkgver)"
+  elif real_install "$f" "$tmp" "$key" "$reason"; then printf 'real = %s\nreal_ver = %s\n' "$REAL_NAME" "$REAL_VER" >> "$tmp/.PKGINFO"
   else
     asroot tar -xzf "$f" -C "${R:-/}" --no-overwrite-dir --keep-directory-symlink \
       --exclude=./.PKGINFO --exclude=.PKGINFO --exclude=.FILES --exclude=.DIRS
@@ -2283,7 +2530,8 @@ rdeps_of() { # key -> installed packages that depend on it (pretty names)
   for o in "$DB"/*/info; do
     other=$(basename "$(dirname "$o")")
     [[ $other == "$key" ]] && continue
-    info_get "$o" depends | sed 's/[<>=][^|]*//g; s/|/\n/g' | grep -qxF -f <(printf '%s\n' "${gives[@]}") && pretty "$other"
+    # (not grep -q: it stops at the first hit, sed dies of SIGPIPE, and "nothing needs it" is wrong)
+    [[ -n $(info_get "$o" depends | sed 's/[<>=][^|]*//g; s/|/\n/g' | grep -xF -f <(printf '%s\n' "${gives[@]}")) ]] && pretty "$other"
   done
   return 0
 }
@@ -2371,7 +2619,14 @@ remove_pkg_files() { # key → remove_pkg, minus the Pond part
   mapfile -t rdeps < <(rdeps_of "$key")
   if (( ${#rdeps[@]} )) && ! $FORCE; then die "$(pretty "$key") is needed by: ${rdeps[*]} (use --force to yeet it anyway)"; fi
   [[ -n ${INSTALL_QUIET:-} ]] || msg "removing $(pretty "$key")"
-  local rel keep=""
+  local rel keep="" real; real=$(real_of "$key")
+  if [[ -n $real ]]; then   # 📦 a real package: your package manager takes it off, and the package cleans up after itself
+    real_remove "$real" || die "$PM couldn't remove $real"
+    asroot rm -rf -- "$dbd"
+    log_hist remove "$key" "$v"
+    [[ -n ${INSTALL_QUIET:-} ]] || msg "$(pretty "$key") removed 🗑️"
+    return 0
+  fi
   # (gurt's own venvs are left out: their python is a link to your distro's, and the whole folder goes below)
   [[ -z $R ]] && keep=$(sed 's|^|/|' "$dbd/files" | { grep -vE '/lib/gurt-(pip|npm|cargo)/' || true; } | sys_owned)
   while IFS= read -r rel; do
@@ -4522,7 +4777,7 @@ foreign_install() { # src name reason
     die "$src/$name is a core system package — another distro's copy of it would wreck your install 💀"
   fi
   local why=""
-  if [[ $reason == explicit ]] && ! $FORCE && ! $BOX && [[ -z $POND ]] && pm_has "$name"; then
+  if [[ $reason == explicit ]] && ! $FORCE && ! $BOX && [[ -z $POND ]] && pm_theirs "$name"; then
     msg "you already have $name from your distro ($PM) 👍 — nothing to do (want $src's version anyway? gurt install --box $src/$name)"; return 0
   fi
   if [[ $reason == explicit ]] && ! $NOBOX; then
@@ -4730,7 +4985,7 @@ pkgfile_install() { # file-or-url reason
   fi
 
   key=$(pkey file "$name")
-  if [[ -z $POND ]] && pm_has "$name" && ! $FORCE; then
+  if [[ -z $POND ]] && pm_theirs "$name" && ! $FORCE; then
     msg "you already have $name from your distro ($PM) 👍 — nothing to do"; return 0
   fi
   foreign_banner
@@ -4761,7 +5016,7 @@ pkgfile_install() { # file-or-url reason
 # in: .deb .rpm .pkg.tar.* .apk(Alpine) .xbps .eopkg .gurt .AppImage .tar.*/.zip (a root-style tree) .exe/.msi (runs via Wine)
 # out: deb rpm pacman(.pkg.tar.zst) apk xbps eopkg appimage gurt tar.gz zip
 # the files go across as-is; deps get translated through deps.map (ones it doesn't know are listed, not guessed)
-CV_NAME="" CV_VER="" CV_DEPS="" CV_DESC="" CV_ARCH="" CV_FAM="" CV_TDEPS=() CV_DROPPED=()
+CV_NAME="" CV_VER="" CV_DEPS="" CV_DESC="" CV_ARCH="" CV_FAM="" CV_TDEPS=() CV_DROPPED=() CV_PROV=()
 conv_fmt() { # "deb" / "out.deb" / "arch" → format name, empty = not a format gurt can make
   local l=${1,,}
   case $l in
@@ -5183,6 +5438,26 @@ conv_arch_for() { # fmt canon-arch
     eopkg:any) echo x86_64 ;; stone:any|stone:) echo "$CARCH" ;; *) echo "$2" ;;
   esac
 }
+conv_tver() { # fmt — the version the way that format writes it: CVE CVU CVR → CV_TVER
+  local fmt=$1
+  case $fmt in
+    deb)    CV_TVER="${CVE:+$CVE:}$CVU-$CVR" ;;
+    pacman) CV_TVER="${CVE:+$CVE:}$CVU-$CVR" ;;
+    apk)    # Alpine only takes 1.2.3[_suffixN…][-r5]: 1.0.0+hotfix1 → 1.0.0_p1, 1.0.0+hotfix1+dev.7 → 1.0.0_p1_git7
+            CVX=""; local seg n
+            if [[ $CVU == *+* ]]; then
+              while IFS= read -r seg; do
+                n=$(grep -o '[0-9]*$' <<<"$seg" || true); [[ -n $n ]] || continue
+                [[ $seg == dev* ]] && CVX+="_git$n" || CVX+="_p$n"
+              done < <(tr '+' '\n' <<<"${CVU#*+}")
+            fi
+            [[ $CVU =~ ^([0-9]+(\.[0-9]+)*) ]] && CVU=${BASH_REMATCH[1]}; CV_TVER="$CVU$CVX-r$CVR" ;;
+    xbps)   CV_TVER="${CVU//_/.}_$CVR" ;;
+    eopkg)  CV_TVER="$CVU-$CVR" ;;
+    stone)  CVR=${CVR//[!0-9]/}; CVR=${CVR:-1}; CV_TVER="$CVU-$CVR" ;;   # moss's release is a number
+    *)      CV_TVER="$CVU-$CVR" ;;
+  esac
+}
 # write the package (python does the formats that are just tar/zip/ar with a little metadata)
 CONV_PY=$(cat <<'PY'
 import os, sys, io, json, time, tarfile, gzip, hashlib, zipfile, plistlib, lzma
@@ -5199,11 +5474,15 @@ def rsa_sig(data):   # RSA + sha256 with the plain key (Alpine, Void)
     return r.stdout
 fmt, tree, out = sys.argv[1:4]
 m = json.loads(os.environ["CV_META"])
+skip = set(os.environ.get("CV_SHARED", "").split("\n")) if fmt == "xbps" else set()   # folders that were there before (xbps would take them along)
+gone = os.environ.get("CV_GONE", "")   # a shell script for when the package is removed (gurt real)
+level = 1 if os.environ.get("CV_FAST") else 9
 def walk():
     for root, dirs, files in os.walk(tree):
         dirs.sort()
         for n in sorted(dirs) + sorted(files):
-            p = os.path.join(root, n); yield os.path.relpath(p, tree), p
+            p = os.path.join(root, n); rel = os.path.relpath(p, tree)
+            if rel not in skip: yield rel, p
 def tarinfo(rel, full, pre):
     t = tarfile.TarInfo(pre + rel); st = os.lstat(full)
     t.mode = st.st_mode & 0o7777; t.mtime = int(st.st_mtime); t.uid = t.gid = 0; t.uname = t.gname = "root"
@@ -5242,10 +5521,10 @@ if fmt == "deb":
     sig = gpg_sig(b"2.0\n" + control + data, armor=True)   # debsigs' "origin" signature: over the three members, in order
     open(out, "wb").write(b"!<arch>\n" + ar("debian-binary", b"2.0\n") + ar("control.tar.gz", control) + ar("data.tar.xz", data) + (ar("_gpgorigin", sig) if sig else b""))
 elif fmt == "apk":   # Alpine: gzip(control tar, no end blocks) + gzip(data tar), datahash ties them together
-    data = gzip.compress(tar_bytes(tree_entries("", apk=True)), mtime=0)
+    data = gzip.compress(tar_bytes(tree_entries("", apk=True)), level, mtime=0)
     info = "# Generated by gurt convert\npkgname = %s\npkgver = %s\npkgdesc = %s\nurl = \nbuilddate = %d\npackager = gurt\nsize = %d\narch = %s\norigin = %s\nlicense = unknown\n" % (m["name"], m["ver"], m["desc"], int(time.time()), size, m["arch"], m["name"])
     info += "".join("depend = %s\n" % d.split("|")[0] for d in m["deps"]) + "datahash = %s\n" % hashlib.sha256(data).hexdigest()
-    control = gzip.compress(tar_bytes([mem(".PKGINFO", info.encode())], eof=False), mtime=0)
+    control = gzip.compress(tar_bytes([mem(".PKGINFO", info.encode())] + ([mem(".post-deinstall", gone.encode(), 0o755)] if gone else []), eof=False), mtime=0)
     sign = b""   # abuild-sign's way: one more gzip'd tar in front, holding an RSA/sha256 signature of the control part
     if os.environ.get("CV_RSA"):
         sign = gzip.compress(tar_bytes([mem(".SIGN.RSA256.%s.pub" % os.environ["CV_RSA_NAME"], rsa_sig(control))], eof=False), mtime=0)
@@ -5258,8 +5537,8 @@ elif fmt == "xbps":  # Void: props.plist + files.plist + the files, in one tarba
         else: fl["files"].append({"file": "/" + rel, "sha256": hashlib.sha256(open(full, "rb").read()).hexdigest(), "size": os.lstat(full).st_size})
     props = {"pkgname": m["name"], "version": m["ver"], "pkgver": "%s-%s" % (m["name"], m["ver"]), "architecture": m["arch"], "short_desc": m["desc"],
              "installed_size": size, "license": "unknown", "maintainer": "gurt convert <gurt@localhost>", "run_depends": [d.split("|")[0] + ">=0" for d in m["deps"]]}
-    ents = [mem("./props.plist", plistlib.dumps(props)), mem("./files.plist", plistlib.dumps(fl))] + tree_entries("./")
-    open(out, "wb").write(lzma.compress(tar_bytes(ents)))
+    ents = ([mem("./REMOVE", gone.encode(), 0o755)] if gone else []) + [mem("./props.plist", plistlib.dumps(props)), mem("./files.plist", plistlib.dumps(fl))] + tree_entries("./")
+    open(out, "wb").write(gzip.compress(tar_bytes(ents), 1, mtime=0) if level == 1 else lzma.compress(tar_bytes(ents)))
 elif fmt == "eopkg":  # Solus: a zip with metadata.xml, files.xml and install.tar.xz
     from xml.sax.saxutils import escape as e
     up, rel_ = m["ver"].rsplit("-", 1)
@@ -5293,22 +5572,33 @@ elif fmt == "rpm":   # RPM v4: lead + signature header + main header + gzip'd cp
         idx.insert(0, struct.pack(">iiii", region, BIN, len(store), 16)); store += trailer
         return b"\x8e\xad\xe8\x01\0\0\0\0" + struct.pack(">ii", n, len(store)) + b"".join(idx) + store
     ents = [(rel, full) for rel, full in walk() if not os.path.isdir(full)]   # dirs left out: rpm makes them, and owning /usr would clash with "filesystem"
-    cpio, ino = b"", 0
+    class Tally:   # what's written, and its size + sha256
+        def __init__(s, f): s.f, s.n, s.h = f, 0, hashlib.sha256()
+        def write(s, d): s.n += len(d); s.h.update(d); return s.f.write(d)
+        def flush(s): s.f.flush()
+    paypath = out + ".payload"; payfile = Tally(open(paypath, "wb"))
+    cpio, ino, cpiolen = gzip.GzipFile("", "wb", level, payfile, mtime=0), 0, 0
     names, dirs, sizes, modes, mtimes, digests, links = [], [], [], [], [], [], []
-    def cp(name, mode, mtime, data, ino):
-        h = b"070701" + b"".join(b"%08X" % x for x in (ino, mode, 0, 0, 1, mtime, len(data), 0, 0, 0, 0, len(name) + 1, 0))
-        out = h + name.encode() + b"\0"; out += b"\0" * (-len(out) % 4); out += data; out += b"\0" * (-len(out) % 4)
-        return out
+    def cp(name, mode, mtime, size, ino, chunks):   # one file into the cpio, a piece at a time
+        global cpiolen
+        h = b"070701" + b"".join(b"%08X" % x for x in (ino, mode, 0, 0, 1, mtime, size, 0, 0, 0, 0, len(name.encode()) + 1, 0))
+        out = h + name.encode() + b"\0"; out += b"\0" * (-len(out) % 4); cpio.write(out); got = 0
+        for c in chunks: cpio.write(c); got += len(c)
+        if got != size: sys.exit("==> nah: %s changed while it was packed" % name)
+        cpio.write(b"\0" * (-size % 4)); cpiolen += len(out) + size + (-size % 4)
+    def pieces(full, h):
+        with open(full, "rb") as f:
+            for c in iter(lambda: f.read(1 << 20), b""): h.update(c); yield c
     for rel, full in ents:
         ino += 1; st = os.lstat(full); path = "/" + rel
-        if os.path.islink(full): data = os.readlink(full).encode(); links.append(os.readlink(full)); digests.append("")
-        else: data = open(full, "rb").read(); links.append(""); digests.append(hashlib.sha256(data).hexdigest())
-        cpio += cp("." + path, st.st_mode, int(st.st_mtime), data, ino)
+        if os.path.islink(full):
+            to = os.readlink(full).encode(); size1 = len(to); cp("." + path, st.st_mode, int(st.st_mtime), size1, ino, [to]); links.append(os.readlink(full)); digests.append("")
+        else:
+            h1 = hashlib.sha256(); size1 = st.st_size; cp("." + path, st.st_mode, int(st.st_mtime), size1, ino, pieces(full, h1)); links.append(""); digests.append(h1.hexdigest())
         d, b = path.rsplit("/", 1); d += "/"
         if d not in dirs: dirs.append(d)
-        names.append((dirs.index(d), b)); sizes.append(len(data)); modes.append(st.st_mode & 0xffff); mtimes.append(int(st.st_mtime))
-    cpio += cp("TRAILER!!!", 0, 0, b"", 0)
-    payload = gzip.compress(cpio, 9, mtime=0)
+        names.append((dirs.index(d), b)); sizes.append(size1); modes.append(st.st_mode & 0xffff); mtimes.append(int(st.st_mtime))
+    cp("TRAILER!!!", 0, 0, 0, 0, []); cpio.close(); payfile.f.close()
     n = len(ents); full_ver = up + "-" + rel_
     reqn = ["rpmlib(CompressedFileNames)", "rpmlib(FileDigests)", "rpmlib(PayloadFilesHavePrefix)"]
     reqf = [0x100000a] * 3; reqv = ["3.0.4-1", "4.6.0-1", "4.0-1"]
@@ -5319,8 +5609,9 @@ elif fmt == "rpm":   # RPM v4: lead + signature header + main header + gzip'd cp
          (1044, STR, "%s-%s.src.rpm" % (m["name"], full_ver)), (1064, STR, "4.18.0"),
          (1047, ARR, [m["name"]]), (1112, I32, [8]), (1113, ARR, [(epoch + ":" if epoch else "") + full_ver]),
          (1049, ARR, reqn), (1048, I32, reqf), (1050, ARR, reqv),
-         (1124, STR, "cpio"), (1125, STR, "gzip"), (1126, STR, "9"), (5011, I32, [8]),
-         (5092, ARR, [hashlib.sha256(payload).hexdigest()]), (5093, I32, [8])]
+         (1124, STR, "cpio"), (1125, STR, "gzip"), (1126, STR, str(level)), (5011, I32, [8]),
+         (5092, ARR, [payfile.h.hexdigest()]), (5093, I32, [8])]
+    if gone: h += [(1026, STR, gone), (1088, STR, "/bin/sh")]
     if epoch: h.append((1003, I32, [int(epoch)]))
     if n:
         h += [(1028, I32, sizes), (1030, I16, modes), (1033, I16, [0] * n), (1034, I32, mtimes), (1035, ARR, digests), (1036, ARR, links),
@@ -5328,15 +5619,20 @@ elif fmt == "rpm":   # RPM v4: lead + signature header + main header + gzip'd cp
               (1096, I32, list(range(1, n + 1))), (1097, ARR, [""] * n),
               (1116, I32, [x[0] for x in names]), (1117, ARR, [x[1] for x in names]), (1118, ARR, dirs)]
     main = header(h, 63)
+    md5 = hashlib.md5(main)
+    with open(paypath, "rb") as f:
+        for c in iter(lambda: f.read(1 << 20), b""): md5.update(c)
     sigs = [(269, STR, hashlib.sha1(main).hexdigest()), (273, STR, hashlib.sha256(main).hexdigest()),
-            (1000, I32, [len(main) + len(payload)]), (1004, BIN, hashlib.md5(main + payload).digest()), (1007, I32, [len(cpio)])]
+            (1000, I32, [len(main) + payfile.n]), (1004, BIN, md5.digest()), (1007, I32, [cpiolen])]
     if os.environ.get("CV_GPG"):   # what rpmsign adds: an RSA signature of the header (268), and of header + payload for older rpm (1002)
-        sigs += [(268, BIN, gpg_sig(main)), (1002, BIN, gpg_sig(main + payload))]
+        sigs += [(268, BIN, gpg_sig(main)), (1002, BIN, gpg_sig(main + open(paypath, "rb").read()))]
     sig = header(sigs, 62)
     sig += b"\0" * (-len(sig) % 8)
     archnum = {"x86_64": 1, "i686": 1, "aarch64": 19, "noarch": 255}.get(m["arch"], 1)
     lead = b"\xed\xab\xee\xdb\x03\x00" + struct.pack(">hh", 0, archnum) + ("%s-%s" % (m["name"], full_ver)).encode()[:65].ljust(66, b"\0") + struct.pack(">hh", 1, 5) + b"\0" * 16
-    open(out, "wb").write(lead + sig + main + payload)
+    import shutil
+    with open(out, "wb") as o, open(paypath, "rb") as f: o.write(lead + sig + main); shutil.copyfileobj(f, o, 1 << 20)
+    os.unlink(paypath)
 elif fmt == "pkg":   # macOS: a flat installer package (product archive) = xar [Distribution, base.pkg/{PackageInfo, Bom, Payload}]
     import struct, zlib
     from xml.sax.saxutils import escape as x
@@ -5466,20 +5762,22 @@ print(json.dumps({"name": os.environ["CV_NAME"], "ver": os.environ["CV_TVER"], "
         printf 'builddate = %s\nprefix = /usr\ngurtsource = file\nfrom = %s\n' "$(date +%s)" "$CV_FROM"; } > "$work/.PKGINFO"
       ( cd "$tree" && pack_pkgdir "$work" "$out" ) ;;
     pacman)
-      need_tool zstd "converting to .pkg.tar.zst"
-      local top=()
+      local top=() meta=(.PKGINFO) z=(zstd -q -19 -T0 -o "$out")
+      if [[ -n ${CV_FAST:-} ]]; then z=(dd "of=$out" bs=1M status=none); else need_tool zstd "converting to .pkg.tar.zst"; fi
       { printf '# Generated by gurt convert\npkgname = %s\npkgbase = %s\npkgver = %s\npkgdesc = %s\nurl = \nbuilddate = %s\npackager = gurt convert\nsize = %s\narch = %s\nlicense = unknown\n' \
           "$CV_NAME" "$CV_NAME" "$CV_TVER" "$CV_DESC" "$(date +%s)" "$(du -sb "$tree" | cut -f1)" "$CV_TARCH"
-        for d in "${CV_TDEPS[@]}"; do printf 'depend = %s\n' "${d%%|*}"; done; } > "$tree/.PKGINFO"
-      mapfile -t top < <(cd "$tree" && find . -mindepth 1 -maxdepth 1 ! -name .PKGINFO | sed 's|^\./||' | LC_ALL=C sort)
+        for d in "${CV_TDEPS[@]}"; do printf 'depend = %s\n' "${d%%|*}"; done
+        for d in "${CV_PROV[@]}"; do printf 'provides = %s\n' "$d"; done; } > "$tree/.PKGINFO"
+      [[ -n ${CV_GONE:-} ]] && { printf 'post_remove() {\n%s\n}\n' "$CV_GONE" > "$tree/.INSTALL"; meta+=(.INSTALL); }
+      mapfile -t top < <(cd "$tree" && find . -mindepth 1 -maxdepth 1 ! -name .PKGINFO ! -name .INSTALL | sed 's|^\./||' | LC_ALL=C sort)
       if command -v bsdtar >/dev/null; then
-        ( cd "$tree" && LANG=C bsdtar -czf .MTREE --format=mtree --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO "${top[@]}" )
-        ( cd "$tree" && tar --owner=0 --group=0 --numeric-owner -cf - .PKGINFO .MTREE "${top[@]}" ) | zstd -q -19 -T0 -o "$out"
+        ( cd "$tree" && LANG=C bsdtar -czf .MTREE --format=mtree --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' "${meta[@]}" "${top[@]}" )
+        ( cd "$tree" && tar --owner=0 --group=0 --numeric-owner -cf - "${meta[@]}" .MTREE "${top[@]}" ) | "${z[@]}"
       else
         warn "no bsdtar, so no .MTREE in the package (pacman still installs it, it just can't verify files later)"
-        ( cd "$tree" && tar --owner=0 --group=0 --numeric-owner -cf - .PKGINFO "${top[@]}" ) | zstd -q -19 -T0 -o "$out"
+        ( cd "$tree" && tar --owner=0 --group=0 --numeric-owner -cf - "${meta[@]}" "${top[@]}" ) | "${z[@]}"
       fi
-      rm -f "$tree/.PKGINFO" "$tree/.MTREE" ;;
+      rm -f "$tree/.PKGINFO" "$tree/.MTREE" "$tree/.INSTALL" ;;
     appimage)
       conv_appimage "$tree" "$out" "$work" ;;
     stone)
@@ -5622,23 +5920,7 @@ cmd_convert() { # file|url format|out-file [-o dir]
   fi
   [[ $fmt == pkg ]] && CV_TDEPS=() CV_DROPPED=()   # a macOS installer has no dependencies
   CV_TARCH=$(conv_arch_for "$fmt" "$CV_ARCH")
-  case $fmt in
-    deb)    CV_TVER="${CVE:+$CVE:}$CVU-$CVR" ;;
-    pacman) CV_TVER="${CVE:+$CVE:}$CVU-$CVR" ;;
-    apk)    # Alpine only takes 1.2.3[_suffixN…][-r5]: 1.0.0+hotfix1 → 1.0.0_p1, 1.0.0+hotfix1+dev.7 → 1.0.0_p1_git7
-            CVX=""; local seg n
-            if [[ $CVU == *+* ]]; then
-              while IFS= read -r seg; do
-                n=$(grep -o '[0-9]*$' <<<"$seg" || true); [[ -n $n ]] || continue
-                [[ $seg == dev* ]] && CVX+="_git$n" || CVX+="_p$n"
-              done < <(tr '+' '\n' <<<"${CVU#*+}")
-            fi
-            [[ $CVU =~ ^([0-9]+(\.[0-9]+)*) ]] && CVU=${BASH_REMATCH[1]}; CV_TVER="$CVU$CVX-r$CVR" ;;
-    xbps)   CV_TVER="${CVU//_/.}_$CVR" ;;
-    eopkg)  CV_TVER="$CVU-$CVR" ;;
-    stone)  CVR=${CVR//[!0-9]/}; CVR=${CVR:-1}; CV_TVER="$CVU-$CVR" ;;   # moss's release is a number
-    *)      CV_TVER="$CVU-$CVR" ;;
-  esac
+  conv_tver "$fmt"
   if [[ -z $out ]]; then
     case $fmt in
       deb)      out="${CV_NAME}_${CV_TVER#*:}_$CV_TARCH.deb" ;;
@@ -7933,6 +8215,7 @@ cmd_dupes() {
     while IFS= read -r n; do
       t=$(dupe_norm "$n")
       grep -q "^$t"$'\t' <<<"$rows" || continue
+      real_mine "$n" && continue   # 📦 the same install
       # gurt handed it to your package manager itself? then it's the same install, not a second one
       for src in $own; do grep -qxF "$t	$src/$n (gurt)	$src" <<<"$rows" && continue 2; done
       rows="$rows$t"$'\t'"$PM/$n (your distro)"$'\t'"$PM"$'\n'
@@ -8819,7 +9102,7 @@ cmd_complete() {
                  sed -n 's/^variants=(\([^)]*\)).*/\1/p' "$f" | head -n1 | tr ' ' '\n' | sed "/^$/d; s|^|sys/${d##*/}:|"; done ;;
     commands)  printf '%s\n' sync search info install update upgrade self-update uninstall remove autoremove list files owns lottery sysup \
                  build add srcinfo checksum new repo dirt gui de outsource undo rollback hold unhold export import completions doctor version help yo \
-                 convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native root foss pack srcpack open link pond ;;
+                 convert key verify sus why hogs compare profile notify snapshots achievements utils setup run history cache try dupes hotwyr gh-only redeem native real root foss pack srcpack open link pond ;;
     sources)   printf '%s/\n' aur apt dnf zypper pacman apk xbps eopkg gentoo flatpak snap nix nur obs gh pip npm cargo appimage brew dirt sys ;;
   esac
   return 0
@@ -9419,6 +9702,7 @@ cmd_info() {
       printf '%-14s: %s\n' source "$src (binary from $(src_base "$src"))" pkgname "$name" version "$v" pkgdesc "$d" file "${p##*/}" checksum "$s" depends "${deps//,/, }" ;;
   esac
   if is_installed "$key"; then printf '%-14s: %s (%s)\n' installed "$(inst_ver "$key")" "$(cat "$DB/$key/reason")"
+    [[ -z $(real_of "$key") ]] || printf '%-14s: %s\n' "$PM package" "$(real_of "$key") $(info_get "$DB/$key/info" real_ver)"
   else printf '%-14s: no\n' installed; fi
 }
 
@@ -9467,6 +9751,7 @@ TODO=()
 find_outdated() {
   local d k src name new dir
   TODO=()
+  real_tidy   # (your system's own update may have replaced one)
   for d in "$DB"/*/; do
     k=$(basename "$d")
     if [[ $k == *:* ]]; then src=${k%%:*}; name=${k#*:}; else src=gurt; name=$k; fi
@@ -9767,6 +10052,7 @@ _gurt() {
       [[ ${#COMPREPLY[@]} == 1 && ${COMPREPLY[0]} != */ ]] && COMPREPLY[0]+=" " ;;
     dirt) COMPREPLY=($(compgen -W "on off status list" -- "$cur")) ;;
     root) COMPREPLY=($(compgen -W "auto sudo doas status" -- "$cur")) ;;
+    real) COMPREPLY=($(compgen -W "on off all status" -- "$cur")) ;;
     pond) COMPREPLY=($(compgen -W "list shell run remove fedora debian ubuntu arch opensuse void alpine solus" -- "$cur")) ;;
     repo|repos) COMPREPLY=($(compgen -W "add list remove" -- "$cur")) ;;
     sync) COMPREPLY=($(compgen -W "all aur apt dnf zypper pacman apk xbps eopkg gentoo" -- "$cur")) ;;
@@ -9786,6 +10072,7 @@ _gurt() {
     install|i|get|info|search|s|try) compadd -- ${(f)"$(gurt __complete available)"}; compadd -S '' -- ${(f)"$(gurt __complete sources)"} ;;
     dirt) compadd on off status list ;;
     root) compadd auto sudo doas status ;;
+    real) compadd on off all status ;;
     repo|repos) compadd add list remove ;;
     sync) compadd all aur apt dnf zypper pacman apk xbps eopkg gentoo ;;
     import|add|export|build|srcpack) _files ;;
@@ -9802,6 +10089,7 @@ complete -c gurt -n '__fish_seen_subcommand_from remove rm yeet files rollback u
 complete -c gurt -n '__fish_seen_subcommand_from install i get info search s try' -a '(gurt __complete available; gurt __complete sources)'
 complete -c gurt -n '__fish_seen_subcommand_from dirt' -a 'on off status list'
 complete -c gurt -n '__fish_seen_subcommand_from root' -a 'auto sudo doas status'
+complete -c gurt -n '__fish_seen_subcommand_from real' -a 'on off all status'
 complete -c gurt -n '__fish_seen_subcommand_from repo repos' -a 'add list remove'
 complete -c gurt -n '__fish_seen_subcommand_from sync' -a 'all aur apt dnf zypper pacman apk xbps eopkg gentoo'
 complete -c gurt -n '__fish_seen_subcommand_from import add export build' -F
@@ -10707,6 +10995,7 @@ ${B}misc${R0}
   pond [list|shell|run|remove] <distro>   Ponds: a distro's own Linux in /var/lib/pond for its apps (install --pond dnf/<app>) 🦆
   hotwyr on|off        Hotwyr: gurt backs up your package manager. sudo apt install yay → apt can't, gurt offers aur/yay ⚡
   native on|off        apps your distro has come from your distro, not Flathub / Snap (on by default) 🐧
+  real on|off|all      real packages: what gurt installs is a real apt / dnf / pacman package, so apt remove works on it too 📦
   standalone on|off    gurt as its own package manager: apt / dnf / pacman are never asked for anything 🧱 (by itself when there's none)
   obs [list]           the Open Build Service projects gurt added to your package manager (obs/<project>/<pkg>) 🏗️
   root sudo|doas|auto  what gurt uses for root when you have both (auto: sudo, else doas) 🔐
@@ -10804,6 +11093,7 @@ main() {
       sync) set -- "$REPO" ;;
     esac
   fi
+  case $cmd in install|i|get|remove|rm|yeet|uninstall|autoremove|clean|add|undo|rollback|pack|packs|import|try|real) real_tidy ;; esac
   case $cmd in
     sync)              cmd_sync "$@" ;;
     search|s)          cmd_search "$@" ;;
@@ -10850,6 +11140,7 @@ main() {
     android|waydroid)  cmd_android "$@" ;;
     foss)              cmd_foss "$@" ;;
     native)            cmd_native "$@" ;;
+    real|real-packages) cmd_real "$@" ;;
     standalone)        cmd_standalone "$@" ;;
     obs)               cmd_obs "$@" ;;
     root)              cmd_root "$@" ;;

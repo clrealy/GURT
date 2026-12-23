@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://gurtproject.org/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>
+  <url><loc>https://gurtproject.org/docs/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/main-gurt/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/sources/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/pond/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/hotwyr/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/app/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/convert/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/safety/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/oops/</loc><changefreq>monthly</changefreq></url>
+  <url><loc>https://gurtproject.org/docs/everywhere/</loc><changefreq>monthly</changefreq></url>
 </urlset>

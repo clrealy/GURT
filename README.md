@@ -38,7 +38,7 @@ gurt install brew/python -v 3.11              # Homebrew's own versioned formula
 gurt install firefox -v 128.0                 # Main GURT's recipe is newer? gurt finds 128.0 elsewhere
 ```
 
-When a source's own list only has the newest (Main GURT recipes, openSUSE, Alpine, Void, Solus, Gentoo, Bell, OBS), gurt looks where old versions are kept, your distro's archive first (the Arch Archive, snapshot.debian.org, Koji, the AUR's history), and says where it got it.
+When a source's own list only has the newest (Main GURT recipes, openSUSE, Alpine, Void, Solus, Gentoo, OBS), gurt looks where old versions are kept, your distro's archive first (the Arch Archive, snapshot.debian.org, Koji, the AUR's history), and says where it got it.
 
 Prefer flags? `--repo` works too, and `aur/yay` and `yay --repo aur` do the exact same thing:
 
@@ -49,7 +49,7 @@ gurt search fetch --repo fedora
 gurt remove htop --repo apt
 ```
 
-It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Bell, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD) and Windows (in WSL). Not macOS.
+It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine, Void, Gentoo, GoboLinux, AerynOS, NixOS, Solus, Devuan and anything else built on those, plus ChromeOS, the BSDs (FreeBSD, GhostBSD, DragonFly, OpenBSD, NetBSD) and Windows (in WSL). Not macOS.
 
 ## Sources
 
@@ -328,7 +328,7 @@ gurt.nixosModules.default
 
 `programs.gurt.apps` is your app list, kept by gurt: `nixos-rebuild switch` installs what's new on it and **removes what you took off it** (anything `gurt install` takes: Main GURT names, `apt/`, `dnf/`, `aur/`, `flatpak/`, `gh/` …). They're system-wide (Flatpak's system installation, gurt's own nix profile in `/nix/var/nix/profiles/gurt`, `/opt/gurt`, the Ponds), installed right after the switch by the `gurt-apps` service (`journalctl -u gurt-apps`). Apps you installed yourself stay yours until you list them; a listed app can only leave through the list (`gurt remove` tells you so). `gurt upgrade` updates them with everything else.
 
-Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts `/opt/gurt` on your PATH and app menu and turns on Flatpak (for Flathub apps). Updates come with `nix flake update` + `nixos-rebuild switch` (`gurt self-update` says so). Without a NixOS config: `nix profile install github:clrealy/GURT`, or try it with `nix run github:clrealy/GURT -- search firefox`. It's a flake for any distro with Nix, and macOS too (gurt itself; GURT's app is Linux-only there). On a distro other than NixOS, `gurt gui` uses the release's app (Nix's own looks for graphics drivers where NixOS keeps them).
+Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts `/opt/gurt` on your PATH and app menu and turns on Flatpak (for Flathub apps). Updates come with `nix flake update` + `nixos-rebuild switch` (`gurt self-update` says so). Without a NixOS config: `nix profile install github:clrealy/GURT`, or try it with `nix run github:clrealy/GURT -- search firefox`. It's a flake for any distro with Nix. On a distro other than NixOS, `gurt gui` uses the release's app (Nix's own looks for graphics drivers where NixOS keeps them).
 
 - **nixpkgs first.** `gurt install firefox` (any Main GURT app) gets nixpkgs' package into your nix profile, as you, no sudo, and `gurt list` / `remove` / `upgrade` handle it like everything else. A recipe can name its nixpkgs package with `native_nixos=` (or `native=no`). `nix/<attr>` picks any nixpkgs package.
 - **AppImages run through `appimage-run`** (nixpkgs' runner, which gives an AppImage the normal distro layout it expects). gurt gets appimage-run into your profile the first time, so `gurt install ./Some.AppImage`, `appimage/…` and `gh/…` apps (which prefer the AppImage on NixOS) just run. No config change, no rebuild.
@@ -340,16 +340,23 @@ Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts 
 - **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
 - gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d; the flake's module does it the NixOS way instead). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
 
-### Bell 🔔
+### Real packages 📦: apt, dnf and pacman know what gurt installed
 
-Bell is its own distro, and gurt is its package manager. Its base is GURT's `sys/` (kernel, glibc, coreutils, bash, systemd, grub …), and everything else comes from **Bell's repo, which GURT hosts**: recipes in [`bell/`](bell/), built by CI, each package signed with GURT's release key (`sys/release-key.gpg`) and released on GitHub (`bell-<name>-<version>-<rel>`), with signed package lists on the `bell-repo` release (`bell-x86_64.tsv`, `bell-aarch64.tsv`, `bell-any.tsv`). gurt checks the list's signature on every sync and every package's sha256 against it; anything off is refused.
+```sh
+gurt real on
+gurt install aur/yay          # on Ubuntu: a real .deb called yay
+apt list --installed | grep yay
+sudo apt remove yay           # same as gurt remove yay, gurt forgets it too
+```
 
-- `gurt install bell/<name>` (or a name a package provides), `gurt search`, `gurt upgrade`: all from Bell's repo.
-- **Other distros' apps** (`apt/…`, `dnf/…`, `aur/…`, a .deb or .rpm) go straight onto Bell, like on any distro: each library they need comes from Bell's repo when it has it (Debian's `libfoo1`, Fedora's `foo-libs` → Bell's `foo`), and only what Bell's repo doesn't have yet comes from the app's own distro. Want one kept apart anyway? `--pond` puts it in a [Pond](#pond--a-little-linux-for-other-distros-apps).
-- **Desktops:** `gurt de install kde` installs Plasma from Bell's repo (`plasma-desktop konsole dolphin`), then sets it up: login-screen users, sysusers + tmpfiles, GLib schemas, icon caches, menus, fonts, ldconfig. No login screen yet? It offers one and turns it on. `gurt de remove kde` takes it back out. More desktops land as Bell's repo grows.
-- **Bell's base is safe:** every file on disk that no gurt package put there counts as Bell's. gurt never overwrites one, and a dependency whose files are already there is Bell's own copy, so gurt uses that.
-- **On other distros too:** `gurt install bell/jq` puts it in the GURT Pond, a little Linux made only of what GURT hosts (its own C library, bash and coreutils from `sys/`). There's a whole toolchain in it: `gurt install bell/gcc bell/make`, then `gurt pond run bell make`. Basic tools your system has too (sed, tar, gcc …) stay in the Pond instead of taking over yours. Recipes are in [`bell/`](bell/), built in dependency order with `tools/bell-build.sh <out dir>`, which fails any package that needs a library GURT doesn't host.
-- Another mirror of Bell's repo: `BELL_REPO=https://…` in `/etc/gurt.conf` (it's still checked against GURT's key).
+Normally gurt unpacks apps itself and keeps its own list. With this on, it turns each one into a package for **your** package manager (.deb, .rpm, .pkg.tar, .apk or .xbps, same files) and lets that install it. It's off until you turn it on.
+
+- **Works with:** apt, dnf / yum, zypper, pacman, apk and xbps.
+- **Dependencies are real:** the libraries it uses from your distro are listed in the package, so `apt autoremove` won't take them from under it. gurt only lists ones that are installed, so there's nothing for apt to trip over.
+- **Your distro's names stay your distro's:** when it has a package called the same (or it's only a library another app pulled in), gurt's is called `gurt-<name>`. If your distro starts shipping the app later, its package takes over and gurt lets go of it.
+- **What you already have** turns real with its next update, or all at once with `gurt real all`. `gurt real` lists them, `gurt real off` goes back for new installs.
+- gurt still never overwrites your distro's files, and refuses its core packages. If the package manager doesn't take a package, gurt installs the app itself like before.
+- **Not part of it:** Flatpaks, snaps, Homebrew, Nix and boxes (they have their own package managers), and apps in a Pond.
 
 ### Standalone 🧱: gurt without your package manager
 
@@ -703,7 +710,7 @@ gurt convert app.rpm deb -o ~/Downloads  # pick where it goes
 The files go across as-is. Dependencies get translated through `deps.map`, and any gurt doesn't know the new names for get listed instead of guessed. gurt writes `.deb`, `.rpm`, `.apk`, `.xbps`, `.eopkg` and `.pkg` itself (no rpmbuild, dpkg or a Mac needed), and `.stone` with AerynOS's own stone code, built into GURT's app (`gurt-app --stone-pack`), so moss reads it like one of its own.
 
 - **`.stone`** (AerynOS): moss only installs into /usr, so `/etc` goes to `/usr/share/defaults/etc` (`/etc/xdg` → `/usr/share/xdg`), `/opt` → `/usr/lib/opt` (links and menu entries follow), `/bin`, `/lib`… → `/usr/…`. Deps are translated to moss's names (`binary(…)`, `soname(…)` work too).
-- **`.pkg`** (macOS): a real installer, the one you double-click (product archive: Distribution + PackageInfo + Bom + Payload). macOS only lets installers into /usr/local, so `usr/…` → `usr/local/…`, and a `Foo.app` goes to /Applications (its name and version come from its Info.plist). On a Mac gurt uses Apple's `pkgbuild`; anywhere else it writes the package itself. Linux programs inside one still won't run on a Mac: gurt warns when it sees them.
+- **`.pkg`** (macOS): a real installer, the one you double-click (product archive: Distribution + PackageInfo + Bom + Payload). macOS only lets installers into /usr/local, so `usr/…` → `usr/local/…`, and a `Foo.app` goes to /Applications (its name and version come from its Info.plist). gurt writes it itself, no Mac needed. Linux programs inside one still won't run on a Mac: gurt warns when it sees them.
 
 Making AppImages uses appimagetool, which gurt downloads for you. In the app it's **The Congurter™** (📥 Install a file tab): drop a package in the hopper, pick a format, smash the 🔘, and it drops into the **Download Zone™** as `<file>-converted.<ext>`. Hit ⬇️ retrieve to put it in your Downloads.
 
@@ -898,6 +905,7 @@ packages/<name>/      Main GURT, one folder per package
 dirt/<name>/          DIRT, the opt-in 18+ section
 sys/<name>/           the base system (sys/linux-gurt, sys/glibc…): pinned, signature-checked, kept current by tools/sys-bump.py
 site/                 the package-browser website (GitHub Pages)
+docs/                 the articles on gurtproject.org/docs (tools/gen-docs.py makes the pages)
 app/                  GURT's app (Rust + egui): gurt gui, the setup wizard, GURTd, .stone files (stone.rs)
   vendor/             AerynOS's stone + astr crates (MPL-2.0), for .stone packages
 tools/build-app.sh    builds the app for x86_64 + aarch64 (glibc 2.28, cargo-zigbuild) and Windows

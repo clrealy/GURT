@@ -72,6 +72,7 @@ if [[ -d repo/.git ]]; then git -C repo fetch -q --depth 1 origin main && git -C
 else git clone -q --depth 1 "$REPO" repo; fi
 cd repo
 python3 tools/gen-index.py >/dev/null
+python3 tools/gen-docs.py >/dev/null || true
 cp install.sh gurt deps.map vibes.map gh-only.map keys.map packs.map site/ 2>/dev/null || true
 rm -rf "$HOME_DIR/site.new" && cp -r site "$HOME_DIR/site.new"
 rm -rf "$HOME_DIR/site.old"; [[ -d $HOME_DIR/site ]] && mv "$HOME_DIR/site" "$HOME_DIR/site.old"
