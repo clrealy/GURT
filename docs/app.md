@@ -1,14 +1,12 @@
 title: The GURT app
 desc: Every source in one window: search, install, update, undo. In Windows 95 grey if you want.
-button: download | /#get
-row: Search, install and update everything in one window, with an update count, history, your app list and six skins.
-more: see the app
+button: download | /download/
 
 Everything `gurt` does in a terminal, in a window. Search every distro at once, click install, and see your updates in one place.
 
 ![GURT's app: Main GURT's list, with a button for every source on top](/assets/docs/app-gurt.png)
 
-It comes with the GURT Setup Wizard, so if you [installed GURT](/#get) that way it's in your app menu already. From a terminal, `gurt gui` opens it.
+It comes with the GURT Setup Wizard, so if you [installed GURT](/download/) that way it's in your app menu already. From a terminal, `gurt gui` opens it.
 
 ## What's in it
 

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build your setup · GURT</title>
+<meta name="description" content="Tick the Linux apps you want and copy one command that installs them all, on any distro. Share your setup with a link.">
+<link rel="canonical" href="https://gurtproject.org/setup/">
+<meta name="theme-color" content="#34363c">
+<meta property="og:type" content="website"><meta property="og:site_name" content="GURT"><meta property="og:url" content="https://gurtproject.org/setup/">
+<meta property="og:title" content="Build your setup · GURT"><meta property="og:description" content="Tick the Linux apps you want and copy one command that installs them all, on any distro. Share your setup with a link.">
+<meta property="og:image" content="https://gurtproject.org/assets/social-card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="the GURT logo: every Linux distro's apps, on every distro">
+<meta name="twitter:card" content="summary_large_image">
+<!--head-->
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=4"><link rel="icon" type="image/png" href="/assets/favicon.png?v=4">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=4">
+<script>document.documentElement.dataset.theme = "dark"; try { if (localStorage.getItem("gurt-theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}</script>
+<link rel="stylesheet" href="/assets/site.css?v=25ac052e">
+<!--/head-->
+</head>
+<body>
+<!--top-->
+<div class="top"><div class="in">
+  <a href="/" aria-label="GURT, home"><img class="lg" src="/assets/site-logo.svg" alt="gurt" width="105" height="50"></a>
+  <nav aria-label="Site"><a href="/">Home</a><a href="/download/">Download</a><a href="/packages/">Packages</a><a href="/setup/" aria-current="page">Build your setup</a><a href="/docs/">Docs</a><a href="https://github.com/clrealy/GURT">GitHub</a></nav>
+</div></div>
+<!--/top-->
+<main class="page">
+<div>
+  <section class="box" id="packbox" hidden><h2>packs</h2><div><p class="note" style="margin-bottom:7px">A bunch of apps for one thing. A click ticks them all.</p><div class="chips" id="bpacks"></div>
+    <div class="lottery"><span>Can't decide? Let fate pick one.</span> <button class="chip" id="lotto" type="button">spin the app lottery</button><div id="lottowin" hidden></div></div></div></section>
+  <section class="box" id="builder"><h1>build your setup</h1>
+    <p class="yours" id="setupnote" hidden style="margin-bottom:0"></p>
+    <div><p>Tick the apps you want and copy one command. It's the same command on every distro.</p>
+      <div class="s" style="margin-top:9px"><input id="bq" type="search" placeholder="find an app" autocomplete="off" aria-label="Find an app"></div>
+      <div class="chips" id="bcats" style="margin-top:8px"></div>
+      <div class="meta"><span id="bcount" role="status">loading…</span><label title="hide closed-source apps"><input type="checkbox" id="fossonly"> free software only</label></div></div>
+    <div id="bgroups" style="padding:0"></div>
+    <button class="more" id="bmore" type="button" hidden></button>
+  </section>
+</div>
+<div>
+  <section class="box cart nothing" id="cart"><h2><span>your setup</span><span id="cartn"></span></h2><div>
+    <p class="none" id="cartnone">Nothing picked yet. Tick some apps, and the command shows up here.</p>
+    <div id="cartfull" hidden>
+      <pre id="cartcmd" tabindex="0"></pre>
+      <div class="row2">
+        <button class="btn" id="cartcopy" type="button" data-copies>copy</button>
+        <a class="btn ghost" id="cartopen" title="have GURT? opens the GURT Setup Wizard with these apps picked (it asks before installing anything)">open in GURT</a>
+        <button class="btn ghost" id="cartlink" type="button" data-copies title="a link to this setup: whoever opens it gets these apps picked here">copy link</button>
+        <button class="btn ghost" id="cartsave" type="button" title="don't have GURT yet? save this, then import it in the setup wizard">save list</button>
+        <button class="btn ghost" id="cartclear" type="button">clear</button>
+      </div>
+      <div class="names" id="cartnames"></div>
+    </div>
+  </div></section>
+</div>
+</main>
+<!--foot-->
+<footer class="foot">
+  <img class="john" src="/assets/john.svg" alt="John, GURT's duck" width="36" height="40">
+  <p>GURT is MIT licensed and independent: it isn't part of any distro, or endorsed by one.</p>
+  <p><a href="https://github.com/clrealy/GURT">source code</a> · <a href="https://github.com/clrealy/GURT/issues">report a bug</a> · <a href="https://github.com/clrealy/GURT/blob/main/CHANGELOG.md">what's new</a> · <a href="https://github.com/clrealy/GURT/blob/main/CONTRIBUTING.md">submit a package</a></p>
+  <p><button id="themebtn" type="button">light mode</button> · <button id="sfxbtn" type="button">sounds: on</button> · <button id="musicbtn" type="button">music: off</button></p>
+</footer>
+<script src="/assets/site.js?v=5027e907"></script>
+<!--/foot-->
+<script src="/assets/apps.js?v=b359aeed"></script>
+<script src="/assets/setup.js?v=9e9730b2"></script>
+</body>
+</html>

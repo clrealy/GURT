@@ -249,7 +249,7 @@ Your **GitHub account is your GURT account**. There are no new passwords, and GU
 1. Repo → **Settings** → **General** → **Features**, then check **Discussions**
 2. **Discussions** tab → add a category called **Packages** (type: *Announcement*, so only giscus creates threads)
 3. Install the giscus app on this repo: <https://github.com/apps/giscus>
-4. On <https://giscus.app>, enter `clrealy/GURT` and pick the **Packages** category. Copy the `data-category-id` into `GISCUS.categoryId` in `site/index.html`
+4. On <https://giscus.app>, enter `clrealy/GURT` and pick the **Packages** category. Copy the `data-category-id` into `GISCUS.categoryId` in `site/assets/packages.js`
 
 ## Install 🧙
 
@@ -608,7 +608,7 @@ A link never installs anything by itself. GURT's app shows what it wants and whe
 
 - `gurt link firefox gimp` makes a link, `gurt link --setup gimp krita` a setup link, `gurt link --mine` a setup link with every app you installed on purpose, `gurt link --pack gaming` a pack's.
 - `gurt open gpm://…` does the same in a terminal (it asks too).
-- On the website, "Build your setup" has **copy setup link** (`gurtproject.org/#setup=apps=…`: whoever opens it gets your apps picked, with an "open in GURT" button) and **open in GURT**, and every app's page has an **open in GURT** button.
+- On the website, "Build your setup" has **copy setup link** (`gurtproject.org/setup/#setup=apps=…`: whoever opens it gets your apps picked, with an "open in GURT" button) and **open in GURT**, and every app's page has an **open in GURT** button.
 - Linux and the BSDs: GURT's desktop entry handles `gpm://` (`x-scheme-handler/gpm`). Windows: install.ps1 registers it for you (no admin).
 
 ## Aliases + hidden packages
@@ -904,7 +904,7 @@ packages/<name>/      Main GURT, one folder per package
   .gurtinfo           generated metadata (so search/info never run recipe code)
 dirt/<name>/          DIRT, the opt-in 18+ section
 sys/<name>/           the base system (sys/linux-gurt, sys/glibc…): pinned, signature-checked, kept current by tools/sys-bump.py
-site/                 the package-browser website (GitHub Pages)
+site/                 gurtproject.org (GitHub Pages): front page, download/, packages/, setup/
 docs/                 the articles on gurtproject.org/docs (tools/gen-docs.py makes the pages)
 app/                  GURT's app (Rust + egui): gurt gui, the setup wizard, GURTd, .stone files (stone.rs)
   vendor/             AerynOS's stone + astr crates (MPL-2.0), for .stone packages

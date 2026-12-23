@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://gurtproject.org/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>
+  <url><loc>https://gurtproject.org/download/</loc><changefreq>weekly</changefreq></url>
+  <url><loc>https://gurtproject.org/packages/</loc><changefreq>daily</changefreq></url>
+  <url><loc>https://gurtproject.org/setup/</loc><changefreq>weekly</changefreq></url>
   <url><loc>https://gurtproject.org/docs/</loc><changefreq>monthly</changefreq></url>
   <url><loc>https://gurtproject.org/docs/main-gurt/</loc><changefreq>monthly</changefreq></url>
   <url><loc>https://gurtproject.org/docs/sources/</loc><changefreq>monthly</changefreq></url>

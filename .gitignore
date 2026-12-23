@@ -1,5 +1,6 @@
 site/packages.json
 site/dirt.json
+site/recent.json
 site/docs/
 dist/
 __pycache__/

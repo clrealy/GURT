@@ -1,8 +1,6 @@
 title: Pond
 desc: A folder with a little Linux in it, so an app from another distro gets that distro's own libraries and still uses your files, screen and GPU.
-button: get GURT | /#get
-row: A Fedora app on NixOS, an Arch app on Debian: each distro's apps get that distro's own libraries in a Pond, a folder of its Linux, and use your files, screen, sound and GPU like any other app. Not a VM.
-more: how a Pond works
+button: get GURT | /download/
 
 Most apps from another distro run fine on yours: [gurt matches up the libraries](/docs/sources/#how-a-fedora-app-works-on-debian) and that's that. Some don't. Maybe your C library is older than the one the app was built with, or two apps want different versions of the same thing, or you're on NixOS, where other distros' programs don't start at all.
 

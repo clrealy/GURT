@@ -1,8 +1,6 @@
 title: Oops buttons
 desc: Undo the last thing, go back a version, stop an app from updating, and take your apps to a new computer.
-button: get GURT | /#get
-row: Undo, roll back an update, hold a version, see your history, and take your whole app list to a new PC.
-more: undo and rollback
+button: get GURT | /download/
 
 Installed the wrong thing? Update broke your favorite app? These are the commands for that.
 
