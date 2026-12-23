@@ -2199,7 +2199,7 @@ real_put() { # package-file name reason → your package manager installs it (an
               if $dep; then asroot dnf -y mark dependency "$n" || asroot dnf -y mark remove "$n"; else asroot dnf -y mark user "$n" || asroot dnf -y mark install "$n"; fi || true
             fi ;;
     pacman) asroot pacman -U --noconfirm --overwrite '*' "$($dep && echo --asdeps || echo --asexplicit)" "$f" || return 1 ;;
-    apk)    asroot apk add --allow-untrusted "$f" || return 1 ;;
+    apk)    asroot apk add --no-network --allow-untrusted "$f" || return 1 ;;   # (all it needs is here already)
     xbps)   local a=(); $dep && a=(-A); asroot xbps-rindex -a "$f" && asroot xbps-install -y -f "${a[@]}" --repository="${f%/*}" "$n" || return 1 ;;
   esac
 }
@@ -2230,7 +2230,7 @@ real_remove() { # name → your package manager removes it (it says no when some
     apt)    $FORCE && f=(--force-depends); asroot dpkg "${f[@]}" -P "$1" ;;
     dnf|yum|zypper) $FORCE && f=(--nodeps); asroot rpm -e "${f[@]}" "$1" ;;
     pacman) $FORCE && f=(-dd); asroot pacman -R --noconfirm "${f[@]}" "$1" ;;
-    apk)    asroot apk del "$1" ;;
+    apk)    asroot apk --no-network del "$1" ;;
     xbps)   $FORCE && f=(-F); asroot xbps-remove -y "${f[@]}" "$1" ;;
   esac >/dev/null
 }
@@ -5576,19 +5576,26 @@ elif fmt == "rpm":   # RPM v4: lead + signature header + main header + gzip'd cp
     paypath = out + ".payload"; payfile = Tally(open(paypath, "wb"))
     cpio, ino, cpiolen = gzip.GzipFile("", "wb", level, payfile, mtime=0), 0, 0
     names, dirs, sizes, modes, mtimes, digests, links = [], [], [], [], [], [], []
-    def cp(name, mode, mtime, data, ino):
-        h = b"070701" + b"".join(b"%08X" % x for x in (ino, mode, 0, 0, 1, mtime, len(data), 0, 0, 0, 0, len(name) + 1, 0))
-        out = h + name.encode() + b"\0"; out += b"\0" * (-len(out) % 4); out += data; out += b"\0" * (-len(out) % 4)
-        return out
+    def cp(name, mode, mtime, size, ino, chunks):   # one file into the cpio, a piece at a time
+        global cpiolen
+        h = b"070701" + b"".join(b"%08X" % x for x in (ino, mode, 0, 0, 1, mtime, size, 0, 0, 0, 0, len(name.encode()) + 1, 0))
+        out = h + name.encode() + b"\0"; out += b"\0" * (-len(out) % 4); cpio.write(out); got = 0
+        for c in chunks: cpio.write(c); got += len(c)
+        if got != size: sys.exit("==> nah: %s changed while it was packed" % name)
+        cpio.write(b"\0" * (-size % 4)); cpiolen += len(out) + size + (-size % 4)
+    def pieces(full, h):
+        with open(full, "rb") as f:
+            for c in iter(lambda: f.read(1 << 20), b""): h.update(c); yield c
     for rel, full in ents:
         ino += 1; st = os.lstat(full); path = "/" + rel
-        if os.path.islink(full): data = os.readlink(full).encode(); links.append(os.readlink(full)); digests.append("")
-        else: data = open(full, "rb").read(); links.append(""); digests.append(hashlib.sha256(data).hexdigest())
-        c = cp("." + path, st.st_mode, int(st.st_mtime), data, ino); cpiolen += len(c); cpio.write(c)
+        if os.path.islink(full):
+            to = os.readlink(full).encode(); size1 = len(to); cp("." + path, st.st_mode, int(st.st_mtime), size1, ino, [to]); links.append(os.readlink(full)); digests.append("")
+        else:
+            h1 = hashlib.sha256(); size1 = st.st_size; cp("." + path, st.st_mode, int(st.st_mtime), size1, ino, pieces(full, h1)); links.append(""); digests.append(h1.hexdigest())
         d, b = path.rsplit("/", 1); d += "/"
         if d not in dirs: dirs.append(d)
-        names.append((dirs.index(d), b)); sizes.append(len(data)); modes.append(st.st_mode & 0xffff); mtimes.append(int(st.st_mtime))
-    c = cp("TRAILER!!!", 0, 0, b"", 0); cpiolen += len(c); cpio.write(c); cpio.close(); payfile.f.close()
+        names.append((dirs.index(d), b)); sizes.append(size1); modes.append(st.st_mode & 0xffff); mtimes.append(int(st.st_mtime))
+    cp("TRAILER!!!", 0, 0, 0, 0, []); cpio.close(); payfile.f.close()
     n = len(ents); full_ver = up + "-" + rel_
     reqn = ["rpmlib(CompressedFileNames)", "rpmlib(FileDigests)", "rpmlib(PayloadFilesHavePrefix)"]
     reqf = [0x100000a] * 3; reqv = ["3.0.4-1", "4.6.0-1", "4.0-1"]
