@@ -54,6 +54,26 @@ gurt key export   # the public half, for other computers
 
 Back up the folder it's in. The key has no password, so anyone who can read your files can sign with it.
 
+## Every app a real package
+
+You can also have gurt do this for everything it installs, without converting anything yourself:
+
+```term
+$ gurt real on
+==> real packages on: what gurt installs is a real apt package now: apt lists it, and removing it with apt or gurt is the same thing
+
+$ gurt install pip/pyfiglet
+==> installing pip/pyfiglet 1.0.4-1
+  -> it's a real apt package: pyfiglet 1.0.4-1
+==> pip/pyfiglet installed
+```
+
+From then on your package manager knows about it. `apt list --installed` shows it, and `sudo apt remove pyfiglet` takes it off, with gurt forgetting it too. It works with apt, dnf, zypper, pacman, apk and xbps.
+
+- If your distro already has a package with that name, gurt's is called `gurt-<name>`, so the two never get mixed up.
+- What you installed before turns real with its next update. `gurt real all` does them all now.
+- `gurt real` lists them, and `gurt real off` goes back to gurt unpacking new apps itself.
+
 ## Make your own repo
 
 Put your packages in a folder and gurt turns it into a repo that apt, dnf and pacman can use:

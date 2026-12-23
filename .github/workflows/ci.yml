@@ -16,7 +16,7 @@ jobs:
           # not the runner's 0.9: its dataflow pass can't be turned off, needs 13GB+ on gurt and takes the runner down
           pipx install -q shellcheck-py==0.11.0.1
           export PATH="$(pipx environment --value PIPX_BIN_DIR):$PATH"; shellcheck --version | sed -n 2p
-          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/bell-fresh.sh tools/sys-needs.sh
+          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/real-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/bell-fresh.sh tools/sys-needs.sh
       - name: BSD, pretend FreeBSD + OpenBSD (Linux packages go into /compat/linux, refused where there's no Linux layer)
         run: tools/bsd-selftest.sh "$PWD/gurt"
       - name: gpm links, good ones parse and odd ones are refused (nothing gets installed)
@@ -306,6 +306,9 @@ jobs:
           "$g" repo publish /tmp/cv/repo cvrepo
           if command -v apt-get >/dev/null; then "$g" -y repo add cvrepo apt file:///tmp/cv/repo stable main --key /tmp/cv/repo/gurt-key.asc && "$g" search cvrepo/gurt-cvtest; fi
           "$g" -y convert gurt-cvtest-1.0.tar.gz gurt && gpgv --keyring /tmp/cv/k.gpg ./gurt-cvtest-*.gurt.asc ./gurt-cvtest-*.gurt
+      - name: gurt real (what gurt installs is a real package of this distro's own package manager)
+        shell: bash
+        run: GURT_REAL_TEST=1 tools/real-selftest.sh "$PWD/gurt"
       - name: build changed packages
         shell: bash
         run: |
@@ -389,6 +392,22 @@ jobs:
           ./gurt -y remove npm/cowsay
           ./gurt search cargo/ripgrep > /tmp/s.txt; head -n 2 /tmp/s.txt
           [ ! -e /usr/local/lib/gurt-pip/cowsay ] && [ ! -e /usr/local/lib/gurt-npm/cowsay ]
+      - name: gurt real (a pip and a Void app as real .debs, as a normal user, apt takes one out)
+        run: |
+          set -euo pipefail
+          ./gurt real on
+          ./gurt -y install pip/pyfiglet
+          pyfiglet hi
+          dpkg -s pyfiglet
+          sudo apt-get check
+          sudo apt-get remove -y pyfiglet
+          ./gurt list > /tmp/l.txt; if grep pyfiglet /tmp/l.txt; then echo "::error::apt removed it and gurt still lists it"; exit 1; fi
+          [ ! -e /usr/local/lib/gurt-pip/pyfiglet ] && [ -d /usr/local/bin ]
+          ./gurt -y install xbps/figlet   # Ubuntu has a figlet, so this one's gurt-figlet
+          figlet gurt; dpkg -s gurt-figlet
+          ./gurt -y remove xbps/figlet
+          if dpkg -s gurt-figlet; then echo "::error::gurt removed it and dpkg still has it"; exit 1; fi
+          ./gurt real off
       - name: Hotwyr (apt can't find yay → gurt offers aur/yay; a missing command too)
         run: |
           set -uo pipefail
@@ -423,6 +442,7 @@ jobs:
           ./gurt -y install apt/cowsay
           /usr/games/cowsay hi
           ./gurt -y remove apt/cowsay
+          GURT_REAL_TEST=1 tools/real-selftest.sh "$PWD/gurt"
 
   # the BSDs for real: FreeBSD (pkg + its Linux layer), OpenBSD (pkg_add), NetBSD (pkgin), each in a VM
   bsd:   # (by hand on a branch too)

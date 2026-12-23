@@ -340,6 +340,24 @@ Then `sudo nixos-rebuild switch`, and GURT is in your app menu. The module puts 
 - **GURT's app** gets nixpkgs' loader and window libraries patched into a copy of it, once per version (patchelf, like nixpkgs' autoPatchelf), so `gurt gui` opens on NixOS too. No `paplay` / `pw-cat` / `aplay` on your PATH (a stock NixOS has none)? gurt gets the one that fits your sound server from nixpkgs, just for the app, so its sounds and music play.
 - gurt and what it installs outside nixpkgs live in `/opt/gurt` (not `/usr/local`: appimage-run gives apps a `/usr` of their own, which would hide it). install.sh adds it to your PATH and app menu (a marked block in `/etc/profile.local`, plus environment.d; the flake's module does it the NixOS way instead). No git yet? `nix-shell -p git curl --run 'sh install.sh'`.
 
+### Real packages 📦: apt, dnf and pacman know what gurt installed
+
+```sh
+gurt real on
+gurt install aur/yay          # on Ubuntu: a real .deb called yay
+apt list --installed | grep yay
+sudo apt remove yay           # same as gurt remove yay, gurt forgets it too
+```
+
+Normally gurt unpacks apps itself and keeps its own list. With this on, it turns each one into a package for **your** package manager (.deb, .rpm, .pkg.tar, .apk or .xbps, same files) and lets that install it. It's off until you turn it on.
+
+- **Works with:** apt, dnf / yum, zypper, pacman, apk and xbps.
+- **Dependencies are real:** the libraries it uses from your distro are listed in the package, so `apt autoremove` won't take them from under it. gurt only lists ones that are installed, so there's nothing for apt to trip over.
+- **Your distro's names stay your distro's:** when it has a package called the same (or it's only a library another app pulled in), gurt's is called `gurt-<name>`. If your distro starts shipping the app later, its package takes over and gurt lets go of it.
+- **What you already have** turns real with its next update, or all at once with `gurt real all`. `gurt real` lists them, `gurt real off` goes back for new installs.
+- gurt still never overwrites your distro's files, and refuses its core packages. If the package manager doesn't take a package, gurt installs the app itself like before.
+- **Not part of it:** Flatpaks, snaps, Homebrew, Nix and boxes (they have their own package managers), and apps in a Pond.
+
 ### Standalone 🧱: gurt without your package manager
 
 ```sh
