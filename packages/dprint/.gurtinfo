@@ -1,5 +1,5 @@
 pkgname = dprint
-pkgver = 0.59.0
+pkgver = 0.67.2
 pkgrel = 1
 pkgdesc = Pluggable, super fast code formatter
 url = https://github.com/dprint/dprint
@@ -8,4 +8,4 @@ maintainer = clrealy
 category = dev
 arch = x86_64
 arch = aarch64
-source = https://github.com/dprint/dprint/releases/download/0.59.0/dprint-x86_64-unknown-linux-musl.zip
+source = https://github.com/dprint/dprint/releases/download/0.67.2/dprint-x86_64-unknown-linux-musl.zip

@@ -1,6 +1,6 @@
 # File server with uploads, search and a web UI
 pkgname=dufs
-pkgver=0.46.0
+pkgver=0.48.0
 pkgrel=1
 pkgdesc="File server with uploads, search and a web UI"
 url="https://github.com/sigoden/dufs"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/sigoden/dufs/releases/download/${_tag}/dufs-${_tag}-x86_64-unknown-linux-musl.tar.gz")
 source_aarch64=("https://github.com/sigoden/dufs/releases/download/${_tag}/dufs-${_tag}-aarch64-unknown-linux-musl.tar.gz")
-sha256sums_x86_64=(817769f726613194bcff9d0e3e481eaccc86ac11208857614f36a8c02f410977)
-sha256sums_aarch64=(1472123ae3aa07e49404d16b20305c2dec90c59883ebda9308717f7205e6511b)
+sha256sums_x86_64=('a767f6fe118d61e73cffdf32108d9a9688d4f3286ed215c4e32ed4ceb71b20be')
+sha256sums_aarch64=('582e522d84c0570b4f61b5eeeab6cbc85cedc08929c8209329db0bfc39aa59c8')
 
 package() {
   local f

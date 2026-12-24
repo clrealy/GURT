@@ -1,6 +1,6 @@
 # Task runner that's simpler than make (run task)
 pkgname=go-task
-pkgver=3.54.0
+pkgver=3.55.0
 pkgrel=1
 pkgdesc="Task runner that's simpler than make (run task)"
 url="https://github.com/go-task/task"
@@ -13,8 +13,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/go-task/task/releases/download/${_tag}/task_linux_amd64.tar.gz")
 source_aarch64=("https://github.com/go-task/task/releases/download/${_tag}/task_linux_arm64.tar.gz")
-sha256sums_x86_64=(680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb)
-sha256sums_aarch64=(d7189d439d4a6058e39e1b2acd7c8b27acd4856691b408f23b242e4294e1df5b)
+sha256sums_x86_64=('82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03')
+sha256sums_aarch64=('6dadcfe592c04b1ac4cbb3175cf4388a61e01359ce699164a2ddf441a50d36db')
 
 package() {
   local f

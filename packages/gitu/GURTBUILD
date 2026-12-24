@@ -1,6 +1,6 @@
 # Git client for the terminal, inspired by Magit
 pkgname=gitu
-pkgver=0.43.0
+pkgver=0.44.0
 pkgrel=1
 pkgdesc="Git client for the terminal, inspired by Magit"
 url="https://github.com/altsem/gitu"
@@ -11,7 +11,7 @@ arch=(x86_64)
 _tag=v$pkgver
 # official prebuilt release binary
 source=("https://github.com/altsem/gitu/releases/download/${_tag}/gitu-${_tag}-x86_64-unknown-linux-musl.zip")
-sha256sums=(c721ffa539f5c91d4bb8ed1a5475d36d7a15549fd2f09daf9318df2ba2b6e368)
+sha256sums=('5ad0233a230905112a2dab018fc85de08794f3c716a1079ad2b1ff08913abd64')
 
 package() {
   local f

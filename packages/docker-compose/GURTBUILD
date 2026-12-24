@@ -1,6 +1,6 @@
 # Define and run multi-container Docker apps
 pkgname=docker-compose
-pkgver=5.6.0
+pkgver=5.8.1
 pkgrel=1
 pkgdesc="Define and run multi-container Docker apps"
 url="https://github.com/docker/compose"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("docker-compose::https://github.com/docker/compose/releases/download/${_tag}/docker-compose-linux-x86_64")
 source_aarch64=("docker-compose::https://github.com/docker/compose/releases/download/${_tag}/docker-compose-linux-aarch64")
-sha256sums_x86_64=(40343e21ca777173e69cff5dbafeb37c6f81f3b0d57d9e597f036e95eb63e76a)
-sha256sums_aarch64=(733ec76717ceb59052a9609b9dadfb523b2df8eab57a54212872d10a58078ea2)
+sha256sums_x86_64=('cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359')
+sha256sums_aarch64=('e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce')
 
 package() {
   install -Dm755 docker-compose "$pkgdir$prefix/bin/docker-compose"
