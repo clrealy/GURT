@@ -69,7 +69,7 @@ if [[ -n $BSD ]]; then
 fi
 shopt -s nullglob
 
-GURT_VERSION="1.6.0"
+GURT_VERSION="1.7.0"
 
 # ───────────────────────── config ─────────────────────────
 # load order: /etc/gurt.conf  →  ~/.config/gurt/gurt.conf  →  env vars win
@@ -230,8 +230,37 @@ root_tool() { # → sudo | doas | (nothing)
   if command -v sudo >/dev/null; then echo sudo; elif command -v doas >/dev/null; then echo doas
   elif $ICONTD && command -v pkexec >/dev/null; then echo pkexec; fi   # icontd: polkit asks
 }
+# zypper gives up right away when another program holds its lock, and on a desktop that's usually PackageKit, the software
+# center's helper, sitting there doing nothing. so before every zypper: ask PackageKit to leave, wait for anything else
+ZYPP_LOCK=${GURT_ZYPP_LOCK:-/run/zypp.pid}
+zypp_holder() { # → "<pid> <name>" of who has zypper's lock (nothing: it's free)
+  local pid; pid=$(tr -cd 0-9 < "$ZYPP_LOCK" 2>/dev/null) || return 0
+  [[ -n $pid && -d /proc/$pid ]] && echo "$pid $(cat "/proc/$pid/comm" 2>/dev/null || echo "another program")"
+  return 0
+}
+zypp_free() {
+  local who i=0 max=${GURT_ZYPP_WAIT:-300} said=""
+  while who=$(zypp_holder); [[ -n $who ]]; do
+    if [[ $who == *' packagekit'* ]] && (( i % 10 == 0 )); then
+      (( i )) || warn "your software center (PackageKit) has zypper locked, asking it to let go"
+      busctl --system call org.freedesktop.PackageKit /org/freedesktop/PackageKit org.freedesktop.PackageKit SuggestDaemonQuit >/dev/null 2>&1 || true
+      if (( i >= 10 )) || ! command -v busctl >/dev/null; then asroot systemctl stop packagekit.service >/dev/null 2>&1 || true; fi
+    elif [[ -z $said && $who != *' packagekit'* ]]; then
+      said=1; warn "zypper is busy: ${who#* } (process ${who%% *}) has it locked. waiting for it…"
+    fi
+    (( i >= max )) && { warn "${who#* } (process ${who%% *}) still has zypper locked. close it (YaST, the software center, another zypper), then try again"; return 0; }
+    sleep 1; i=$(( i + 1 ))
+  done
+}
 asroot() {
   $PACMAN_FN && [[ ${1:-} == pacman ]] && set -- "$PACMAN_BIN" "${@:2}"
+  if [[ ${1:-} == zypper && -z $R ]]; then   # 100-103, 106, 107: it did it, and has something to add (a repo it skipped, a reboot…)
+    local rc=0; zypp_free; root_run "$@" || rc=$?
+    case $rc in 100|101|102|103|106|107) rc=0 ;; esac; return "$rc"
+  fi
+  root_run "$@"
+}
+root_run() {
   bsd_fullpath "$@"; set -- "${BSD_CMD[@]}"
   if (( EUID == 0 )) || { [[ -n $R ]] && [[ -w $R ]]; } || { $CROS_NATIVE && [[ -z $R && -w /usr/local ]]; }; then "$@"; return; fi
   case $(root_tool) in
@@ -1452,7 +1481,6 @@ alias_lookup()  {
   [[ -n $f ]] || return 1
   f=${f%/.gurtinfo}; echo "${f##*/}"
 }
-is_hidden()     { grep -qx 'hidden = true' "$(repo_info "$1")" 2>/dev/null; }
 repo_ver()      { local f; f=$(repo_info "$1"); echo "$(info_get "$f" pkgver)-$(info_get "$f" pkgrel)"; }
 # is $2 newer than $1?
 vnewer() { # a b → is b newer than a? an epoch (Debian's / Fedora's 1:…) outranks everything after it
@@ -2766,7 +2794,7 @@ native_install() { # recipe-name native-pkg reason → 0 when your distro instal
 pm_remove() { # name → your package manager removes it
   case $PM in
     bell)    is_installed "bell:$1" && remove_pkg "bell:$1" ;;
-    apt)     asroot apt-get remove -y "$1" ;;
+    apt)     asroot apt-get remove -y "$1" -o DPkg::Lock::Timeout=300 ;;
     dnf)     asroot dnf remove -y "$1" ;;
     yum)     asroot yum remove -y "$1" ;;
     pacman)  asroot pacman -Rns --noconfirm "$1" ;;
@@ -3184,8 +3212,8 @@ verify_source_sigs() {
   rm -rf "$w"
 }
 
-lonely() { # girlfriend | touching-grass | distro-hopping (nothing gets installed or removed, sorry)
-  local n=$1
+lonely() { # girl(friend) | touching-grass | distro-hopping (nothing gets installed or removed, sorry)
+  local n=$1; [[ $n == girl ]] && n=girlfriend
   if [[ $n == distro-hopping ]]; then msg "distro-hopping is already installed and up to date 👍 (it never stops updating)"; return 0; fi
   msg "resolving dependencies for $n"
   [[ $n == touching-grass ]] || msg2 "$n needs touching-grass 🌱"
@@ -3202,7 +3230,7 @@ install_any() { # spec reason
     printf '%s  Linus Torvalds is here. He sees you.%s\n\n' "$B" "$R0" >&2
     exit 1
   fi
-  case $src/$name in gurt/girlfriend|gurt/touching-grass|gurt/distro-hopping) is_gurt_pkg "$name" || { lonely "$name"; return; } ;; esac
+  case $src/$name in gurt/girl|gurt/girlfriend|gurt/touching-grass|gurt/distro-hopping) is_gurt_pkg "$name" || { lonely "$name"; return; } ;; esac
   if $BOX || [[ $src == box-* ]]; then
     src=${src#box-}
     case $src in apt|dnf|zypper|pacman|xbps) box_install "$src" "$name" "$reason"; return ;;
@@ -4975,9 +5003,9 @@ pkgfile_install() { # file-or-url reason
   # your distro's own kind of package? let your package manager do it (it knows the file best)
   local native=""
   case $fam:$PM in
-    apt:apt) native="apt-get install -y" ;;
+    apt:apt) native=apt_local ;;
     dnf:dnf|dnf:yum) native="$PM install -y" ;;
-    dnf:zypper) native="zypper --non-interactive install --allow-unsigned-rpm" ;;
+    dnf:zypper) native="zypper --non-interactive --no-gpg-checks install --oldpackage" ;;
     pacman:pacman) native="pacman -U --noconfirm" ;;
     apk:apk) native="apk add --allow-untrusted" ;;
     eopkg:eopkg) native="eopkg install -y" ;;
@@ -4991,7 +5019,7 @@ pkgfile_install() { # file-or-url reason
     msg "${f##*/} is a native package for your distro — handing it to $PM 👍"
     ask "install $name $ver with $PM?" || die "aborted, no cap"
     # shellcheck disable=SC2086
-    asroot $native "$f" || die "$PM couldn't install ${f##*/}"
+    if [[ $native == apt_local ]]; then apt_local "$(readlink -f "$f")"; else asroot $native "$f"; fi || die "$PM couldn't install ${f##*/}"
     msg "$name installed from ${f##*/} ✅"; return 0
   fi
 
@@ -8264,10 +8292,10 @@ key_unlocked() { is_dev || { [[ -f $KEYS_FILE ]] && grep -q "^$1 " "$KEYS_FILE";
 key_what() { # unlock → how it reads
   case $1 in
     app:*) echo "the secret app ${1#app:} (gurt install ${1#app:})" ;;
-    skin:gold) echo "the Golden Duck skin + its coin sounds (in GURT's app: look → skin)" ;;
-    skin:*) echo "the ${1#skin:} skin (in GURT's app: look → skin)" ;;
-    track:shanty) echo "the shanty music track 🏴‍☠️ (in GURT's app: look → music)" ;;
-    track:*) echo "the ${1#track:} music track (in GURT's app: look → music)" ;;
+    skin:gold) echo "the Golden Duck skin + its coin sounds (in GURT's app: settings → look)" ;;
+    skin:*) echo "the ${1#skin:} skin (in GURT's app: settings → look)" ;;
+    track:shanty) echo "the shanty music track 🏴‍☠️ (in GURT's app: settings → sound)" ;;
+    track:*) echo "the ${1#track:} music track (in GURT's app: settings → sound)" ;;
     ach:*) local t; t=$(grep "^${1#ach:}|" <<<"$ACH_LIST$ACH_SECRET" | cut -d'|' -f2); echo "the achievement ${t:-${1#ach:}}" ;;
     *) echo "$1" ;;
   esac
@@ -8729,7 +8757,7 @@ cmd_setup() {
   printf '\n%s[2/4] app sources%s\n' "$B" "$R0"
   msg2 "your distro's repos ($PM) and Main GURT always work. Flathub came with the utilities."
   if ! $NOCONFIRM && ask "download the package lists for other distros' repos (apt dnf zypper pacman apk xbps eopkg gentoo), so searching them is instant?"; then
-    for p in apt dnf zypper pacman apk xbps eopkg gentoo; do ( sync_source "$p" ) || warn "$p didn't sync (no internet?), skipped"; done
+    for p in apt dnf zypper pacman apk xbps eopkg gentoo; do ( sync_source "$p" ) || warn "$p didn't sync (why: right above), skipped"; done
   fi
   printf '\n%s[3/4] starter apps%s\n' "$B" "$R0"
   for p in $SETUP_PICKS; do
@@ -9197,8 +9225,9 @@ gui_fetch() { # download (or build) gurt-app into gurt's cache → its path
   # the BSDs: the release's app is a Linux program, so it gets built right here (Rust: pkg install rust / pkg_add rust / pkgin install rust)
   if [[ -n $BSD ]] && ! command -v cargo >/dev/null; then rm -rf "$tmp"; die "GURT's app gets built from source on $BSD_NAME, and that needs Rust: $(bsd_install_hint rust)"; fi
   [[ -n $BSD ]] || for tag in "download/v$GURT_VERSION" "latest/download"; do
-    curl -fsSL -o "$tmp/app" "$GURT_APP_URL/$tag/gurt-app-$a" 2>/dev/null && curl -fsSL -o "$tmp/sums" "$GURT_APP_URL/$tag/SHA256SUMS" 2>/dev/null || continue
-    want=$(awk -v f="gurt-app-$a" '$2 == f || $2 == "*" f { print $1 }' "$tmp/sums")
+    { fetch_quiet "$GURT_APP_URL/$tag/gurt-app-$a" "$tmp/app" && fetch_quiet "$GURT_APP_URL/$tag/SHA256SUMS" "$tmp/sums"; } 2>"$tmp/err" ||
+      { msg2 "${tag%/*} ${tag##*/}: $(grep -v '^$' "$tmp/err" | tail -n1)" >&2; continue; }
+    want=$(sed -nE "s/^([0-9a-f]{64}) [ *]gurt-app-$a\$/\1/p" "$tmp/sums")
     got=$(sha256sum "$tmp/app" | cut -d' ' -f1)
     if [[ -n $want && $want == "$got" ]]; then
       chmod 755 "$tmp/app"; mv -f "$tmp/app" "$out"; rm -rf "$tmp"; echo "$out"; return 0
@@ -9219,7 +9248,7 @@ gui_app() { # → gurt-app, downloading it the first time if it has to
   local b
   if b=$(gui_bin); then echo "$b"; return 0; fi
   msg "getting GURT's app for your PC 🖥️"
-  b=$(gui_fetch) || die "couldn't get GURT's app (no internet?). gurt works in a terminal too: gurt help · gurt setup"
+  b=$(gui_fetch) || die "couldn't get GURT's app (why: right above). gurt works in a terminal too: gurt help · gurt setup"
   if $NIXOS; then nixos_app "$b" || die "GURT's app couldn't be set up for NixOS (scroll up). gurt works in a terminal too: gurt help"; else echo "$b"; fi
 }
 # the libraries a window needs (desktops have them; Crostini, WSL and minimal installs might not)
@@ -10299,12 +10328,20 @@ own_pkg_ext() { # → the GURTSetupWizard file ending your package manager takes
     *) return 1 ;;
   esac
 }
+apt_local() { # .deb [apt-get options] — from a folder apt's download user can read (else: "Download is performed unsandboxed as root…")
+  local f=$1 d rc=0; shift
+  if d=$(mktemp -d /var/tmp/gurt-deb.XXXXXX 2>/dev/null) && chmod 755 "$d" && cp -- "$f" "$d/" && chmod 644 "$d/${f##*/}"; then f="$d/${f##*/}"; fi
+  asroot apt-get install -y "$@" "$f" -o DPkg::Lock::Timeout=300 || rc=$?
+  [[ -z $d ]] || rm -rf "$d"
+  return "$rc"
+}
 own_pkg_install() { # file — install a GURTSetupWizard package with your package manager (an older one too: it swaps)
   local f; f=$(readlink -f "$1")
   case $PM in
-    apt)     asroot apt-get install -y --allow-downgrades "$f" ;;
+    apt)     apt_local "$f" --allow-downgrades ;;
     dnf|yum) asroot "$PM" install -y "$f" || asroot "$PM" downgrade -y "$f" || asroot rpm -U --oldpackage "$f" ;;
-    zypper)  asroot zypper --non-interactive install --oldpackage --allow-unsigned-rpm "$f" ;;
+    # (GURT's key isn't one zypper knows, and it stops at that even with --allow-unsigned-rpm: signed by a stranger ≠ unsigned)
+    zypper)  asroot zypper --non-interactive --no-gpg-checks install --oldpackage "$f" ;;
     pacman)  asroot pacman -U --noconfirm "$f" ;;
     apk)     asroot apk add --allow-untrusted "$f" ;;
     xbps)    asroot xbps-rindex -a "$f" >/dev/null && asroot xbps-install -y -f --repository="${f%/*}" gurt ;;
@@ -11206,7 +11243,8 @@ main() {
     __aeryn-env)       $AERYN || die "this isn't AerynOS"; aeryn_env ;;
     __nixos-env)       $NIXOS || die "this isn't NixOS"; nixos_env ;;
     __app-path)        gui_app ;;   # the gurt-app gurt gui runs (NixOS: the patched copy)
-    __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)"; echo "bsd=${BSD_ID:-no}"; echo "nixos=$($NIXOS && echo yes || echo no)" ;;
+    __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)"; echo "bsd=${BSD_ID:-no}"; echo "nixos=$($NIXOS && echo yes || echo no)"
+                       echo "native=$( [[ $(cat "$NATIVE_CONF" 2>/dev/null) == off ]] && echo off || echo on)"; echo "real=$(if ! real_pm || $STANDALONE; then echo no; elif real_on; then echo on; else echo off; fi)" ;;
     gui)               cmd_gui "$@" ;;
     completions)       completion_script "${1:?usage: gurt completions bash|zsh|fish}" ;;
     outsource|os|clone) (( $# )) || die "outsource what tho — gurt outsource https://github.com/user/repo (or a file: gurt outsource ./app.deb)"

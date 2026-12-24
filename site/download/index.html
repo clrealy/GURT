@@ -16,13 +16,13 @@
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg?v=4"><link rel="icon" type="image/png" href="/assets/favicon.png?v=4">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=4">
 <script>document.documentElement.dataset.theme = "dark"; try { if (localStorage.getItem("gurt-theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}</script>
-<link rel="stylesheet" href="/assets/site.css?v=25ac052e">
+<link rel="stylesheet" href="/assets/site.css?v=ac1990e6">
 <!--/head-->
 </head>
 <body>
 <!--top-->
 <div class="top"><div class="in">
-  <a href="/" aria-label="GURT, home"><img class="lg" src="/assets/site-logo.svg" alt="gurt" width="105" height="50"></a>
+  <a href="/" aria-label="GURT, home"><img class="lg" src="/assets/gurt-logo.svg" alt="gurt" width="105" height="50"></a>
   <nav aria-label="Site"><a href="/">Home</a><a href="/download/" aria-current="page">Download</a><a href="/packages/">Packages</a><a href="/setup/">Build your setup</a><a href="/docs/">Docs</a><a href="https://github.com/clrealy/GURT">GitHub</a></nav>
 </div></div>
 <!--/top-->
@@ -32,7 +32,8 @@
     <div><p>Pick your distro's file and open it like any other package. It installs GURT and its app, then the GURT Setup Wizard helps you choose sources and first apps. New versions come with your system's updates.</p></div>
     <div class="t line"><table class="rows dl">
       <tr><td>Debian, Ubuntu, Mint</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.deb"><span class="w">GURTSetupWizard</span>.deb</a></td></tr>
-      <tr><td>Fedora, openSUSE, RHEL</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.rpm"><span class="w">GURTSetupWizard</span>.rpm</a></td></tr>
+      <tr><td>Fedora, RHEL</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.rpm"><span class="w">GURTSetupWizard</span>.rpm</a></td></tr>
+      <tr><td>openSUSE</td><td><a href="#pick-zypper">two commands</a></td></tr>
       <tr><td>Arch, CachyOS, Manjaro</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.pkg.tar.zst"><span class="w">GURTSetupWizard</span>.pkg.tar.zst</a></td></tr>
       <tr><td>Alpine</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.apk"><span class="w">GURTSetupWizard</span>.apk</a></td></tr>
       <tr><td>Void</td><td><a href="https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.xbps"><span class="w">GURTSetupWizard</span>.xbps</a></td></tr>
@@ -48,6 +49,12 @@
     <p>One command, and it works on every distro in the list above too:</p>
     <div class="cmdbox"><pre tabindex="0">curl -fsSL https://gurtproject.org/install.sh | sh</pre><button type="button" class="copy">copy</button></div>
     <p>On Gentoo gurt uses Portage, and on GoboLinux it uses InstallPackage and Compile. With no package manager at all, like on Linux From Scratch, gurt is <a href="/docs/pond/">its own</a>.</p>
+  </div></section>
+  <section class="box" id="pick-zypper"><h2>distros with zypper</h2><div>
+    <p>zypper only installs files signed by a key it knows, so give it GURT's first. Then new versions come with your system's updates.</p>
+    <div class="cmdbox"><pre tabindex="0">sudo rpm --import https://github.com/clrealy/GURT/releases/latest/download/gurt-key.asc
+sudo zypper install https://github.com/clrealy/GURT/releases/latest/download/GURTSetupWizard.rpm</pre><button type="button" class="copy">copy</button></div>
+    <p>"System management is locked"? The software center is using zypper in the background. Close it, or run <code>sudo systemctl stop packagekit</code>, and try again.</p>
   </div></section>
   <section class="box" id="pick-nixos"><h2>nixos</h2><div>
     <p>Apps come from nixpkgs first, AppImages run through appimage-run, and other distros' apps go in a <a href="/docs/pond/">Pond</a>. With the flake, Nix builds GURT and its app.</p>
@@ -113,7 +120,7 @@ gurt gui                      <i># GURT's app</i></pre>
 </div>
 <div>
   <section class="box"><h2>jump to</h2><div class="l links">
-    <a href="#pick-linux" data-sys="linux">Linux</a><a href="#install-sh">install.sh</a><a href="#pick-nixos">NixOS</a><a href="#pick-win" data-sys="win">Windows</a><a href="#pick-cros" data-sys="cros">ChromeOS</a><a href="#pick-bsd" data-sys="bsd">The BSDs</a><a href="#first">Once it's installed</a>
+    <a href="#pick-linux" data-sys="linux">Linux</a><a href="#install-sh">install.sh</a><a href="#pick-zypper">zypper</a><a href="#pick-nixos">NixOS</a><a href="#pick-win" data-sys="win">Windows</a><a href="#pick-cros" data-sys="cros">ChromeOS</a><a href="#pick-bsd" data-sys="bsd">The BSDs</a><a href="#first">Once it's installed</a>
   </div><p class="yours" id="yours" hidden style="margin-bottom:12px"></p></section>
   <section class="box"><h2>every file</h2><div class="l links">
     <a href="https://github.com/clrealy/GURT/releases/latest">The newest release</a><a href="https://github.com/clrealy/GURT/releases/latest/download/SHA256SUMS">SHA256SUMS</a><a href="https://github.com/clrealy/GURT/releases">Older releases</a><a href="https://github.com/clrealy/GURT/blob/main/CHANGELOG.md">What's new</a>
@@ -123,7 +130,6 @@ gurt gui                      <i># GURT's app</i></pre>
 </main>
 <!--foot-->
 <footer class="foot">
-  <img class="john" src="/assets/john.svg" alt="John, GURT's duck" width="36" height="40">
   <p>GURT is MIT licensed and independent: it isn't part of any distro, or endorsed by one.</p>
   <p><a href="https://github.com/clrealy/GURT">source code</a> · <a href="https://github.com/clrealy/GURT/issues">report a bug</a> · <a href="https://github.com/clrealy/GURT/blob/main/CHANGELOG.md">what's new</a> · <a href="https://github.com/clrealy/GURT/blob/main/CONTRIBUTING.md">submit a package</a></p>
   <p><button id="themebtn" type="button">light mode</button> · <button id="sfxbtn" type="button">sounds: on</button> · <button id="musicbtn" type="button">music: off</button></p>

@@ -1,7 +1,6 @@
 //! app logos: Flathub's icon (or a recipe's icon=), then the app's own desktop icon on this computer, then a letter tile.
 //! the computer's icons are looked up on a worker thread (icon themes are big folders)
 use crate::data::DesktopIcons;
-use crate::skin::Pal;
 use egui::{Color32, Rect, Ui};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -81,20 +80,17 @@ impl Icons {
     }
 }
 
-const LOGO: &str = include_str!("../assets/logo.svg");
+const LOGO: &[u8] = include_bytes!("../../site/assets/gurt-logo.svg");
 const DIRT: &[u8] = include_bytes!("../../site/assets/dirt-logo.png");
 
-/// the gurt wordmark (its first letter takes the skin's ink), or DIRT's logo in the dirt section
-pub fn logo(ui: &mut Ui, p: &Pal, h: f32, dirt: bool) {
+/// the gurt wordmark (the yellow g, the same file as the site's), or DIRT's logo in the dirt section
+pub fn logo(ui: &mut Ui, h: f32, dirt: bool) {
     let ctx = ui.ctx().clone();
     if dirt {
         ctx.include_bytes("bytes://dirt-logo.png", DIRT);
         ui.add(egui::Image::new("bytes://dirt-logo.png").fit_to_exact_size(egui::vec2(h * 2.6, h)));
         return;
     }
-    let ink = p.logo_ink;
-    let hexs = format!("#{:02x}{:02x}{:02x}", ink.r(), ink.g(), ink.b());
-    let uri = format!("bytes://gurt-logo-{}.svg", &hexs[1..]);
-    ctx.include_bytes(uri.clone(), LOGO.replace("var(--logo-ink)", &hexs).into_bytes());
-    ui.add(egui::Image::new(uri).fit_to_exact_size(egui::vec2(h * 3791.0 / 1805.0, h)));
+    ctx.include_bytes("bytes://gurt-logo.svg", LOGO);
+    ui.add(egui::Image::new("bytes://gurt-logo.svg").fit_to_exact_size(egui::vec2(h * 3791.0 / 1805.0, h)));
 }

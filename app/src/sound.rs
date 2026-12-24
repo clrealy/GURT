@@ -1,32 +1,19 @@
 //! sound effects + background music, synthesized live (no audio files), every skin with its own set.
-//! the samples go to paplay / pw-cat / aplay (Windows: its own waveOut API), so the app needs no audio library of its own
+//! the samples go out through audio.rs (Windows: its own waveOut API)
+#[cfg(unix)]
+use crate::audio::Out;
 use crate::skin::Skin;
-#[cfg(unix)]
-use std::io::Write;
-#[cfg(unix)]
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 const SR: f32 = 44100.0;
+/// the music stopped by itself at least once (see `quiet`)
+static TRIED: AtomicBool = AtomicBool::new(false);
 
 pub const TRACKS: [(&str, &str); 6] = [("auto", "auto"), ("shop", "shop"), ("lofi", "lofi"), ("chip", "chiptune"), ("synth", "synthwave"), ("shanty", "shanty")];
 /// tracks a GURT key unlocks
 pub fn track_locked(id: &str) -> bool {
     id == "shanty"
-}
-pub fn track_name(id: &str) -> &'static str {
-    TRACKS.iter().find(|t| t.0 == id).map(|t| t.1).unwrap_or("auto")
-}
-
-#[cfg(unix)]
-fn player() -> Option<Vec<&'static str>> {
-    let cands: [&[&str]; 3] = [
-        &["paplay", "--raw", "--format=s16le", "--rate=44100", "--channels=1", "--client-name=GURT"],
-        &["pw-cat", "--playback", "--format", "s16", "--rate", "44100", "--channels", "1", "-"],
-        &["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", "44100", "-c", "1"],
-    ];
-    cands.iter().find(|c| crate::data::has(c[0])).map(|c| c.to_vec())
 }
 
 /// plays the track over and over until `stop`
@@ -36,27 +23,34 @@ fn music_loop(pcm: &[u8], stop: &AtomicBool) {
 }
 #[cfg(unix)]
 fn music_loop(pcm: &[u8], stop: &AtomicBool) {
-    let Some(mut ch) = spawn_player() else { return };
-    let Some(mut w) = ch.stdin.take() else { return };
-    // small chunks: the player's pipe paces us, and a stop lands within a fraction of a second
-    'outer: while !stop.load(Ordering::Relaxed) {
-        for chunk in pcm.chunks(8820) {
-            if stop.load(Ordering::Relaxed) || w.write_all(chunk).is_err() {
-                break 'outer;
+    let Some(mut out) = Out::open() else { return };
+    // small chunks: the full buffer paces us, and a stop lands within a fraction of a second
+    loop {
+        for chunk in pcm.chunks(4410) {
+            if stop.load(Ordering::Relaxed) || !out.write(chunk) {
+                return out.stop();
             }
         }
     }
-    drop(w);
-    let _ = ch.kill();
-    let _ = ch.wait();
+}
+/// one sound, start to end
+fn play_once(pcm: &[u8]) {
+    #[cfg(windows)]
+    winaudio::play(pcm, None);
+    #[cfg(unix)]
+    if let Some(mut out) = Out::open() {
+        if out.write(pcm) {
+            out.finish();
+        }
+    }
 }
 
-/// can this computer play sound?
-fn can_play() -> bool {
+/// what plays the sounds, for Settings
+pub fn how() -> String {
     #[cfg(windows)]
-    return true;
+    return "Windows".into();
     #[cfg(unix)]
-    return player().is_some();
+    crate::audio::how()
 }
 
 // ── Windows: waveOut (winmm, part of every Windows). each sound gets its own stream, Windows mixes them ──
@@ -120,12 +114,6 @@ mod winaudio {
         }
         true
     }
-}
-
-#[cfg(unix)]
-fn spawn_player() -> Option<Child> {
-    let p = player()?;
-    Command::new(p[0]).args(&p[1..]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
 }
 
 fn to_pcm(buf: &[f32]) -> Vec<u8> {
@@ -574,7 +562,7 @@ fn render_track(id: &str) -> Vec<f32> {
         t += e * if ei % 2 == 1 { 1.0 - tr.swing } else { 1.0 + tr.swing };
     }
     for v in m.b.iter_mut() {
-        *v *= 0.55;
+        *v *= 1.1;
     }
     m.b
 }
@@ -591,9 +579,6 @@ impl Sound {
     pub fn new(skin: Skin) -> Sound {
         let track = crate::data::conf_str("track").filter(|t| TRACKS.iter().any(|x| x.0 == t)).unwrap_or_else(|| "auto".into());
         let mut s = Sound { sfx_on: crate::data::conf_bool("sfx", true), music_on: crate::data::conf_bool("music", true), track, skin, playing: None };
-        if std::env::var_os("GURT_APP_SILENT").is_some() || !can_play() {
-            s.sfx_on = s.sfx_on && can_play() && std::env::var_os("GURT_APP_SILENT").is_none();
-        }
         s.sync_music();
         s
     }
@@ -608,16 +593,12 @@ impl Sound {
         let name = name.to_string();
         std::thread::spawn(move || {
             let Some(buf) = sfx(skin, &name) else { return };
-            #[cfg(windows)]
-            winaudio::play(&to_pcm(&buf), None);
-            #[cfg(unix)]
-            if let Some(mut ch) = spawn_player() {
-                if let Some(mut w) = ch.stdin.take() {
-                    let _ = w.write_all(&to_pcm(&buf));
-                }
-                let _ = ch.wait();
-            }
+            play_once(&to_pcm(&buf));
         });
+    }
+    /// sound is on, and nothing here could play it
+    pub fn quiet(&self) -> bool {
+        self.music_on && !Self::silent() && TRIED.load(Ordering::Relaxed) && how().is_empty()
     }
     pub fn set_sfx(&mut self, on: bool) {
         self.sfx_on = on;
@@ -654,7 +635,7 @@ impl Sound {
     }
     /// start / stop / switch the music to match the settings
     pub fn sync_music(&mut self) {
-        let want = (self.music_on && !Self::silent() && can_play()).then(|| self.want());
+        let want = (self.music_on && !Self::silent()).then(|| self.want());
         if self.playing.as_ref().map(|p| &p.0) == want.as_ref() {
             return;
         }
@@ -667,6 +648,7 @@ impl Sound {
         std::thread::spawn(move || {
             let pcm = to_pcm(&render_track(&id));
             music_loop(&pcm, &stop);
+            TRIED.store(true, Ordering::Relaxed);
         });
     }
 }

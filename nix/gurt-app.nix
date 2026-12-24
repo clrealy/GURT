@@ -11,12 +11,12 @@ rustPlatform.buildRustPackage {
   pname = "gurt-app";
   inherit version;
 
-  # app/ plus the two images it builds in (include_bytes! ../../site/assets/…)
+  # app/ plus the images it builds in (include_bytes! ../../site/assets/…)
   src = lib.fileset.toSource {
     root = ./..;
     fileset = lib.fileset.unions [
       (lib.fileset.difference ../app (lib.fileset.maybeMissing ../app/target))
-      ../site/assets/apple-touch-icon.png ../site/assets/dirt-logo.png
+      ../site/assets/apple-touch-icon.png ../site/assets/gurt-logo.svg ../site/assets/dirt-logo.png
     ];
   };
   sourceRoot = "source/app";

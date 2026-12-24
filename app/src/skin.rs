@@ -60,15 +60,13 @@ pub struct Pal {
     pub hl: Color32,        // hover / selected row
     pub hl_ink: Option<Color32>, // XP + 95: rows go navy with white text on hover
     pub header: Color32,
-    #[allow(dead_code)]
-    pub header_ink: Color32,
-    pub logo_ink: Color32,
+    pub link: Color32, // the accent as text (current tab, small links): readable on the panel
 }
 
 pub const fn hex(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
@@ -77,56 +75,55 @@ pub fn pal(skin: Skin, dark: bool) -> Pal {
     let dark = skin.fixed_theme().unwrap_or(dark);
     // GURT's own colors first; every other skin starts from them
     let mut p = if dark {
-        Pal { skin, dark, r: 2, bg: hex(0x0a0a0b), panel: hex(0x111113), ink: hex(0xe7e7ea), muted: hex(0x8e8e97), line: hex(0x222226), edge: hex(0x2f2f35),
-            accent: hex(0xffc629), accent_ink: hex(0x111113), tag: hex(0x19191c), code: hex(0x070708), good: hex(0x4ade80), bad: hex(0xf05252),
-            hl: Color32::TRANSPARENT, hl_ink: None, header: hex(0x111113), header_ink: hex(0xe7e7ea), logo_ink: hex(0xe7e7ea) }
+        Pal { skin, dark, r: 2, bg: hex(0x2a2c31), panel: hex(0x34363c), ink: hex(0xededf0), muted: hex(0xb3b5bd), line: hex(0x50535c), edge: hex(0x686c77),
+            accent: hex(0xffc629), accent_ink: hex(0x1b1b1d), tag: hex(0x42454d), code: hex(0x232529), good: hex(0xa4e39a), bad: hex(0xff8f85),
+            hl: hex(0x45464a), hl_ink: None, header: hex(0x34363c), link: hex(0xffcf4a) }
     } else {
-        Pal { skin, dark, r: 2, bg: hex(0xececee), panel: hex(0xfafafa), ink: hex(0x111113), muted: hex(0x5b5b63), line: hex(0xd9d9de), edge: hex(0xb9b9c1),
-            accent: hex(0xffc629), accent_ink: hex(0x111113), tag: hex(0xe2e2e6), code: hex(0xf4f4f5), good: hex(0x17803d), bad: hex(0xc62828),
-            hl: Color32::TRANSPARENT, hl_ink: None, header: hex(0xfafafa), header_ink: hex(0x111113), logo_ink: hex(0x111113) }
+        Pal { skin, dark, r: 2, bg: hex(0xd3d5da), panel: hex(0xeceef1), ink: hex(0x1c1d21), muted: hex(0x4e515a), line: hex(0xb9bcc4), edge: hex(0x8b8f99),
+            accent: hex(0xffc629), accent_ink: hex(0x1b1b1d), tag: hex(0xdcdee3), code: hex(0xf7f8f9), good: hex(0x1a6b33), bad: hex(0xb3261e),
+            hl: hex(0xf7e7b4), hl_ink: None, header: hex(0xeceef1), link: hex(0x744c00) }
     };
     match skin {
         Skin::Gurt | Skin::Gold => {}
         Skin::Win11 if dark => {
             p = Pal { r: 4, bg: hex(0x202020), panel: hex(0x2b2b2b), ink: hex(0xffffff), muted: hex(0xc5c5c5), line: hex(0x333333), edge: hex(0x3d3d3d),
-                accent: hex(0x60cdff), accent_ink: hex(0x000000), tag: hex(0x323232), code: hex(0x1c1c1c), header: hex(0x2b2b2b), header_ink: hex(0xffffff), ..p };
+                accent: hex(0x60cdff), accent_ink: hex(0x000000), tag: hex(0x323232), code: hex(0x1c1c1c), header: hex(0x2b2b2b), ..p };
             p.hl = Color32::from_rgba_unmultiplied(255, 255, 255, 13);
         }
         Skin::Win11 => {
             p = Pal { r: 4, bg: hex(0xf3f3f3), panel: hex(0xfbfbfb), ink: hex(0x1b1b1b), muted: hex(0x5d5d5d), line: hex(0xebebeb), edge: hex(0xdedede),
-                accent: hex(0x005fb8), accent_ink: hex(0xffffff), tag: hex(0xf0f0f0), code: hex(0xf9f9f9), header: hex(0xfbfbfb), header_ink: hex(0x1b1b1b), ..p };
+                accent: hex(0x005fb8), accent_ink: hex(0xffffff), tag: hex(0xf0f0f0), code: hex(0xf9f9f9), header: hex(0xfbfbfb), ..p };
             p.hl = Color32::from_rgba_unmultiplied(0, 0, 0, 10);
         }
         Skin::Xp => {
             p = Pal { r: 3, bg: hex(0xece9d8), panel: hex(0xffffff), ink: hex(0x000000), muted: hex(0x444444), line: hex(0xe1ddca), edge: hex(0x7f9db9),
                 accent: hex(0x3c8d0d), accent_ink: hex(0xffffff), tag: hex(0xf4f3ee), code: hex(0x000000), good: hex(0x2c7a0b), bad: hex(0xc4271b),
-                hl: hex(0x316ac5), hl_ink: Some(hex(0xffffff)), header: hex(0x245edb), header_ink: hex(0xffffff), logo_ink: hex(0x141414), ..p };
+                hl: hex(0x316ac5), hl_ink: Some(hex(0xffffff)), header: hex(0x245edb), ..p };
         }
         Skin::W95 => {
             p = Pal { r: 0, bg: hex(0x008080), panel: hex(0xc0c0c0), ink: hex(0x000000), muted: hex(0x222222), line: hex(0xc0c0c0), edge: hex(0x808080),
                 accent: hex(0x000080), accent_ink: hex(0xffffff), tag: hex(0xc0c0c0), code: hex(0xffffff), good: hex(0x006400), bad: hex(0xa00000),
-                hl: hex(0x000080), hl_ink: Some(hex(0xffffff)), header: hex(0x000080), header_ink: hex(0xffffff), logo_ink: hex(0x141414), ..p };
+                hl: hex(0x000080), hl_ink: Some(hex(0xffffff)), header: hex(0x000080), ..p };
         }
         Skin::Vapor => {
             p = Pal { r: 2, bg: hex(0x1a0b2e), panel: hex(0x22103f), ink: hex(0xfde7ff), muted: hex(0xc79bd8), line: hex(0x3d1d66), edge: hex(0xb967ff),
                 accent: hex(0xff71ce), accent_ink: hex(0x1a0b2e), tag: hex(0x2e1557), code: hex(0x140726), good: hex(0x05ffa1), bad: hex(0xff4f81),
-                hl: Color32::from_rgba_unmultiplied(1, 205, 254, 34), header: hex(0x22103f), header_ink: hex(0xfde7ff), logo_ink: hex(0xf1ede2), ..p };
+                hl: Color32::from_rgba_unmultiplied(1, 205, 254, 34), header: hex(0x22103f), ..p };
         }
         Skin::Hacker => {
             p = Pal { r: 0, bg: hex(0x000000), panel: hex(0x000000), ink: hex(0x33ff66), muted: hex(0x1fa83f), line: hex(0x0b2a10), edge: hex(0x145a22),
                 accent: hex(0x33ff66), accent_ink: hex(0x000000), tag: hex(0x031105), code: hex(0x000000), good: hex(0x33ff66), bad: hex(0xff3355),
-                hl: Color32::from_rgba_unmultiplied(51, 255, 102, 20), header: hex(0x000000), header_ink: hex(0x33ff66), logo_ink: hex(0xf1ede2), ..p };
+                hl: Color32::from_rgba_unmultiplied(51, 255, 102, 20), header: hex(0x000000), ..p };
         }
+    }
+    if !matches!(skin, Skin::Gurt) {
+        p.link = p.accent;
     }
     if skin == Skin::Gold {
         // 🦆✨ black lacquer + gold leaf: everything that isn't black is gold, in three strengths
         p = Pal { r: 0, bg: hex(0x0b0906), panel: hex(0x13100a), ink: hex(0xf2e6c2), muted: hex(0xb3a06b), line: hex(0x2a2213), edge: hex(0x8c6f2b),
             accent: hex(0xd4af37), accent_ink: hex(0x0b0906), tag: hex(0x1c170d), code: hex(0x070604), good: hex(0xa8d17f), bad: hex(0xe0614b),
-            hl: Color32::from_rgba_unmultiplied(212, 175, 55, 26), header: hex(0x0b0906), header_ink: hex(0xd4af37), logo_ink: hex(0xf2e6c2), ..p };
-    }
-    if p.hl == Color32::TRANSPARENT {
-        // GURT: the accent at 18% over the panel
-        p.hl = mix(p.panel, p.accent, 0.18);
+            hl: Color32::from_rgba_unmultiplied(212, 175, 55, 26), header: hex(0x0b0906), link: hex(0xd4af37), ..p };
     }
     p
 }
@@ -251,12 +248,17 @@ pub fn style(p: &Pal, base: &egui::Style) -> egui::Style {
     v.popup_shadow = egui::Shadow::NONE;
     v.window_corner_radius = r;
     v.menu_corner_radius = r;
-    v.extreme_bg_color = if p.skin == Skin::W95 { hex(0xffffff) } else { p.panel };
-    v.text_edit_bg_color = Some(if p.skin == Skin::W95 { hex(0xffffff) } else { p.panel });
+    let field = match p.skin {
+        Skin::W95 => hex(0xffffff),
+        Skin::Gurt => p.code,
+        _ => p.panel,
+    };
+    v.extreme_bg_color = field;
+    v.text_edit_bg_color = Some(field);
     v.faint_bg_color = p.tag;
     v.code_bg_color = p.code;
-    v.hyperlink_color = if p.skin == Skin::Gurt { p.ink } else { p.accent };
-    v.selection.bg_fill = if p.skin == Skin::Gurt { mix(p.panel, p.accent, 0.45) } else { p.hl.to_opaque() };
+    v.hyperlink_color = p.link;
+    v.selection.bg_fill = mix(p.panel, p.accent, 0.35); // your text on it stays readable in every skin
     v.selection.stroke = Stroke::new(1.0, p.accent);
     v.warn_fg_color = p.accent;
     v.error_fg_color = p.bad;

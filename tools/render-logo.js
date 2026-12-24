@@ -29,5 +29,11 @@ const root = path.dirname(__dirname);
   // the "Get now on gurt" badge (tools/make-badge.py)
   await shot("site/assets/get-on-gurt.svg", "site/assets/get-on-gurt.png", 1000, 360);
   await shot("site/assets/get-on-gurt-dark.svg", "site/assets/get-on-gurt-dark.png", 1000, 360);
+  // the picture a link to gurtproject.org shows (Discord, search results…): the site's gray, the logo, the stripe
+  const p = await b.newPage({ viewport: { width: 1200, height: 630 } });
+  await p.setContent(`<style>body{margin:0;height:630px;background:#34363c;color:#ededf0;font:700 34px "JetBrains Mono","DejaVu Sans Mono",monospace;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;box-sizing:border-box;padding-bottom:18px}
+    svg{width:640px;height:305px}i{position:fixed;bottom:0;height:18px;width:300px}b{color:#ffcf4a}</style>${fs.readFileSync(path.join(root, "assets/gurt-logo.svg"), "utf8")}
+    <div>every distro's apps, on every distro</div><b>gurtproject.org</b>` + ["#e8302a", "#ffc629", "#1fa64a", "#2456e0"].map((c, i) => `<i style="left:${i * 300}px;background:${c}"></i>`).join(""));
+  await p.screenshot({ path: path.join(root, "site/assets/social-card.png") }); await p.close();
   await b.close();
 })();

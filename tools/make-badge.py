@@ -41,14 +41,13 @@ BASE = PAD + 200 * ts * 0.70            # its baseline
 GAP = 75                                # the wordmark's letters bounce + tilt past its box, so keep clear of the text
 LH = H - PAD - BASE - GAP; LW = LH * lw / lh   # the wordmark fills what's left under it
 
-def badge(ink, g_ink):
-    lg = logo.replace('fill="#141414" stroke="#141414"', f'fill="{g_ink}" stroke="#141414"', 1)   # the g (not the shadows)
+def badge(ink):
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" aria-label="Get now on gurt">'
             f'<svg x="{PAD}" y="{PAD}" width="{ICON}" height="{ICON}" viewBox="{icon_vb}">{icon}</svg>'
             f'<path transform="translate({TX} {BASE:.1f}) scale({ts:.4f})" d="{d}" fill="{ink}"/>'
-            f'<svg x="{TX + TW * 0.05:.0f}" y="{H - PAD - LH:.0f}" width="{LW:.0f}" height="{LH:.0f}" viewBox="{logo_vb}">{lg}</svg>'
+            f'<svg x="{TX + TW * 0.05:.0f}" y="{H - PAD - LH:.0f}" width="{LW:.0f}" height="{LH:.0f}" viewBox="{logo_vb}">{logo}</svg>'
             "</svg>\n")
 
-open(os.path.join(ROOT, "site/assets/get-on-gurt.svg"), "w").write(badge("#141414", "#141414"))
-open(os.path.join(ROOT, "site/assets/get-on-gurt-dark.svg"), "w").write(badge("#f4f1e6", "#f4f1e6"))
+open(os.path.join(ROOT, "site/assets/get-on-gurt.svg"), "w").write(badge("#141414"))
+open(os.path.join(ROOT, "site/assets/get-on-gurt-dark.svg"), "w").write(badge("#f4f1e6"))
 print("wrote site/assets/get-on-gurt.svg + get-on-gurt-dark.svg")

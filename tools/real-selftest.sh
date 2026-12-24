@@ -128,4 +128,17 @@ drop real-tool || fail "cleaning up"
 g autoremove || fail "gurt autoremove"; has gurt-realoff && fail "gurt autoremove left the leftover dependency"
 [[ ! -e /usr/bin/realoff ]] || fail "autoremove left its files"
 
+# zypper: an .rpm signed by a key it doesn't know, while PackageKit sits on its lock
+if command -v zypper >/dev/null && command -v gpg >/dev/null; then
+  pack aur lockedout 1.0 "" "usr/bin/lockedout=$(say in)"
+  ( cd "$t" && g convert "$out" rpm ) || fail "gurt convert to .rpm"
+  mkdir "$t/bin"; cp "$(type -P sleep)" "$t/bin/packagekitd"; "$t/bin/packagekitd" 300 & pk=$!
+  printf '#!/bin/sh\n[ "$1 $2" = "stop packagekit.service" ] && kill %s\n' "$pk" > "$t/bin/systemctl"; chmod 755 "$t/bin/systemctl"
+  echo "$pk" > /run/zypp.pid
+  f=("$t"/lockedout*.rpm); PATH="$t/bin:$PATH" g install "${f[0]}" || fail "gurt couldn't install an .rpm with zypper locked"
+  grep -q 'asking it to let go' "$t/log" || fail "gurt didn't ask PackageKit to leave"
+  has lockedout && [[ $(lockedout) == in ]] || fail "the .rpm isn't in"
+  drop lockedout; rm -f /run/zypp.pid
+fi
+
 echo "real-selftest ok: gurt's apps are real $pm packages"

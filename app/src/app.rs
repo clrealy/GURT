@@ -18,6 +18,7 @@ pub enum Tab {
     Setup,
     Desktops,
     Files,
+    Settings,
 }
 
 /// what to do once a job finishes
@@ -84,8 +85,6 @@ pub struct Hit {
 }
 
 pub enum Dialog {
-    History(Vec<data::HistItem>),
-    Achievements(Option<Vec<data::Ach>>),
     Disk(Option<(Vec<data::Junk>, Vec<(u64, String)>)>),
     Gurtd(Option<GurtdView>),
     Compare,
@@ -196,8 +195,10 @@ pub struct App {
     bg_check_stopped: bool,
     pub open_file: Option<PathBuf>,
     pub open_link: Option<data::Link>,
-    pub more_open: Option<&'static str>,
-    pub prefs_open: bool,
+    pub extras: bool, // Installed: the extras half (history + achievements)
+    pub hist: Vec<data::HistItem>,
+    pub achs: Option<Vec<data::Ach>>,
+    extras_rx: Option<Receiver<(Vec<data::HistItem>, Vec<data::Ach>)>>,
     pub sound: crate::sound::Sound,
     seen_ver_checked: bool,
     pub width: f32,
@@ -266,8 +267,10 @@ impl App {
             bg_check_stopped: false,
             open_file: open,
             open_link: link,
-            more_open: None,
-            prefs_open: false,
+            extras: false,
+            hist: vec![],
+            achs: None,
+            extras_rx: None,
             sound: crate::sound::Sound::new(skin),
             seen_ver_checked: false,
             width: 1100.0,
@@ -284,7 +287,15 @@ impl App {
             "updates" => app.tab = Tab::Updates,
             "setup" => app.tab = Tab::Setup,
             "desktops" => app.tab = Tab::Desktops,
-            "files" => app.tab = Tab::Files,
+            "files" => {
+                app.tab = Tab::Files;
+                app.load_zone();
+            }
+            "settings" => app.tab = Tab::Settings,
+            "extras" => {
+                app.tab = Tab::Installed;
+                app.show_extras();
+            }
             _ => {}
         }
         if let Ok(s) = std::env::var("GURT_APP_SRC") {
@@ -315,6 +326,9 @@ impl App {
                 self.loader = None;
                 if self.bysize {
                     self.load_sizes();
+                }
+                if self.extras {
+                    self.show_extras(); // what just happened is in the history now
                 }
                 if first {
                     self.on_first_load();
@@ -362,6 +376,19 @@ impl App {
             }
         });
         self.size_rx = Some(rx);
+    }
+
+    /// Installed → extras: the history + achievements load in the background
+    pub fn show_extras(&mut self) {
+        self.extras = true;
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send((data::history(), data::achievements()));
+            if let Some(r) = jobs::REPAINT.get() {
+                r();
+            }
+        });
+        self.extras_rx = Some(rx);
     }
 
     pub fn toast(&mut self, t: impl Into<String>) {
@@ -451,8 +478,11 @@ impl App {
             After::SearchSrc(t) => {
                 let res = parse_search(&lines);
                 self.src_res = Some(if res.is_empty() {
-                    let net = lines.iter().any(|l| l.contains("unreachable") || l.contains("couldn't") || l.contains("==> nah:") || l.contains("no package index"));
-                    Err(format!("nothing on {} matched \"{t}\" {}", self.src, if net { "(couldn't reach it — check your internet)" } else { "womp womp" }))
+                    let nah = lines.iter().rev().find_map(|l| l.split("==> nah:").nth(1)).map(|l| data::no_emoji(l.trim()));
+                    Err(match nah {
+                        Some(why) => format!("{}/ didn't answer: {why}", self.src),
+                        None => format!("nothing on {} matched \"{t}\" womp womp", self.src),
+                    })
                 } else {
                     Ok(res)
                 });
@@ -492,13 +522,13 @@ impl App {
                 if rc == 0 {
                     let cursed = orig.to_lowercase().ends_with(".exe") || orig.to_lowercase().ends_with(".msi");
                     self.cg_state = "done";
-                    self.cg_screen = if cursed { "CURSED… BUT IT WORKED it's in the Download Zone™".into() } else { "DONE it's in the Download Zone™".into() };
+                    self.cg_screen = if cursed { "CURSED… BUT IT WORKED".into() } else { "DONE\nit's in the Download Zone™".into() };
                     self.cg_file = None;
                     self.load_zone();
                 } else {
                     self.cg_state = "jam";
                     let why = lines.iter().rev().find(|l| l.contains("nah:") || l.contains("can't") || l.contains("couldn't")).map(|l| l.replace("==> nah:", "").trim().to_string());
-                    self.cg_screen = format!("JAMMED {}", why.unwrap_or_else(|| "check the log".into()));
+                    self.cg_screen = format!("JAMMED\n{}", why.unwrap_or_else(|| "check the log".into()));
                     self.console = lines;
                     self.console_title = format!("gurt convert {orig}");
                     self.console_dot = self.pal.bad;
@@ -811,7 +841,7 @@ impl eframe::App for App {
             } else {
                 self.header(ui);
                 self.console_panel(ui);
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::symmetric(14, 10))).show(ui, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::symmetric(8, 8))).show(ui, |ui| {
                     if !self.loaded {
                         w::hint(ui, &p, "loading GURT…");
                         return;
@@ -822,7 +852,8 @@ impl eframe::App for App {
                         Tab::Updates => crate::tabs::updates(self, ui),
                         Tab::Setup => crate::tabs::setup(self, ui),
                         Tab::Desktops => crate::tabs::desktops(self, ui),
-                        Tab::Files => crate::tabs::files(self, ui),
+                        Tab::Files => crate::congurter::files(self, ui),
+                        Tab::Settings => crate::settings::settings(self, ui),
                     }
                 });
             }
@@ -858,203 +889,56 @@ impl eframe::App for App {
 }
 
 impl App {
-    // ── header: logo, tabs, sync + look ──
+    // ── header: the logo and the tabs, like the site's bar ──
     fn header(&mut self, ui: &mut Ui) {
         let p = self.pal;
-        let narrow = self.width < 760.0;
-        let frame = egui::Frame::new().fill(p.header).inner_margin(egui::Margin::symmetric(14, 8));
-        egui::Panel::top("header").frame(frame).show_separator_line(false).show(ui, |ui| {
-            let tabs: Vec<(Tab, &str)> = [
-                (Tab::Discover, "Discover"),
-                (Tab::Installed, "Installed"),
-                (Tab::Updates, "Updates"),
-                (Tab::Setup, "Setup"),
-                (Tab::Desktops, "Desktops"),
-                (Tab::Files, "Install a file"),
-            ]
-            .into_iter()
-            .filter(|(t, _)| *t != Tab::Desktops || !(self.st.wsl || self.st.cros || self.st.windows || !self.st.bsd.is_empty() || self.st.nixos))
-            .filter(|(t, _)| *t != Tab::Files || self.width > 900.0)
-            .collect();
-            let logo_row = |this: &mut App, ui: &mut Ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    crate::icons::logo(ui, &p, if this.src == "dirt" { 28.0 } else { 34.0 }, this.src == "dirt");
-                    let mut v = format!("v{} · {}", this.st.version, this.st.pm);
-                    if this.st.wsl || this.st.windows {
-                        v += " · Windows";
-                    } else if this.st.cros {
-                        v += " · ChromeOS";
-                    }
-                    ui.label(egui::RichText::new(v).font(mono(11.0)).color(if matches!(p.skin, Skin::Xp) { hex(0xc9dbff) } else if p.skin == Skin::W95 { hex(0xffffff) } else { p.muted }));
-                });
-            };
-            let actions = |this: &mut App, ui: &mut Ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let r = w::btn_on(ui, &p, "look", this.prefs_open, true);
-                    if r.clicked() {
-                        this.prefs_open = !this.prefs_open;
-                        this.sound.play("click");
-                    }
-                    if this.prefs_open {
-                        this.prefs_popup(ui, r.rect);
-                    }
-                    if w::btn(ui, &p, "sync", Kind::Ghost, true).on_hover_text("gurt sync").clicked() {
-                        this.go(Act::new(&["sync"]));
-                    }
-                });
-            };
+        let narrow = self.width < 820.0;
+        let pad = if p.skin == Skin::Gurt { 10 } else { 8 };
+        egui::Panel::top("header").frame(egui::Frame::new().fill(p.header).inner_margin(egui::Margin::symmetric(14, pad))).show_separator_line(false).show(ui, |ui| {
+            let mut tabs: Vec<(Tab, &str)> = vec![(Tab::Discover, "Discover"), (Tab::Installed, "Installed"), (Tab::Updates, "Updates"), (Tab::Setup, "Setup"), (Tab::Desktops, "Desktops"), (Tab::Files, "Install a file"), (Tab::Settings, "Settings")];
+            if self.st.wsl || self.st.cros || self.st.windows || !self.st.bsd.is_empty() || self.st.nixos {
+                tabs.retain(|t| t.0 != Tab::Desktops);
+            }
+            let dirt = self.src == "dirt" && self.tab == Tab::Discover;
             if narrow {
-                ui.horizontal(|ui| {
-                    logo_row(self, ui);
-                    actions(self, ui);
-                });
+                crate::icons::logo(ui, 34.0, dirt);
                 egui::ScrollArea::horizontal().id_salt("navscroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-                    ui.horizontal(|ui| self.nav(ui, &tabs));
+                    ui.horizontal(|ui| self.nav(ui, &tabs, 0.0));
                 });
             } else {
                 ui.horizontal(|ui| {
-                    logo_row(self, ui);
-                    ui.add_space(10.0);
-                    self.nav(ui, &tabs);
-                    actions(self, ui);
+                    crate::icons::logo(ui, 40.0, dirt);
+                    ui.add_space(14.0);
+                    // spread over the bar, as far as looks right
+                    let need: f32 = tabs.iter().map(|t| w::tab_width(ui, &p, t.1, self.badge_of(t.0))).sum();
+                    let gap = ((ui.available_width() - need) / (tabs.len() - 1) as f32).clamp(0.0, if p.skin == Skin::Gurt { 40.0 } else { 6.0 });
+                    self.nav(ui, &tabs, gap);
                 });
             }
         });
-        // GURT's 4-block brand stripe (hard stops) under the header; the other skins draw their own edge
-        let r = ui.max_rect();
-        let y = ui.min_rect().top();
-        let _ = (r, y);
-        egui::Panel::top("stripe").exact_size(if p.skin == Skin::Gurt { 4.0 } else if matches!(p.skin, Skin::Xp | Skin::Vapor | Skin::Gold) { 3.0 } else { 1.0 }).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
-            let r = ui.max_rect();
-            let pt = ui.painter();
-            match p.skin {
-                Skin::Gurt => {
-                    let cols = [hex(0xe8302a), hex(0xffc629), hex(0x1fa64a), hex(0x2456e0)];
-                    for (i, c) in cols.iter().enumerate() {
-                        let x0 = r.left() + r.width() * i as f32 / 4.0;
-                        pt.rect_filled(Rect::from_min_max(pos2(x0, r.top()), pos2(x0 + r.width() / 4.0 + 1.0, r.bottom())), CornerRadius::ZERO, *c);
-                    }
-                }
-                Skin::Xp => {
-                    pt.rect_filled(r, CornerRadius::ZERO, hex(0x0a3fb0));
-                }
-                Skin::Vapor => {
-                    pt.line_segment([r.left_top() + vec2(0.0, 0.5), r.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, skin::VAPOR_CYAN));
-                    pt.line_segment([r.left_bottom() - vec2(0.0, 0.5), r.right_bottom() - vec2(0.0, 0.5)], Stroke::new(1.0, skin::VAPOR_CYAN));
-                }
-                Skin::Hacker => {
-                    pt.extend(egui::Shape::dashed_line(&[r.left_center(), r.right_center()], Stroke::new(1.0, p.accent), 4.0, 3.0));
-                }
-                Skin::W95 => {
-                    pt.rect_filled(r, CornerRadius::ZERO, hex(0x000000));
-                }
-                Skin::Win11 => {
-                    pt.rect_filled(r, CornerRadius::ZERO, p.edge);
-                }
-                Skin::Gold => {
-                    pt.line_segment([r.left_top() + vec2(0.0, 0.5), r.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, p.accent));
-                    pt.line_segment([r.left_bottom() - vec2(0.0, 0.5), r.right_bottom() - vec2(0.0, 0.5)], Stroke::new(1.0, p.accent));
-                }
-            }
-        });
+        stripe(ui, &p);
     }
 
-    fn nav(&mut self, ui: &mut Ui, tabs: &[(Tab, &str)]) {
+    fn badge_of(&self, t: Tab) -> Option<usize> {
+        (t == Tab::Updates && self.badge > 0).then_some(self.badge)
+    }
+    fn nav(&mut self, ui: &mut Ui, tabs: &[(Tab, &str)], gap: f32) {
         let p = self.pal;
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing.x = gap;
         for (t, label) in tabs {
-            let badge = if *t == Tab::Updates && self.badge > 0 { Some(self.badge) } else { None };
-            if w::tab(ui, &p, label, self.tab == *t, badge).clicked() && self.tab != *t {
+            if w::tab(ui, &p, label, self.tab == *t, self.badge_of(*t)).clicked() && self.tab != *t {
                 self.tab = *t;
                 self.sound.play("click");
                 if *t == Tab::Files {
                     self.load_zone();
                 }
+                if *t == Tab::Installed && self.extras {
+                    self.show_extras();
+                }
                 if *t == Tab::Desktops && self.desktops.is_none() && !self.busy() {
                     self.go(Act::new(&["de", "list"]).quiet().then(After::Desktops));
                 }
             }
-        }
-    }
-
-    fn prefs_popup(&mut self, ui: &mut Ui, anchor: Rect) {
-        let p = self.pal;
-        let ctx = ui.ctx().clone();
-        let area = egui::Area::new(egui::Id::unique("prefpop")).order(egui::Order::Foreground).fixed_pos(pos2((anchor.right() - 250.0).max(8.0), anchor.bottom() + 6.0));
-        let resp = area.show(&ctx, |ui| {
-            w::panel(ui, &p, |ui| {
-                ui.set_width(230.0);
-                ui.spacing_mut().item_spacing.y = 7.0;
-                ui.label(egui::RichText::new("skin").font(mono(12.0)).color(p.muted));
-                let cur = self.skin;
-                egui::ComboBox::from_id_salt("skinsel").selected_text(skin::SKINS.iter().find(|s| s.0 == cur).unwrap().2).width(220.0).show_ui(ui, |ui| {
-                    for (s, id, name) in skin::SKINS {
-                        if s == Skin::Gold && !self.st.has(&format!("skin:{id}")) {
-                            continue; // 🔑
-                        }
-                        if ui.selectable_label(cur == s, name).clicked() && cur != s {
-                            self.set_skin(s);
-                        }
-                    }
-                });
-                ui.label(egui::RichText::new("music").font(mono(12.0)).color(p.muted));
-                let tr = self.sound.track.clone();
-                egui::ComboBox::from_id_salt("tracksel").selected_text(crate::sound::track_name(&tr)).width(220.0).show_ui(ui, |ui| {
-                    for (id, name) in crate::sound::TRACKS {
-                        if crate::sound::track_locked(id) && !self.st.has(&format!("track:{id}")) {
-                            continue; // 🔑
-                        }
-                        if ui.selectable_label(tr == id, name).clicked() {
-                            self.sound.set_track(id);
-                        }
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    let fo = self.st.fossonly;
-                    if w::btn_on(ui, &p, &format!("FOSS only: {}", if fo { "on" } else { "off" }), fo, true)
-                        .on_hover_text("only free software: hides and blocks closed-source apps (gurt foss on)")
-                        .clicked()
-                    {
-                        self.go(Act::new(&["foss", if fo { "off" } else { "on" }]).quiet());
-                    }
-                    if w::btn(ui, &p, "setup wizard", Kind::Ghost, true).on_hover_text("walk through setting GURT up").clicked() {
-                        self.prefs_open = false;
-                        open_wizard_app(&mut *self);
-                    }
-                    if w::btn(ui, &p, "redeem a key", Kind::Ghost, true).on_hover_text("a GURT key unlocks secret apps, skins, music and achievements").clicked() {
-                        self.prefs_open = false;
-                        self.dialog = Some(Dialog::Redeem(String::new(), vec![], false));
-                    }
-                    if self.st.dev == "ok" && w::btn(ui, &p, "make a key", Kind::Primary, true).on_hover_text("dev builds: make a GURT key").clicked() {
-                        self.prefs_open = false;
-                        self.dialog = Some(Dialog::KeyGen(KeyGenView { picks: vec![false; KEY_UNLOCKS.len()], ..Default::default() }));
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    let m = self.sound.music_on;
-                    if w::btn(ui, &p, if m { "music on" } else { "music off" }, Kind::Ghost, true).clicked() {
-                        self.sound.set_music(!m);
-                    }
-                    let s = self.sound.sfx_on;
-                    if w::btn(ui, &p, if s { "sounds on" } else { "sounds off" }, Kind::Ghost, true).clicked() {
-                        self.sound.set_sfx(!s);
-                        self.sound.play("pop");
-                    }
-                    if self.skin.fixed_theme().is_none() {
-                        let dark = self.pal.dark;
-                        if w::btn(ui, &p, if dark { "light" } else { "dark" }, Kind::Ghost, true).clicked() {
-                            self.set_theme(if dark { "light" } else { "dark" });
-                        }
-                    }
-                });
-            });
-        });
-        if ctx.input(|i| i.pointer.any_click()) && !resp.response.contains_pointer() && !ui.rect_contains_pointer(anchor) && !egui::Popup::is_any_open(&ctx) {
-            self.prefs_open = false;
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.prefs_open = false;
         }
     }
 
@@ -1148,6 +1032,43 @@ impl App {
     }
 }
 
+/// GURT's 4-block brand stripe (hard stops) under the header; the other skins draw their own edge
+pub fn stripe(ui: &mut Ui, p: &Pal) {
+    egui::Panel::top("stripe").exact_size(if p.skin == Skin::Gurt { 4.0 } else if matches!(p.skin, Skin::Xp | Skin::Vapor | Skin::Gold) { 3.0 } else { 1.0 }).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+        let r = ui.max_rect();
+        let pt = ui.painter();
+        match p.skin {
+            Skin::Gurt => {
+                let cols = [hex(0xe8302a), hex(0xffc629), hex(0x1fa64a), hex(0x2456e0)];
+                for (i, c) in cols.iter().enumerate() {
+                    let x0 = r.left() + r.width() * i as f32 / 4.0;
+                    pt.rect_filled(Rect::from_min_max(pos2(x0, r.top()), pos2(x0 + r.width() / 4.0 + 1.0, r.bottom())), CornerRadius::ZERO, *c);
+                }
+            }
+            Skin::Xp => {
+                pt.rect_filled(r, CornerRadius::ZERO, hex(0x0a3fb0));
+            }
+            Skin::Vapor => {
+                pt.line_segment([r.left_top() + vec2(0.0, 0.5), r.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, skin::VAPOR_CYAN));
+                pt.line_segment([r.left_bottom() - vec2(0.0, 0.5), r.right_bottom() - vec2(0.0, 0.5)], Stroke::new(1.0, skin::VAPOR_CYAN));
+            }
+            Skin::Hacker => {
+                pt.extend(egui::Shape::dashed_line(&[r.left_center(), r.right_center()], Stroke::new(1.0, p.accent), 4.0, 3.0));
+            }
+            Skin::W95 => {
+                pt.rect_filled(r, CornerRadius::ZERO, hex(0x000000));
+            }
+            Skin::Win11 => {
+                pt.rect_filled(r, CornerRadius::ZERO, p.edge);
+            }
+            Skin::Gold => {
+                pt.line_segment([r.left_top() + vec2(0.0, 0.5), r.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, p.accent));
+                pt.line_segment([r.left_bottom() - vec2(0.0, 0.5), r.right_bottom() - vec2(0.0, 0.5)], Stroke::new(1.0, p.accent));
+            }
+        }
+    });
+}
+
 /// a row of buttons on the right (one row high: a bare right-to-left layout would take all the height there is)
 pub fn right<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add).inner).inner
@@ -1213,7 +1134,8 @@ pub fn modal<R>(ctx: &egui::Context, p: &Pal, id: &str, title: &str, width: f32,
 }
 
 impl App {
-    pub fn icon(&mut self, ui: &Ui, r: Rect, name: &str) {
+    /// an app's logo: by the app's name, a theme icon's name or a file. none: `label`'s first letter
+    pub fn icon(&mut self, ui: &Ui, r: Rect, name: &str, label: &str) {
         let p = self.pal;
         let st = self.st.clone();
         let pkg = st.pkg(name);
@@ -1223,7 +1145,7 @@ impl App {
             None => vec![name.to_string()],
         };
         if !self.icons.paint(ui, r, name, &remote, &wants) {
-            w::letter_tile(ui, &p, r, name);
+            w::letter_tile(ui, &p, r, label);
         }
     }
 }
@@ -1239,6 +1161,11 @@ impl App {
         }
     }
     fn poll_dialogs(&mut self) {
+        if let Some(rx) = &self.extras_rx {
+            if let Ok((h, a)) = rx.try_recv() {
+                (self.hist, self.achs, self.extras_rx) = (h, Some(a), None);
+            }
+        }
         if let Some(rx) = &self.dlg_rx {
             if let Ok(d) = rx.try_recv() {
                 self.dialog = Some(d);

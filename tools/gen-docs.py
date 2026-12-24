@@ -20,6 +20,11 @@ URL = "https://gurtproject.org"
 esc = html.escape
 
 
+def png_size(src):   # so the page doesn't jump when the picture arrives
+    f = SITE / src.lstrip("/")
+    if not f.is_file(): return ""
+    b = f.read_bytes()[16:24]
+    return f' width="{int.from_bytes(b[:4], "big")}" height="{int.from_bytes(b[4:], "big")}"'
 def slug(t):
     return re.sub(r"[^a-z0-9]+", "-", re.sub(r"[`*]", "", t).lower()).strip("-")
 
@@ -64,7 +69,7 @@ def render(md):
             out.append(f'<h{n} id="{slug(m[2])}">{inline(m[2])}</h{n}>')
             i += 1
         elif m := re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", l.strip()):
-            out.append(f'<figure><img src="{esc(m[2])}" alt="{esc(m[1])}" loading="lazy" width="1100" height="700"><figcaption>{inline(m[1])}</figcaption></figure>')
+            out.append(f'<figure><img src="{esc(m[2])}" alt="{esc(m[1])}" loading="lazy"{png_size(m[2])}><figcaption>{inline(m[1])}</figcaption></figure>')
             i += 1
         elif l.startswith("|"):
             rows = []

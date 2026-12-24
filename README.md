@@ -6,7 +6,7 @@
 
 Say hi to **John** 🦆, GURT's duck.
 
-**GURT 1.6.0 is out 🎉** ([what's new](CHANGELOG.md))
+**GURT 1.7.0 is out 🎉** ([what's new](CHANGELOG.md))
 
 **G**URT **U**niversal **R**epository **T**hingy. With it, you can install **any distro's packages on any distro**, and use **Main GURT**, a community repo of its own.
 
@@ -259,7 +259,8 @@ Your **GitHub account is your GURT account**. There are no new passwords, and GU
 |---|---|
 | Windows | `GURTSetupWizard.exe` |
 | Debian, Ubuntu, Mint, Pop!_OS… | `GURTSetupWizard.deb` |
-| Fedora, openSUSE, RHEL… | `GURTSetupWizard.rpm` |
+| Fedora, RHEL… | `GURTSetupWizard.rpm` |
+| openSUSE | `GURTSetupWizard.rpm`, after `sudo rpm --import https://github.com/clrealy/GURT/releases/latest/download/gurt-key.asc` (zypper only installs what a key it knows signed) |
 | Arch, CachyOS, Manjaro… | `GURTSetupWizard.pkg.tar.zst` |
 | Alpine · Void · Solus | `GURTSetupWizard.apk` · `.xbps` · `.eopkg` |
 | AerynOS | `GURTSetupWizard.stone` (`gurt install ./GURTSetupWizard.stone` from an install.sh gurt, or put it in a local moss repo) |
@@ -268,7 +269,7 @@ On Linux, your software center installs it like any other app. Then open **GURT 
 
 The setup wizard comes first: until you've finished it, opening GURT opens the wizard, and finishing it opens GURT. Closing it halfway doesn't count, so it comes back next time. In a terminal, `gurt` runs the wizard before your first command too (in the terminal when there's no desktop). Scripts, pipes, `-y`, root and GURTd are never stopped; `GURT_NO_WIZARD=1` skips it.
 
-`gurt setup` opens the wizard again anytime (`gurt setup --terminal` asks the same questions right in the terminal, and 🎨 → 🧙 setup wizard in GURT opens it too). Picked apps on the website's 🧰 Build your setup? Hit 📄 save as a list, then 📥 import it in the wizard.
+`gurt setup` opens the wizard again anytime (`gurt setup --terminal` asks the same questions right in the terminal, and Settings → setup wizard in GURT opens it too). Picked apps on the website's 🧰 Build your setup? Hit 📄 save as a list, then 📥 import it in the wizard.
 
 **Updates:** the GURTSetupWizard `.deb` and `.rpm` add the GURT repo (`gurtproject.org/repo`), so new versions of GURT come with your normal system updates: `sudo apt upgrade`, `sudo zypper up` / `dup`, `sudo dnf upgrade`. On Arch, add it to `/etc/pacman.conf` yourself, as below. `gurt self-update` tells you the right command.
 
@@ -529,7 +530,6 @@ In the app, the Updates tab shows a 🐧 "your system" card with how many distro
 - **Checks for updates** every 6 hours and sends a notification. It replaces the old 6-hour alert timer.
 - **Auto-update** (off unless you turn it on): updates your GURT apps by itself when that needs no password; flatpaks always can. Apps that need your password, and your system's own packages, wait for you, with a notification.
 - **Watches Downloads**: a new .deb, .rpm, AppImage… gets an "Install with GURT?" notification.
-- **GURT opens instantly**: the app's server stays running, so `gurt gui` just opens a window onto it. A tray icon too, where your desktop has AppIndicator.
 - **Saver** (on by default): no update checks or auto-updates while you're on battery or a metered connection (a phone hotspot). They run as soon as you're plugged in or back on normal Wi-Fi.
 - **Quiet hours** (`gurt gurtd quiet 22-8`): GURTd still checks and auto-updates, but its popups wait until quiet hours end. "Install with GURT?" for a fresh download still pops up, since you're clearly awake.
 
@@ -560,7 +560,7 @@ $ gurt install discord
 ==> heads up: discord is closed source 🔒 · free ones like it: vesktop webcord
 ```
 
-`gurt foss on` turns on FOSS-only mode: closed-source apps (and Android apps F-Droid doesn't have) are hidden and won't install. `gurt foss off` turns it back off. In the app it's **FOSS only** in the look menu, and on gurtproject.org there's a **FOSS only** box next to the search. The setup wizard's starter apps are free software (Steam's the one exception), and new Flathub apps only join Main GURT if they're free software.
+`gurt foss on` turns on FOSS-only mode: closed-source apps (and Android apps F-Droid doesn't have) are hidden and won't install. `gurt foss off` turns it back off. In the app it's Settings → **free software only**, and on gurtproject.org there's a **FOSS only** box next to the search. The setup wizard's starter apps are free software (Steam's the one exception), and new Flathub apps only join Main GURT if they're free software.
 
 ## Utilities apps need: `gurt utils` 🔧
 
@@ -636,17 +636,17 @@ Desktops are system software, so gurt **only** installs them from your own distr
 gurt gui
 ```
 
-Opens GURT as an app: browse Main GURT, search every source, install or remove with one click, and see updates, holds and rollbacks, with gurt's output live at the bottom. When something needs sudo, it asks for your password in the app. After the first run, **GURT** is in your app menu (with its icon 🦆). The ☀️/🌙 button up top flips between light and dark. It starts on your system theme and remembers what you pick (`~/.config/gurt/gui.json`).
+Opens GURT as an app: browse Main GURT, search every source, install or remove with one click, and see updates, holds and rollbacks, with gurt's output live at the bottom. When something needs sudo, it asks for your password in the app. After the first run, **GURT** is in your app menu (with its icon 🦆). Settings has its skins, light and dark, music and sounds, and it remembers what you pick (`~/.config/gurt/gui.json`).
 
 It's a native app written in Rust (`app/`, with egui): one ~10 MB program, no browser, no python, no server. The GURTSetupWizard packages bring it for x86_64 and aarch64. Installed with `install.sh` or from a git checkout? `gurt gui` downloads the one for your CPU from GURT's GitHub release and checks it against the release's `SHA256SUMS` (no release file for your version yet: it builds it with cargo). `gurt gui --setup` also installs the few libraries a window needs (EGL and xkbcommon) if your system doesn't have them. It runs X11 and Wayland, and on Windows it's a native Windows app (`gurt-app-windows-x86_64.exe`, which GURTSetupWizard.exe brings).
 
-**Sound effects 🔊**: clicks, lottery ticks + a jackpot jingle, a chime when something finishes (a buzz if it fails). The 🔊 button mutes them, and the app and the website both remember it. In the app, every skin has its own sound set: Windows 11 is soft and round, XP gets bells and a big swelly startup-style chord, and 95 is chunky square waves with a brassy ta-da. Switching skins plays its "startup" sound. They're all homemade synth lookalikes, not Microsoft's actual sound files. The website has its own 🌙/☀️ dark mode button too.
+**Sound effects 🔊**: clicks, lottery ticks + a jackpot jingle, a chime when something finishes (a buzz if it fails). Settings → sound mutes them (the footer on the website), and both remember it. In the app, every skin has its own sound set: Windows 11 is soft and round, XP gets bells and a big swelly startup-style chord, and 95 is chunky square waves with a brassy ta-da. Switching skins plays its "startup" sound. They're all homemade synth lookalikes, not Microsoft's actual sound files. The website has its own 🌙/☀️ dark mode button too.
 
-**Background music 🎵**: a chill, original shop-style bossa loop (chords, walking bass, a vibraphone-ish tune and shakers), synthesized live, no audio files. The 🎵 button pauses it and GURT remembers. It's on by default in the app and off by default on the website.
+**Background music 🎵**: a chill, original shop-style bossa loop (chords, walking bass, a vibraphone-ish tune and shakers), synthesized live, no audio files. Settings → sound turns it off or picks another tune. It's on by default in the app and off by default on the website.
 
-**No sound?** The app plays its sounds through `paplay` (PulseAudio / PipeWire), `pw-cat` or `aplay`, whichever you have.
+**No sound?** The app talks to PulseAudio, PipeWire or ALSA itself (and falls back to `pw-cat`, `paplay` or `aplay`). Settings → sound says which one it's using, or that nothing answered: installing `pipewire-pulse` or `pulseaudio` usually fixes that.
 
-**Drop in files 📥**: drag a `.deb`, `.rpm`, `.pkg.tar.zst`, `.stone`, AppImage, `.tar.gz`, `.zip`, `.flatpak`, `.exe` or `.dmg` anywhere onto the app (or open the **📥 Install a file** tab and click the big box) and gurt installs it, same as `gurt outsource <file>`. It asks first. On a narrow window the tab hides itself and a 📥 button shows up next to the Discover search instead.
+**Drop in files 📥**: drag a `.deb`, `.rpm`, `.pkg.tar.zst`, `.stone`, AppImage, `.tar.gz`, `.zip`, `.flatpak`, `.exe` or `.dmg` anywhere onto the app (or open the **Install a file** tab and click the box) and gurt installs it, same as `gurt outsource <file>`. It asks first.
 
 **Skins 🪟**: next to the light/dark button there's a skin picker: 🦆 GURT, Windows 11, Windows XP (Luna blue + the green start button), Windows 95 (grey bevels on teal), 🌴 Vaporwave and 💻 Hacker. It remembers what you pick.
 
@@ -712,7 +712,7 @@ The files go across as-is. Dependencies get translated through `deps.map`, and a
 - **`.stone`** (AerynOS): moss only installs into /usr, so `/etc` goes to `/usr/share/defaults/etc` (`/etc/xdg` → `/usr/share/xdg`), `/opt` → `/usr/lib/opt` (links and menu entries follow), `/bin`, `/lib`… → `/usr/…`. Deps are translated to moss's names (`binary(…)`, `soname(…)` work too).
 - **`.pkg`** (macOS): a real installer, the one you double-click (product archive: Distribution + PackageInfo + Bom + Payload). macOS only lets installers into /usr/local, so `usr/…` → `usr/local/…`, and a `Foo.app` goes to /Applications (its name and version come from its Info.plist). gurt writes it itself, no Mac needed. Linux programs inside one still won't run on a Mac: gurt warns when it sees them.
 
-Making AppImages uses appimagetool, which gurt downloads for you. In the app it's **The Congurter™** (📥 Install a file tab): drop a package in the hopper, pick a format, smash the 🔘, and it drops into the **Download Zone™** as `<file>-converted.<ext>`. Hit ⬇️ retrieve to put it in your Downloads.
+Making AppImages uses appimagetool, which gurt downloads for you. In the app it's **The Congurter™** (the Install a file tab): drop a package in the hopper, turn the dial to a format, smash CONGURT, and it drops into the **Download Zone™** as `<file>-converted.<ext>`. Hit ⬇️ retrieve to put it in your Downloads.
 
 **Double-click a `.gurt` file** and it opens in GURT, ready to install. GURT registers the file type the first time you open the app.
 
@@ -799,12 +799,12 @@ On gurtproject.org: **compare** on an app's card adds it to the compare tray (up
 - **Achievements 🏆:** 22 of them (and maybe a few more 👀), like baby steps, night owl, time traveler, why tho (turning a Windows .exe into a .deb) and legendary pull. `gurt achievements`, or 🏆 on the Installed tab. They pop up as you unlock them.
 - **Lottery streaks:** spin once a day to keep your 🔥 streak. Every spin rolls a rarity (⚪ common, 💙 rare, 💜 epic, 🌈 legendary), and legendary pulls come from a pool of extra weird apps. Legendary odds start at 1% and go up 0.5% per streak day, up to 5%. The app and `gurt lottery` share one streak.
 - **Skins + music:** 🌴 Vaporwave and 💻 Hacker skins join GURT, Windows 11, XP and 95, each with its own sound effects. The 🎵 picker next to them has 4 tracks (🛍️ shop, 🌧️ lofi, 👾 chiptune, 🌆 synthwave), or auto, which matches the skin. Every track is synthesized live, no audio files.
-- **GURT keys 🔑:** got a key (`GURT-XXXX-XXXX-XXXX`)? `gurt redeem <key>`, or look → redeem a key in the app. What it unlocks? That's for you to find out 👀 Some keys get handed out, some are hidden. `gurt redeem list` shows what you've unlocked.
+- **GURT keys 🔑:** got a key (`GURT-XXXX-XXXX-XXXX`)? `gurt redeem <key>`, or Settings → redeem a key in the app. What it unlocks? That's for you to find out 👀 Some keys get handed out, some are hidden. `gurt redeem list` shows what you've unlocked.
 - **Cursed Congurter™:** feed it a `.dmg`, or ask it to turn a `.deb` into a `.deb`, and it shakes, smokes and glitches out 💀 An `.exe` still converts, but it'll let you know it's cursed.
 
 ## Oops buttons: undo, rollback, hold, export/import ⏪
 
-In the app, the **Installed** tab has 📤 export my list (saves `gurt-list-<date>.txt` to your Downloads) and 📥 import a list.
+In the app, the **Installed** tab has export my list (saves `gurt-list-<date>.txt` to your Downloads) and import a list.
 
 ```sh
 gurt undo                 # take back the last thing gurt did: an install, a remove, an upgrade (all of it, as one step)

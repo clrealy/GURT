@@ -1,4 +1,4 @@
-//! the six tabs
+//! the tabs: Discover, Installed, Updates, Desktops, Setup (Install a file is congurter.rs, Settings settings.rs)
 use crate::app::{verb, Act, After, App, Dialog, Hit, Lotto};
 use crate::data::{self, fmt_size, InstHit};
 use crate::skin::{hex, mono, monob, sans, sansb, Pal, Skin};
@@ -67,6 +67,7 @@ pub enum Row {
     Gh(usize),
     Inst(usize),
     Outside(String, String),
+    Hand(usize),
     Up(usize),
     De(usize),
     Empty(String),
@@ -88,6 +89,7 @@ pub enum Btn {
     Run(Act),
     Cmp(String),
     Pick(String),
+    Open(String),
     Done,
 }
 
@@ -100,6 +102,38 @@ fn row_h(app: &App, r: &Row) -> f32 {
         Row::Gh(_) => if narrow { 112.0 } else { 58.0 },
         _ => if narrow { 98.0 } else { 46.0 },
     }
+}
+
+// ── the page: the list on the left, a 270px column of small boxes on the right (when the window's wide enough) ──
+const SIDE: f32 = 270.0;
+pub fn wide(app: &App) -> bool {
+    app.width >= 940.0
+}
+/// → (main, side) areas
+pub fn columns(ui: &Ui, side: f32) -> (Rect, Rect) {
+    let f = ui.available_rect_before_wrap();
+    let x = f.right() - side;
+    (Rect::from_min_max(f.min, pos2(x - 8.0, f.bottom())), Rect::from_min_max(pos2(x, f.top()), f.max))
+}
+pub fn column(ui: &mut Ui, r: Rect) -> Ui {
+    let mut c = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Min)));
+    c.set_clip_rect(r.expand(1.0));
+    c.spacing_mut().item_spacing.y = 8.0;
+    c
+}
+/// the part of a box above its list (the search field, buttons)
+fn strip<R>(ui: &mut Ui, p: &Pal, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let r = egui::Frame::new().inner_margin(egui::Margin::symmetric(9, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        add(ui)
+    });
+    let b = r.response.rect;
+    ui.painter().line_segment([b.left_bottom(), b.right_bottom()], Stroke::new(1.0, if p.skin == Skin::W95 { hex(0x808080) } else { p.line }));
+    r.inner
+}
+pub fn text(ui: &mut Ui, p: &Pal, t: &str) {
+    ui.add(egui::Label::new(egui::RichText::new(t).font(sans(12.5)).color(p.muted)).wrap());
 }
 
 pub fn rows(app: &mut App, ui: &mut Ui, rows: &[Row], id: &str) {
@@ -155,8 +189,8 @@ fn draw_row(app: &mut App, ui: &mut Ui, row: &Row, rect: Rect, sep: bool) {
             if m.foss == "closed" {
                 chips.push(("closed source".into(), ChipKind::Closed, format!("closed source: nobody outside the company can check what's in it (license: {})", m.license)));
             }
-            let mut btns = install_btns(app, &m.name);
-            btns.push(("compare".into(), Kind::Ghost, Btn::Cmp(m.name.clone())));
+            let mut btns = vec![("compare".into(), Kind::Ghost, Btn::Cmp(m.name.clone()))];
+            btns.extend(install_btns(app, &m.name));
             Card { icon: m.name.clone(), name: m.name.clone(), src: "gurt".into(), ver: m.ver.clone(), desc: m.desc.clone(), extra: String::new(), chips, btns }
         }
         Row::Dirt(i) => {
@@ -208,22 +242,32 @@ fn draw_row(app: &mut App, ui: &mut Ui, row: &Row, rect: Rect, sep: bool) {
             }
             let s = it.spec.clone();
             let btns = vec![
-                ("remove".into(), Kind::Danger, Btn::Run(verb(&["-y", "remove", &s], "Remove", &s))),
-                ("rollback".into(), Kind::Ghost, Btn::Run(verb(&["-y", "rollback", &s], "Roll back", &s))),
                 if it.held {
                     ("unhold".into(), Kind::Ghost, Btn::Run(verb(&["-y", "unhold", &s], "Unhold", &s)))
                 } else {
                     ("hold".into(), Kind::Ghost, Btn::Run(verb(&["-y", "hold", &s], "Hold", &s)))
                 },
+                ("rollback".into(), Kind::Ghost, Btn::Run(verb(&["-y", "rollback", &s], "Roll back", &s))),
+                ("remove".into(), Kind::Danger, Btn::Run(verb(&["-y", "remove", &s], "Remove", &s))),
             ];
             Card { icon: it.name.clone(), name: it.name.clone(), src, ver: it.ver.clone(), desc: it.desc.clone(), extra: String::new(), chips, btns }
         }
         Row::Outside(n, how) => {
             let st = app.st.clone();
             let desc = st.pkg(n).map(|m| m.desc.clone()).unwrap_or_default();
-            let src = if how == "on your PATH" || how == "/opt" { "system".to_string() } else { how.clone() };
+            let src_is = !(how == "on your PATH" || how == "/opt" || how == "AppImage");
+            let src = if src_is { how.clone() } else if how == "on your PATH" { "system".into() } else { "by hand".to_string() };
             Card { icon: n.clone(), name: n.clone(), src, ver: String::new(), desc, extra: String::new(),
-                chips: vec![(format!("installed ✓ ({how})"), ChipKind::Ok, format!("installed with {}, not with gurt", data::how_label(how)))], btns: vec![] }
+                chips: if src_is { vec![] } else { vec![(how.clone(), ChipKind::Plain, format!("installed with {}, not with gurt", data::how_label(how)))] }, btns: vec![] }
+        }
+        Row::Hand(i) => {
+            let st = app.st.clone();
+            let a = &st.byhand[*i];
+            let desc = if a.desc.is_empty() { a.place.clone() } else { a.desc.clone() };
+            let btns = if a.run.is_empty() { vec![] } else { vec![("open".into(), Kind::Ghost, Btn::Open(a.run.clone()))] };
+            let place = if a.desc.is_empty() { String::new() } else { a.place.clone() };
+            Card { icon: if a.icon.is_empty() { a.name.clone() } else { a.icon.clone() }, name: a.name.clone(), src: "by hand".into(), ver: String::new(), desc, extra: String::new(),
+                chips: if place.is_empty() { vec![] } else { vec![(place, ChipKind::Plain, "you unpacked this one yourself: gurt can't update it. to get rid of it, delete its folder".into())] }, btns }
         }
         Row::Up(i) => {
             let Some(Ok(ups)) = &app.ups else { return };
@@ -261,6 +305,13 @@ pub fn click(app: &mut App, b: Btn) {
             app.picked.insert(n);
             app.sound.play("pick");
         }
+        Btn::Open(f) => {
+            let dir = std::path::Path::new(&f).parent().map(|d| d.to_path_buf()).unwrap_or_else(data::home);
+            let quiet = std::process::Stdio::null;
+            if std::process::Command::new(&f).current_dir(dir).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().is_err() {
+                app.toast(format!("couldn't start {f}"));
+            }
+        }
         Btn::Done => {}
     }
 }
@@ -284,7 +335,7 @@ pub fn install_btns(app: &App, spec: &str) -> Vec<(String, Kind, Btn)> {
     }
 }
 
-fn elide(ui: &Ui, text: &str, font: egui::FontId, col: Color32, width: f32, rows: usize) -> std::sync::Arc<egui::Galley> {
+pub fn elide(ui: &Ui, text: &str, font: egui::FontId, col: Color32, width: f32, rows: usize) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple(text.to_string(), font, col, width.max(10.0));
     job.wrap.max_rows = rows;
     job.wrap.break_anywhere = rows == 1;
@@ -292,10 +343,17 @@ fn elide(ui: &Ui, text: &str, font: egui::FontId, col: Color32, width: f32, rows
     ui.painter().layout_job(job)
 }
 
+/// "aur/ 1.2-1" ("by hand" isn't a source: no slash)
+fn origin_line(c: &Card) -> String {
+    let slash = if c.src.contains(' ') { "" } else { "/" };
+    format!("{}{slash} {}", c.src, c.ver).trim().to_string()
+}
+
 /// one row: logo · name src/ ver | what it is | chips | buttons. narrow windows stack it
 pub fn card_ui(app: &mut App, ui: &mut Ui, c: &Card, rect: Rect, sep: bool) -> Option<Btn> {
     let p = app.pal;
     let hov = ui.rect_contains_pointer(rect);
+    let narrow = app.width < 720.0;
     let (ink, sub) = match (hov, p.hl_ink) {
         (true, Some(hi)) => (hi, hex(0xdfe9ff)),
         _ => (p.ink, p.muted),
@@ -313,7 +371,6 @@ pub fn card_ui(app: &mut App, ui: &mut Ui, c: &Card, rect: Rect, sep: bool) -> O
             ui.painter().line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, p.line));
         }
     }
-    let narrow = app.width < 720.0;
     let pad = 10.0;
     let ico = 24.0;
     let name_col = if p.skin == Skin::Vapor { p.accent } else { ink };
@@ -328,8 +385,18 @@ pub fn card_ui(app: &mut App, ui: &mut Ui, c: &Card, rect: Rect, sep: bool) -> O
     let btn_area = |ui: &mut Ui, r: Rect, clicked: &mut Option<Btn>| {
         let mut child = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
         child.spacing_mut().item_spacing.x = 5.0;
-        for (label, kind, b) in c.btns.iter().rev() {
+        for (i, (label, kind, b)) in c.btns.iter().rev().enumerate() {
             let on = matches!(b, Btn::Cmp(n) if cmp.contains(n));
+            // a calm list: the row under the mouse gets all its buttons (and their colors), the others just the last one
+            if !narrow && !hov && i > 0 && !on && !matches!(b, Btn::Done) {
+                child.scope(|ui| {
+                    ui.set_invisible();
+                    w::btn(ui, &p, label, *kind, true);
+                });
+                continue;
+            }
+            let calm = Kind::Ghost;
+            let kind = if narrow || hov { kind } else { &calm };
             let resp = match b {
                 Btn::Done => w::chip(&mut child, &p, label, ChipKind::Ok),
                 Btn::Cmp(_) => w::btn_on(&mut child, &p, label, on, true).on_hover_text("compare side by side"),
@@ -359,12 +426,12 @@ pub fn card_ui(app: &mut App, ui: &mut Ui, c: &Card, rect: Rect, sep: bool) -> O
     if !narrow {
         let cy = rect.center().y;
         let ir = Rect::from_center_size(pos2(rect.left() + pad + ico / 2.0, cy), vec2(ico, ico));
-        app.icon(ui, ir, &c.icon);
+        app.icon(ui, ir, &c.icon, &c.name);
         // buttons first, from the right: they decide how much room is left
         let bw_guess = c.btns.iter().map(|(l, _, _)| 16.0 + 7.4 * l.chars().count() as f32 + if p.skin == Skin::Hacker { 30.0 } else { 0.0 }).sum::<f32>() + 6.0 * c.btns.len() as f32;
         let br = Rect::from_min_max(pos2(rect.right() - pad - bw_guess.max(10.0) - 40.0, rect.top()), pos2(rect.right() - pad, rect.bottom()));
         let used = btn_area(ui, br, &mut clicked);
-        let right_edge = rect.right() - pad - used - 10.0;
+        let right_edge = rect.right() - pad - if c.btns.is_empty() { 0.0 } else { used + 10.0 };
         let chip_w: f32 = c.chips.iter().map(|(t, _, _)| 14.0 + 6.8 * t.chars().count() as f32).sum::<f32>() + 4.0 * c.chips.len() as f32;
         let chip_x = right_edge - chip_w;
         chip_area(ui, Rect::from_min_max(pos2(chip_x, rect.top()), pos2(right_edge, rect.bottom())));
@@ -372,12 +439,9 @@ pub fn card_ui(app: &mut App, ui: &mut Ui, c: &Card, rect: Rect, sep: bool) -> O
         let x0 = ir.right() + 8.0;
         let col_w = (rect.width() * 0.22).max(150.0);
         let g = elide(ui, &name_txt, monob(13.0), name_col, col_w - 8.0, 1);
-        let line2 = format!("{}/ {}", c.src, c.ver);
-        if c.extra.is_empty() || true {
-            ui.painter().galley(pos2(x0, cy - g.size().y + 1.0), g, name_col);
-            let g2 = elide(ui, line2.trim(), mono(11.0), src_col, col_w - 8.0, 1);
-            ui.painter().galley(pos2(x0, cy + 2.0), g2, ver_col);
-        }
+        ui.painter().galley(pos2(x0, cy - g.size().y + 1.0), g, name_col);
+        let g2 = elide(ui, &origin_line(c), mono(11.0), src_col, col_w - 8.0, 1);
+        ui.painter().galley(pos2(x0, cy + 2.0), g2, ver_col);
         let dx = rect.left() + pad + ico + 8.0 + col_w + 6.0;
         let dw = (chip_x - dx - 10.0).max(40.0);
         let dg = elide(ui, &desc, sans(13.5), ink, dw, if c.extra.is_empty() { 2 } else { 1 });
@@ -395,12 +459,12 @@ pub fn card_ui(app: &mut App, ui: &mut Ui, c: &Card, rect: Rect, sep: bool) -> O
     } else {
         let top = rect.top() + 8.0;
         let ir = Rect::from_min_size(pos2(rect.left() + pad, top), vec2(ico, ico));
-        app.icon(ui, ir, &c.icon);
+        app.icon(ui, ir, &c.icon, &c.name);
         let x0 = ir.right() + 8.0;
         let g = elide(ui, &name_txt, monob(13.0), name_col, rect.width() * 0.6, 1);
         let gw = g.size().x;
         ui.painter().galley(pos2(x0, top + 4.0), g, name_col);
-        ui.painter().text(pos2(x0 + gw + 6.0, top + 5.0), Align2::LEFT_TOP, format!("{}/ {}", c.src, c.ver).trim(), mono(11.0), src_col);
+        ui.painter().text(pos2(x0 + gw + 6.0, top + 5.0), Align2::LEFT_TOP, origin_line(c), mono(11.0), src_col);
         let dg = elide(ui, &desc, sans(13.0), ink, rect.width() - 2.0 * pad, 2);
         let dy = top + ico + 6.0;
         let dh = dg.size().y;
@@ -419,79 +483,146 @@ pub fn card_ui(app: &mut App, ui: &mut Ui, c: &Card, rect: Rect, sep: bool) -> O
 }
 
 // ── Discover ──
+fn pick_src(app: &mut App, src: &str) {
+    if app.src == src {
+        return;
+    }
+    app.sound.play("click");
+    if src == "dirt" {
+        app.dialog = Some(Dialog::DirtGate);
+    } else {
+        set_src(app, src);
+    }
+}
+fn sources(st: &data::State) -> Vec<(&'static str, &'static str)> {
+    SOURCES.into_iter().filter(|s| st.src_ok(s.0) && (s.0 != "nix" || st.nix)).collect()
+}
+fn sync_link(ui: &mut Ui, p: &Pal) -> bool {
+    w::link(ui, p, "sync").on_hover_text("get the newest list of apps (gurt sync)").clicked()
+}
+
 pub fn discover(app: &mut App, ui: &mut Ui) {
     let p = app.pal;
     let st = app.st.clone();
-    // source buttons
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for &(src, sub) in SOURCES.iter().filter(|s| st.src_ok(s.0)) {
-            if src == "nix" && !st.nix {
-                continue;
-            }
-            if w::src_btn(ui, &p, src, sub, app.src == src, src == "dirt").clicked() && app.src != src {
-                app.sound.play("click");
-                if src == "dirt" {
-                    app.dialog = Some(Dialog::DirtGate);
-                } else {
-                    set_src(app, src);
+    if !wide(app) {
+        // the sources in one row you can scroll sideways
+        egui::ScrollArea::horizontal().id_salt("srcstrip").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (src, sub) in sources(&st) {
+                    if w::src_btn(ui, &p, src, sub, app.src == src, src == "dirt").clicked() {
+                        pick_src(app, src);
+                    }
+                }
+            });
+        });
+        ui.add_space(2.0);
+        discover_list(app, ui);
+        return;
+    }
+    let (l, r) = columns(ui, SIDE);
+    let mut side = column(ui, r);
+    egui::ScrollArea::vertical().id_salt("srcside").show(&mut side, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let mut sync = false;
+        w::box_ex(ui, &p, "Sources", false, |ui| sync = sync_link(ui, &p), |ui| {
+            ui.add_space(3.0);
+            for (src, sub) in sources(&st) {
+                if w::src_row(ui, &p, src, sub, app.src == src, src == "dirt").clicked() {
+                    pick_src(app, src);
                 }
             }
-        }
-    });
-    ui.add_space(6.0);
-    if app.src != "gurt" {
-        w::hint(ui, &p, blurb(&app.src));
-        ui.add_space(4.0);
-    }
-    // search
-    let main = app.src == "gurt";
-    let mut enter = false;
-    let narrow = app.width < 720.0;
-    let hint = if main { "search Main GURT… (Enter searches every source)".to_string() } else if app.src == "dirt" { "search DIRT…".to_string() } else { format!("search {}/… and hit Enter", app.src) };
-    let field = |app: &mut App, ui: &mut Ui, wdt: f32, enter: &mut bool| {
-        let te = egui::TextEdit::singleline(&mut app.q).hint_text(hint.clone()).font(mono(14.0)).margin(vec2(10.0, 7.0)).desired_width(wdt);
-        let r = ui.add(te);
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            *enter = true;
-        }
-        if r.changed() && app.q.is_empty() {
-            app.all_open = false;
-            app.all = None;
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::Slash)) && !r.has_focus() && app.dialog.is_none() && !ui.ctx().egui_wants_keyboard_input() {
-            r.request_focus();
-        }
-    };
-    let buttons = |app: &mut App, ui: &mut Ui, enter: &mut bool| {
-        if main && w::btn_ex(ui, &p, "search everywhere", Kind::Primary, false, false, !app.busy()).clicked() {
-            *enter = true;
-        }
-        more_menu(app, ui, "discover", &[("install a file", 1), ("convert a package", 2), ("app lottery", 3)]);
-    };
-    if narrow {
-        field(app, ui, ui.available_width(), &mut enter);
-        ui.horizontal(|ui| buttons(app, ui, &mut enter));
-    } else {
-        ui.horizontal(|ui| {
-            let room = ui.available_width() - if main { 260.0 } else { 100.0 };
-            field(app, ui, room, &mut enter);
-            buttons(app, ui, &mut enter);
+            ui.add_space(4.0);
         });
+        if sync {
+            app.go(Act::new(&["sync"]));
+        }
+        w::boxed(ui, &p, "App lottery", |ui| {
+            text(ui, &p, "a random app. spin every day: longer streaks, better odds of a legendary one.");
+            if w::btn(ui, &p, "spin", Kind::Primary, false).clicked() {
+                if app.src != "gurt" {
+                    set_src(app, "gurt");
+                }
+                spin(app, false);
+            }
+        });
+    });
+    let mut main = column(ui, l);
+    discover_list(app, &mut main);
+}
+
+fn discover_list(app: &mut App, ui: &mut Ui) {
+    let p = app.pal;
+    let main = app.src == "gurt";
+    let title = match app.src.as_str() {
+        "gurt" => "Main GURT".to_string(),
+        "dirt" => "DIRT".into(),
+        s => SOURCES.iter().find(|x| x.0 == s).map(|x| x.1.to_string()).unwrap_or_else(|| format!("{s}/")),
+    };
+    let n = match app.src.as_str() { "gurt" => app.st.main.len(), "dirt" => app.st.dirtpkgs.len(), _ => 0 };
+    let (lone, tiny) = (!wide(app), app.width < 500.0);
+    let (mut sync, mut lotto) = (false, false);
+    w::box_ex(ui, &p, &title, false, |ui| {
+        if lone {
+            sync = sync_link(ui, &p);
+            lotto = w::link(ui, &p, "app lottery").clicked();
+        }
+        if n > 0 && !(lone && tiny) {
+            w::note(ui, &p, &format!("{} apps", thousands(n)));
+        }
+    }, |ui| discover_rows(app, ui, main));
+    if sync {
+        app.go(Act::new(&["sync"]));
     }
+    if lotto {
+        if !main {
+            set_src(app, "gurt");
+        }
+        spin(app, false);
+    }
+}
+fn thousands(n: usize) -> String {
+    if n < 1000 { n.to_string() } else { format!("{},{:03}", n / 1000, n % 1000) }
+}
+
+fn discover_rows(app: &mut App, ui: &mut Ui, main: bool) {
+    let p = app.pal;
+    let st = app.st.clone();
+    let mut enter = false;
+    let hint = if main { "search… (or a full name like aur/yay)".to_string() } else if app.src == "dirt" { "search DIRT…".to_string() } else { format!("search {}/ and hit Enter", app.src) };
+    let q = strip(ui, &p, |ui| {
+        if !main {
+            text(ui, &p, blurb(&app.src));
+        }
+        ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // the button takes what it needs, the field gets the rest
+            if main && w::btn_ex(ui, &p, if app.width < 500.0 { "everywhere" } else { "search everywhere" }, Kind::Primary, false, false, !app.busy()).on_hover_text("every source at once (Enter does it too)").clicked() {
+                enter = true;
+            }
+            let te = egui::TextEdit::singleline(&mut app.q).hint_text(hint).font(mono(14.0)).margin(vec2(9.0, 6.0)).desired_width(f32::INFINITY);
+            let r = ui.add(te);
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                enter = true;
+            }
+            if r.changed() && app.q.is_empty() {
+                app.all_open = false;
+                app.all = None;
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Slash)) && !r.has_focus() && app.dialog.is_none() && !ui.ctx().egui_wants_keyboard_input() {
+                r.request_focus();
+            }
+        }));
+        // a full name typed in: install it straight away
+        let q = app.q.trim().to_string();
+        let direct = q.contains('/') && !q.starts_with("http") && data::spec_ok(&q) && q.split('/').next().is_some_and(|s| SOURCES.iter().any(|x| x.0 == s) || s == "gh");
+        if direct && w::btn_ex(ui, &p, &format!("install {q}"), Kind::Primary, false, false, !app.busy()).clicked() {
+            app.go(verb(&["-y", "install", &q], "Install", &q));
+        }
+        q
+    });
     if enter {
         if main { app.search_all() } else { app.search_src() }
     }
-    if main {
-        w::hint_mono(ui, &p, "tip: aur/yay, apt/cowsay, flatpak/gimp… type a full name with a source and hit install");
-    }
-    // a full spec typed in: install it straight away
-    let q = app.q.trim().to_string();
-    let direct = q.contains('/') && !q.starts_with("http") && data::spec_ok(&q) && q.split('/').next().is_some_and(|s| SOURCES.iter().any(|x| x.0 == s) || s == "gh");
-    if direct && w::btn_ex(ui, &p, &format!("install {q}"), Kind::Primary, false, false, !app.busy()).clicked() {
-        app.go(verb(&["-y", "install", &q], "Install", &q));
-    }
-    ui.add_space(6.0);
     let mut list: Vec<Row> = Vec::new();
     if app.lotto.as_ref().is_some_and(|l| !l.in_setup) {
         list.push(Row::Lotto);
@@ -552,7 +683,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
     }
     // the compare tray
     if !app.cmp.is_empty() {
-        ui.horizontal(|ui| {
+        strip(ui, &p, |ui| ui.horizontal(|ui| {
             ui.label(egui::RichText::new(format!("{}{}", app.cmp.join(" · "), if app.cmp.len() < 2 { "  (pick one more)" } else { "" })).font(mono(12.5)).color(p.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if w::btn_ex(ui, &p, "compare", Kind::Primary, true, false, app.cmp.len() >= 2).clicked() {
@@ -566,8 +697,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
                     app.cmp.clear();
                 }
             });
-        });
-        ui.add_space(4.0);
+        }));
     }
     rows(app, ui, &list, "maingrid");
 }
@@ -592,65 +722,22 @@ pub fn set_src(app: &mut App, src: &str) {
     }
 }
 
-/// a "… more" menu: the stuff you don't need every day
-fn more_menu(app: &mut App, ui: &mut Ui, id: &'static str, items: &[(&str, u8)]) {
-    let p = app.pal;
-    let r = w::btn_on(ui, &p, "… more", app.more_open == Some(id), false);
-    if r.clicked() {
-        app.more_open = if app.more_open == Some(id) { None } else { Some(id) };
-    }
-    if app.more_open != Some(id) {
+fn export_list(app: &mut App) {
+    let out = data::unique_path(&data::downloads_dir(), &format!("gurt-list-{}.txt", today_ymd()));
+    let o = out.display().to_string();
+    app.go(Act::new(&["export", &o]));
+    app.toast(format!("saving your list to {o}. on another computer (any distro): Installed → import a list"));
+}
+fn import_list(app: &mut App) {
+    let Some(f) = pick_file("pick a list you exported") else { return };
+    let n = std::fs::read_to_string(&f).unwrap_or_default().lines().filter(|l| !l.split('#').next().unwrap_or("").trim().is_empty()).count();
+    if n == 0 {
+        app.toast("that list is empty");
         return;
     }
-    let ctx = ui.ctx().clone();
-    let mut pick = None;
-    let a = egui::Area::new(egui::Id::unique(("more", id))).order(egui::Order::Foreground).fixed_pos(pos2((r.rect.right() - 190.0).max(8.0), r.rect.bottom() + 4.0)).show(&ctx, |ui| {
-        w::panel(ui, &p, |ui| {
-            ui.set_width(170.0);
-            for (label, k) in items {
-                let kind = if *k == 3 { Kind::Primary } else { Kind::Ghost };
-                if w::btn(ui, &p, label, kind, true).clicked() {
-                    pick = Some(*k);
-                }
-            }
-        });
-    });
-    if pick.is_some() || (ctx.input(|i| i.pointer.any_click()) && !a.response.contains_pointer() && !r.clicked()) || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        app.more_open = None;
-    }
-    match (id, pick) {
-        ("discover", Some(1)) => {
-            if let Some(f) = pick_file("pick a package to install") {
-                app.install_file(f);
-            }
-        }
-        ("discover", Some(2)) => {
-            app.tab = crate::app::Tab::Files;
-            app.load_zone();
-        }
-        ("discover", Some(3)) => spin(app, false),
-        ("installed", Some(1)) => {
-            let out = data::unique_path(&data::downloads_dir(), &format!("gurt-list-{}.txt", today_ymd()));
-            let o = out.display().to_string();
-            app.go(Act::new(&["export", &o]));
-            app.toast(format!("saving your list to {o}. on another computer (any distro): Installed → import a list"));
-        }
-        ("installed", Some(2)) => {
-            if let Some(f) = pick_file("pick a list you exported") {
-                let n = std::fs::read_to_string(&f).unwrap_or_default().lines().filter(|l| !l.split('#').next().unwrap_or("").trim().is_empty()).count();
-                if n == 0 {
-                    app.toast("that list is empty");
-                } else {
-                    let name = f.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-                    let fp = f.display().to_string();
-                    app.go(Act::new(&["-y", "import", &fp]).ask(format!("Install {n} package(s) from {name}?"), "gurt installs everything on the list. Already-installed ones get skipped."));
-                }
-            }
-        }
-        ("installed", Some(3)) => app.open_dialog(Dialog::History(vec![]), || Dialog::History(data::history())),
-        ("installed", Some(4)) => app.open_dialog(Dialog::Achievements(None), || Dialog::Achievements(Some(data::achievements()))),
-        _ => {}
-    }
+    let name = f.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+    let fp = f.display().to_string();
+    app.go(Act::new(&["-y", "import", &fp]).ask(format!("Install {n} package(s) from {name}?"), "gurt installs everything on the list. Already-installed ones get skipped."));
 }
 
 fn today_ymd() -> String {
@@ -762,31 +849,181 @@ fn lotto_row(app: &mut App, ui: &mut Ui, rect: Rect) {
     }
 }
 
-// ── Installed ──
+// ── Installed: your apps, and next to them the extras (history + achievements) ──
 pub fn installed(app: &mut App, ui: &mut Ui) {
     let p = app.pal;
-    let narrow = app.width < 720.0;
-    if narrow {
-        ui.add(egui::TextEdit::singleline(&mut app.iq).hint_text("filter installed…").font(mono(14.0)).margin(vec2(10.0, 7.0)).desired_width(ui.available_width()));
-    }
-    ui.horizontal_wrapped(|ui| {
-        if !narrow {
-            let te = egui::TextEdit::singleline(&mut app.iq).hint_text("filter installed…").font(mono(14.0)).margin(vec2(10.0, 7.0)).desired_width((ui.available_width() - 340.0).max(120.0));
-            ui.add(te);
-        }
-        let label = if app.bysize && app.sizes.is_none() { "measuring…" } else { "biggest first" };
-        if w::btn_on(ui, &p, label, app.bysize, false).on_hover_text("sort by how much disk each app takes").clicked() {
-            app.bysize = !app.bysize;
-            if app.bysize && app.sizes.is_none() {
-                app.load_sizes();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (label, ex) in [("apps", false), ("extras", true)] {
+            if w::btn_on(ui, &p, label, app.extras == ex, false).clicked() && app.extras != ex {
+                app.sound.play("click");
+                if ex { app.show_extras() } else { app.extras = false }
             }
         }
-        if w::btn(ui, &p, "free up space", Kind::Ghost, false).on_hover_text("caches, trash + leftovers you can toss, and what's biggest on your disk").clicked() {
-            app.open_dialog(Dialog::Disk(None), || Dialog::Disk(Some(data::disk())));
-        }
-        more_menu(app, ui, "installed", &[("export my list", 1), ("import a list", 2), ("history", 3), ("achievements", 4)]);
     });
-    ui.add_space(8.0);
+    ui.add_space(2.0);
+    if app.extras {
+        extras(app, ui);
+        return;
+    }
+    if !wide(app) {
+        ui.horizontal_wrapped(|ui| {
+            for b in ["export my list", "import a list", "free up space"] {
+                if w::btn(ui, &p, b, Kind::Ghost, true).clicked() {
+                    installed_btn(app, b);
+                }
+            }
+        });
+        installed_list(app, ui);
+        return;
+    }
+    let (l, r) = columns(ui, SIDE);
+    let mut side = column(ui, r);
+    w::boxed(&mut side, &p, "Your list", |ui| {
+        text(ui, &p, "every app gurt installed, in one small file. import it on another computer, any distro, and gurt gets them all.");
+        ui.horizontal(|ui| {
+            for b in ["export my list", "import a list"] {
+                if w::btn(ui, &p, b, Kind::Ghost, true).clicked() {
+                    installed_btn(app, b);
+                }
+            }
+        });
+    });
+    w::boxed(&mut side, &p, "Disk", |ui| {
+        text(ui, &p, "caches, leftovers and what's biggest on your computer.");
+        if w::btn(ui, &p, "free up space", Kind::Ghost, true).clicked() {
+            installed_btn(app, "free up space");
+        }
+    });
+    let mut main = column(ui, l);
+    installed_list(app, &mut main);
+}
+fn installed_btn(app: &mut App, b: &str) {
+    match b {
+        "export my list" => export_list(app),
+        "import a list" => import_list(app),
+        _ => app.open_dialog(Dialog::Disk(None), || Dialog::Disk(Some(data::disk()))),
+    }
+}
+fn installed_list(app: &mut App, ui: &mut Ui) {
+    let p = app.pal;
+    let by = (app.bysize, app.sizes.is_none());
+    let mut flip = false;
+    w::box_ex(ui, &p, "Installed apps", false, |ui| {
+        let t = match by { (true, true) => "measuring…", (true, false) => "a to z", _ => "biggest first" };
+        flip = w::link(ui, &p, t).on_hover_text("sort by how much disk each app takes, or by name").clicked();
+    }, |ui| {
+        strip(ui, &p, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut app.iq).hint_text("filter…").font(mono(14.0)).margin(vec2(9.0, 6.0)).desired_width(f32::INFINITY));
+        });
+        installed_rows(app, ui);
+    });
+    if flip {
+        app.bysize = !app.bysize;
+        if app.bysize && app.sizes.is_none() {
+            app.load_sizes();
+        }
+    }
+}
+
+fn extras(app: &mut App, ui: &mut Ui) {
+    let p = app.pal;
+    if wide(app) {
+        let (l, r) = columns(ui, 390.0);
+        let mut side = column(ui, r);
+        achievements(app, &mut side, &p);
+        let mut main = column(ui, l);
+        history(app, &mut main, &p, true);
+    } else {
+        egui::ScrollArea::vertical().id_salt("extras").auto_shrink([false, false]).show(ui, |ui| {
+            achievements(app, ui, &p);
+            ui.add_space(8.0);
+            history(app, ui, &p, false);
+        });
+    }
+}
+fn history(app: &mut App, ui: &mut Ui, p: &Pal, scroll: bool) {
+    let last_tx = app.hist.first().map(|i| i.tx.clone()).unwrap_or_default();
+    let mut undo = false;
+    let some = !app.hist.is_empty();
+    w::box_ex(ui, p, "History", false, |ui| {
+        if some {
+            undo = w::link(ui, p, "undo last").on_hover_text("take back the last thing gurt did (gurt undo)").clicked();
+        }
+    }, |ui| {
+        w::list_frame(ui, p, |ui| {
+            let items = &app.hist[..if scroll { app.hist.len() } else { app.hist.len().min(60) }];
+            if items.is_empty() {
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new("nothing yet: what you install and remove shows up here").font(sans(13.0)).color(p.muted));
+                });
+                return;
+            }
+            let line = |ui: &mut Ui, n: usize| {
+                let i = &items[n];
+                let last = if last_tx.is_empty() { n == 0 } else { i.tx == last_tx };
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+                let (y, pt) = (r.center().y, ui.painter());
+                let sign = if i.what == "install" { "+" } else { "−" };
+                pt.text(pos2(r.left() + 16.0, y), Align2::CENTER_CENTER, sign, monob(14.0), if i.what == "install" { p.good } else { p.bad });
+                let g = elide(ui, &i.app, monob(12.5), if last { p.link } else { p.ink }, r.width() * 0.42, 1);
+                pt.galley(pos2(r.left() + 30.0, y - g.size().y / 2.0), g, p.ink);
+                if r.width() > 420.0 {
+                    let what = if i.what != "install" { "removed" } else if i.ver.is_empty() { "installed" } else { &i.ver };
+                    let g = elide(ui, what, mono(11.5), p.muted, r.width() * 0.25, 1);
+                    pt.galley(pos2(r.left() + r.width() * 0.48, y - g.size().y / 2.0), g, p.muted);
+                }
+                pt.text(pos2(r.right() - 12.0, y), Align2::RIGHT_CENTER, &i.when, mono(11.5), p.muted);
+                pt.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, p.line));
+            };
+            if scroll {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::ScrollArea::vertical().id_salt("hist").auto_shrink([false, true]).show_rows(ui, 24.0, items.len(), |ui, range| range.for_each(|n| line(ui, n)));
+            } else {
+                (0..items.len()).for_each(|n| line(ui, n));
+            }
+        });
+    });
+    if undo {
+        app.go(Act::new(&["-y", "undo"]).ask("Undo the last thing gurt did?", "Undo again puts it back."));
+    }
+}
+/// one line each: ✓ what you got, the rest greyed out
+fn achievements(app: &App, ui: &mut Ui, p: &Pal) {
+    let items = app.achs.as_deref();
+    let count = items.map(|a| format!("{}/{}", a.iter().filter(|i| i.got).count(), a.len())).unwrap_or_default();
+    w::box_ex(ui, p, &format!("Achievements {count}"), false, |_| {}, |ui| {
+        w::list_frame(ui, p, |ui| {
+            egui::ScrollArea::vertical().id_salt("achs").max_height(ui.available_height().max(320.0)).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(5.0);
+                if items.is_none() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        ui.label(egui::RichText::new("counting trophies…").font(sans(13.0)).color(p.muted));
+                    });
+                }
+                // what you have first
+                for i in items.unwrap_or_default().iter().filter(|i| i.got).chain(items.unwrap_or_default().iter().filter(|i| !i.got)) {
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 21.0), Sense::hover());
+                    let (y, pt) = (r.center().y, ui.painter());
+                    pt.text(pos2(r.left() + 16.0, y), Align2::CENTER_CENTER, if i.got { "✓" } else { "·" }, monob(12.5), if i.got { p.good } else { p.muted });
+                    let ink = if i.got { p.ink } else { p.muted };
+                    let g = elide(ui, data::no_emoji(&i.title).trim(), if i.got { sansb(12.5) } else { sans(12.5) }, ink, r.width() * 0.44, 1);
+                    let x = r.left() + 28.0;
+                    let w1 = g.size().x;
+                    pt.galley(pos2(x, y - g.size().y / 2.0), g, ink);
+                    let g = elide(ui, data::no_emoji(&i.what).trim(), sans(11.5), p.muted, r.right() - 12.0 - (x + w1 + 10.0), 1);
+                    pt.galley(pos2(r.right() - 12.0 - g.size().x, y - g.size().y / 2.0), g, p.muted);
+                }
+                ui.add_space(5.0);
+            });
+        });
+    });
+}
+
+fn installed_rows(app: &mut App, ui: &mut Ui) {
     let st = app.st.clone();
     let q = app.iq.trim().to_lowercase();
     let mut idx: Vec<usize> = (0..st.installed.len()).filter(|i| q.is_empty() || format!("{} {}", st.installed[*i].spec, st.installed[*i].desc).to_lowercase().contains(&q)).collect();
@@ -796,43 +1033,83 @@ pub fn installed(app: &mut App, ui: &mut Ui) {
         }
     }
     let mut list: Vec<Row> = idx.into_iter().map(Row::Inst).collect();
-    if list.is_empty() {
-        list.push(Row::Empty(if st.installed.is_empty() { "nothing installed with gurt yet".into() } else { "nothing matched".into() }));
+    if list.is_empty() && q.is_empty() {
+        list.push(Row::Empty("nothing installed with gurt yet".into()));
     }
     let mut others: Vec<(&String, &String)> = st.outside.iter().filter(|(n, _)| q.is_empty() || n.to_lowercase().contains(&q)).collect();
     others.sort();
     if !others.is_empty() {
-        list.push(Row::Head(format!("on your computer, not from gurt ({})", others.len())));
+        list.push(Row::Head(format!("on your computer, from somewhere else ({})", others.len())));
         list.extend(others.into_iter().map(|(n, h)| Row::Outside(n.clone(), h.clone())));
+    }
+    let hand: Vec<usize> = (0..st.byhand.len()).filter(|i| q.is_empty() || st.byhand[*i].name.to_lowercase().contains(&q)).collect();
+    if !hand.is_empty() {
+        list.push(Row::Head(format!("installed by hand ({})", hand.len())));
+        list.extend(hand.into_iter().map(Row::Hand));
+    }
+    if list.is_empty() {
+        list.push(Row::Empty("nothing matched".into()));
     }
     rows(app, ui, &list, "igrid");
 }
 
 // ── Updates ──
 pub fn updates(app: &mut App, ui: &mut Ui) {
+    if !wide(app) {
+        updates_list(app, ui);
+        return;
+    }
     let p = app.pal;
-    let busy = app.busy();
-    ui.horizontal_wrapped(|ui| {
-        if w::btn_ex(ui, &p, "check for updates", Kind::Ghost, false, false, !busy).clicked() {
-            app.check(false, false);
-        }
-        if w::btn_ex(ui, &p, "update everything", Kind::Primary, false, false, !busy).clicked() {
-            app.go(verb(&["-y", "upgrade"], "Update everything (your system + apps)", "").then(After::Upgrade));
-        }
-        if w::btn_ex(ui, &p, "update gurt itself", Kind::Ghost, false, false, !busy).clicked() {
+    let (l, r) = columns(ui, SIDE);
+    let mut side = column(ui, r);
+    w::boxed(&mut side, &p, "In the background", |ui| {
+        text(ui, &p, "a notification when updates are waiting (it looks every 6 hours).");
+        alert_btn(app, ui);
+        ui.add_space(4.0);
+        text(ui, &p, "GURTd, the daemon: updates your apps by itself, keeps the lists fresh, offers to install what you download.");
+        gurtd_btn(app, ui);
+    });
+    w::boxed(&mut side, &p, "gurt itself", |ui| {
+        text(ui, &p, &format!("you have gurt {}.", app.st.version));
+        if w::btn_ex(ui, &p, "update gurt", Kind::Ghost, true, false, !app.busy()).clicked() {
             app.go(verb(&["-y", "self-update"], "Update gurt", ""));
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if w::btn(ui, &p, "GURTd", Kind::Ghost, false).on_hover_text("GURTd, the background daemon: auto-updates, fresh lists, downloads → install").clicked() {
-                app.open_dialog(Dialog::Gurtd(None), || Dialog::Gurtd(Some(crate::dialogs::gurtd_view())));
-            }
-            let n = app.st.notify;
-            if w::btn_on(ui, &p, if n { "alerts on" } else { "alert me" }, n, false).on_hover_text("a desktop notification when updates are waiting (checks every 6 hours)").clicked() {
-                app.go(Act::new(&["notify", if n { "off" } else { "on" }]).quiet());
-            }
-        });
     });
-    ui.add_space(10.0);
+    let mut main = column(ui, l);
+    updates_list(app, &mut main);
+}
+fn alert_btn(app: &mut App, ui: &mut Ui) {
+    let (p, n) = (app.pal, app.st.notify);
+    if w::btn_on(ui, &p, if n { "alerts on" } else { "alert me" }, n, true).on_hover_text("a desktop notification when updates are waiting (checks every 6 hours)").clicked() {
+        app.go(Act::new(&["notify", if n { "off" } else { "on" }]).quiet());
+    }
+}
+fn gurtd_btn(app: &mut App, ui: &mut Ui) {
+    let p = app.pal;
+    if w::btn(ui, &p, "GURTd", Kind::Ghost, true).on_hover_text("GURTd, the background daemon: auto-updates, fresh lists, downloads → install").clicked() {
+        app.open_dialog(Dialog::Gurtd(None), || Dialog::Gurtd(Some(crate::dialogs::gurtd_view())));
+    }
+}
+fn updates_list(app: &mut App, ui: &mut Ui) {
+    let p = app.pal;
+    let busy = app.busy();
+    w::box_ex(ui, &p, "Updates", false, |_| {}, |ui| {
+        strip(ui, &p, |ui| ui.horizontal_wrapped(|ui| {
+            if w::btn_ex(ui, &p, "update everything", Kind::Primary, false, false, !busy).on_hover_text("your system and every app").clicked() {
+                app.go(verb(&["-y", "upgrade"], "Update everything (your system + apps)", "").then(After::Upgrade));
+            }
+            if w::btn_ex(ui, &p, "check for updates", Kind::Ghost, false, false, !busy).clicked() {
+                app.check(false, false);
+            }
+            if !wide(app) {
+                alert_btn(app, ui);
+                gurtd_btn(app, ui);
+            }
+        }));
+        updates_rows(app, ui);
+    });
+}
+fn updates_rows(app: &mut App, ui: &mut Ui) {
     let list: Vec<Row> = match &app.ups {
         None if app.run.as_ref().is_some_and(|r| matches!(r.act.after, After::Check)) => vec![Row::Empty("checking…".into())],
         None => vec![Row::Empty("hit \"check for updates\"".into())],
@@ -846,8 +1123,12 @@ pub fn updates(app: &mut App, ui: &mut Ui) {
 // ── Desktops ──
 pub fn desktops(app: &mut App, ui: &mut Ui) {
     let p = app.pal;
-    w::hint(ui, &p, "Desktop environments come straight from your own distro's repos (never from another distro, that breaks stuff). After installing, log out and pick it on the login screen.");
-    ui.add_space(8.0);
+    w::box_ex(ui, &p, "Desktops", false, |_| {}, |ui| {
+        strip(ui, &p, |ui| text(ui, &p, "Desktop environments come straight from your own distro's repos (never from another distro, that breaks stuff). After installing, log out and pick it on the login screen."));
+        desktops_rows(app, ui);
+    });
+}
+fn desktops_rows(app: &mut App, ui: &mut Ui) {
     let mut list: Vec<Row> = match &app.desktops {
         None => vec![Row::Empty("loading desktops…".into())],
         Some(Err(e)) => vec![Row::Empty(e.clone())],
@@ -874,78 +1155,73 @@ pub fn cat_of(p: &data::Pkg) -> &'static str {
 pub fn setup(app: &mut App, ui: &mut Ui) {
     let p = app.pal;
     let st = app.st.clone();
+    if !wide(app) {
+        setup_apps(app, ui, &st, true);
+        return;
+    }
+    let (l, r) = columns(ui, SIDE);
+    let mut side = column(ui, r);
+    w::boxed(&mut side, &p, "App lottery", |ui| {
+        text(ui, &p, "can't decide? let luck pick one.");
+        if w::btn(ui, &p, "spin", Kind::Primary, false).clicked() {
+            spin(app, true);
+        }
+    });
+    setup_extras(app, &mut side, &st);
+    let mut main = column(ui, l);
+    setup_apps(app, &mut main, &st, false);
+}
+
+/// Hotwyr + Android (Linux things: not on Windows)
+fn setup_extras(app: &mut App, ui: &mut Ui, st: &data::State) {
+    let p = app.pal;
+    if st.windows {
+        return;
+    }
+    w::boxed(ui, &p, "Hotwyr", |ui| {
+        text(ui, &p, "GURT backs up your package manager: sudo apt install yay → apt can't → GURT offers aur/yay. upgrades, searches and command not found too.");
+        let on = st.hook;
+        if w::btn_on(ui, &p, if on { "Hotwyr on ✓ (turn off)" } else { "turn on Hotwyr" }, on, true).clicked() {
+            app.go(Act::new(&["hotwyr", if on { "off" } else { "on" }]).quiet());
+        }
+    });
+    w::boxed(ui, &p, "Android apps", |ui| {
+        text(ui, &p, if st.cros {
+            "free software from F-Droid, in your Chromebook's own Android."
+        } else {
+            "free software from F-Droid, running in Waydroid. gurt sets it up."
+        });
+        ui.horizontal_wrapped(|ui| {
+            if w::btn(ui, &p, "set up Android", Kind::Ghost, true).clicked() {
+                app.go(Act::new(&["-y", "android", "setup"]));
+            }
+            if w::btn(ui, &p, "get F-Droid", Kind::Ghost, true).clicked() {
+                app.go(Act::new(&["-y", "android", "fdroid"]));
+            }
+            if !st.cros && w::btn(ui, &p, "open Android", Kind::Ghost, true).clicked() {
+                app.go(Act::new(&["-y", "android", "open"]));
+            }
+        });
+    });
+}
+
+fn setup_apps(app: &mut App, ui: &mut Ui, st: &data::State, extras: bool) {
+    let p = app.pal;
     egui::ScrollArea::vertical().id_salt("setupscroll").auto_shrink([false, false]).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                w::heading(ui, &p, "Build your setup", 18.0);
-                w::hint(ui, &p, "tick everything you want, hit install once. works the same on every distro.");
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if w::btn(ui, &p, "spin the app lottery", Kind::Primary, false).clicked() {
-                    spin(app, true);
-                }
-            });
-        });
-        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.y = 8.0;
         if app.lotto.as_ref().is_some_and(|l| l.in_setup) {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
-            let mut child = ui.new_child(UiBuilder::new().max_rect(r));
-            w::list_frame(&mut child, &p, |ui| {
-                let (r2, _) = ui.allocate_exact_size(vec2(ui.available_width(), 92.0), Sense::hover());
-                let mut c2 = ui.new_child(UiBuilder::new().max_rect(r2));
-                lotto_row(app, &mut c2, r2);
+            w::box_ex(ui, &p, "App lottery", false, |_| {}, |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
+                let mut c = ui.new_child(UiBuilder::new().max_rect(r));
+                lotto_row(app, &mut c, r);
             });
-            ui.add_space(8.0);
         }
-        // Android + Hotwyr bars (Linux things: not on Windows)
-        if !st.windows {
-        w::panel(ui, &p, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width((ui.available_width() - 330.0).max(200.0));
-                    ui.label(egui::RichText::new("Android apps").font(sansb(14.0)).color(p.ink));
-                    w::hint(ui, &p, if st.cros {
-                        "free software from F-Droid, installed into your Chromebook's own Android. a .apk that isn't on F-Droid gets a heads-up first"
-                    } else {
-                        "free software from F-Droid, running in Waydroid. gurt sets it up. a .apk that isn't on F-Droid gets a heads-up first"
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !st.cros && w::btn(ui, &p, "open Android", Kind::Ghost, true).clicked() {
-                        app.go(Act::new(&["-y", "android", "open"]));
-                    }
-                    if w::btn(ui, &p, "get F-Droid", Kind::Ghost, true).clicked() {
-                        app.go(Act::new(&["-y", "android", "fdroid"]));
-                    }
-                    if w::btn(ui, &p, "set up Android", Kind::Ghost, true).clicked() {
-                        app.go(Act::new(&["-y", "android", "setup"]));
-                    }
-                });
-            });
-        });
-        ui.add_space(6.0);
-        w::panel(ui, &p, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width((ui.available_width() - 200.0).max(200.0));
-                    ui.label(egui::RichText::new("Hotwyr").font(sansb(14.0)).color(p.ink));
-                    w::hint(ui, &p, "GURT backs up your package manager. when it can't find something: sudo apt install yay → apt can't → GURT offers aur/yay. upgrades and searches include GURT too, and so does command not found");
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let on = st.hook;
-                    if w::btn_on(ui, &p, if on { "Hotwyr on ✓ (turn off)" } else { "turn on Hotwyr" }, on, true).clicked() {
-                        app.go(Act::new(&["hotwyr", if on { "off" } else { "on" }]).quiet());
-                    }
-                });
-            });
-        });
-        }
-        ui.add_space(10.0);
+        w::boxed(ui, &p, "Build your setup", |ui| {
+            text(ui, &p, "tick everything you want, hit install once. works the same on every distro.");
         // package packs: one click ticks a whole bunch (gurt pack <id> on the command line)
         if !st.packs.is_empty() {
-            w::heading(ui, &p, "Packs", 14.0);
-            w::hint(ui, &p, "a bunch of apps for one thing. click one to tick its apps, untick any you don't want, then install them");
-            ui.add_space(2.0);
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("packs: a bunch of apps for one thing").font(sansb(13.0)).color(p.ink));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 for pk in &st.packs {
@@ -962,8 +1238,9 @@ pub fn setup(app: &mut App, ui: &mut Ui) {
                     }
                 }
             });
-            ui.add_space(10.0);
+            ui.add_space(4.0);
         }
+            ui.label(egui::RichText::new("show").font(sansb(13.0)).color(p.ink));
         // categories
         let mut have: Vec<&str> = st.main.iter().map(cat_of).collect();
         have.sort_by_key(|c| CATS.iter().position(|x| x.0 == *c));
@@ -980,14 +1257,15 @@ pub fn setup(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
-        ui.add_space(8.0);
-        let cols = ((ui.available_width() / 230.0).floor() as usize).max(1);
-        for c in have.iter().filter(|c| app.bcat == "all" || app.bcat == **c) {
-            let label = CATS.iter().find(|x| x.0 == *c).unwrap().1;
-            w::heading(ui, &p, label, 14.0);
-            ui.add_space(2.0);
-            let apps: Vec<&data::Pkg> = st.main.iter().filter(|m| cat_of(m) == *c).collect();
-            egui::Grid::new(("bgrid", *c)).num_columns(cols).spacing(vec2(6.0, 4.0)).min_col_width(ui.available_width() / cols as f32 - 6.0).show(ui, |ui| {
+        });
+        for (c, label) in CATS {
+            if (app.bcat != "all" && app.bcat != c) || !st.main.iter().any(|m| cat_of(m) == c) {
+                continue;
+            }
+            w::boxed(ui, &p, label, |ui| {
+            let cols = ((ui.available_width() / 230.0).floor() as usize).max(1);
+            let apps: Vec<&data::Pkg> = st.main.iter().filter(|m| cat_of(m) == c).collect();
+            egui::Grid::new(("bgrid", c)).num_columns(cols).spacing(vec2(6.0, 4.0)).min_col_width(ui.available_width() / cols as f32 - 6.0).show(ui, |ui| {
                 for (i, m) in apps.iter().enumerate() {
                     let done = st.inst(&m.name).is_some();
                     let mut on = done || app.picked.contains(&m.name);
@@ -1017,15 +1295,20 @@ pub fn setup(app: &mut App, ui: &mut Ui) {
                     }
                 }
             });
-            ui.add_space(10.0);
+            });
         }
-        ui.add_space(50.0);
+        if extras {
+            setup_extras(app, ui, st);
+        }
+        if !app.picked.is_empty() {
+            ui.add_space(50.0); // the cart's on top of the end
+        }
     });
     // the cart
     if !app.picked.is_empty() {
         let n = app.picked.len();
         let r = ui.max_rect();
-        let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - 44.0), r.max);
+        let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - 46.0), r.max);
         let mut child = ui.new_child(UiBuilder::new().max_rect(bar));
         w::panel(&mut child, &p, |ui| {
             ui.horizontal(|ui| {
@@ -1046,281 +1329,5 @@ pub fn setup(app: &mut App, ui: &mut Ui) {
                 });
             });
         });
-    }
-}
-
-// ── Install a file + The Congurter™ + the Download Zone™ ──
-pub const CONV: [(&str, &str, &str); 12] = [
-    ("deb", ".deb (Debian, Ubuntu, Mint)", ".deb"), ("rpm", ".rpm (Fedora, openSUSE)", ".rpm"), ("pacman", ".pkg.tar.zst (Arch, CachyOS)", ".pkg.tar.zst"),
-    ("apk", ".apk (Alpine)", ".apk"), ("xbps", ".xbps (Void)", ".xbps"), ("eopkg", ".eopkg (Solus)", ".eopkg"), ("stone", ".stone (AerynOS)", ".stone"),
-    ("pkg", ".pkg (macOS installer)", ".pkg"), ("appimage", "AppImage (any distro)", ".AppImage"),
-    ("gurt", ".gurt", ".gurt"), ("tar.gz", ".tar.gz", ".tar.gz"), ("zip", ".zip", ".zip"),
-];
-const CURSED: [&str; 5] = ["WHY ARE YOU LIKE THIS", "THE MACHINE HAS SEEN THINGS", "ERROR: TOO CURSED", "THE CONGURTER REFUSES", "THAT'S NOT FOOD"];
-
-fn ext_of(name: &str) -> String {
-    let l = name.to_lowercase();
-    if let Some(i) = l.find(".pkg.tar.") {
-        return l[i + 1..].to_string();
-    }
-    if let Some(i) = l.find(".tar.") {
-        return l[i + 1..].to_string();
-    }
-    l.rsplit('.').next().unwrap_or("").to_string()
-}
-
-impl App {
-    pub fn cg_load(&mut self, f: std::path::PathBuf) {
-        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let ext = ext_of(&name);
-        if !data::droppable(&name) {
-            self.cg_curse(&format!("gurt can't even open {name}"));
-            return;
-        }
-        if ["dmg", "snap", "flatpak", "flatpakref", "7z"].contains(&ext.as_str()) {
-            self.cg_curse(&format!("a .{ext} doesn't convert. try a .deb .rpm .pkg.tar.zst AppImage .exe…"));
-            return;
-        }
-        self.sound.play("pop");
-        self.cg_screen = format!("LOADED: {name}\npick a format, smash the button");
-        self.cg_state = "loaded";
-        self.cg_file = Some(f);
-    }
-    fn cg_curse(&mut self, msg: &str) {
-        self.sound.play("cursed");
-        self.cg_state = "cursed";
-        self.cg_until = Some(Instant::now() + Duration::from_millis(1500));
-        self.cg_screen = format!("{}\n{msg}", CURSED[data::rand_below(CURSED.len() as u32) as usize]);
-    }
-    fn cg_press(&mut self) {
-        let Some(f) = self.cg_file.clone() else { return };
-        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let (fmt, label, ext) = CONV[self.cg_fmt];
-        let same = match ext_of(&name).as_str() {
-            "deb" => "deb", "rpm" => "rpm", "pkg.tar.zst" => "pacman", "apk" => "apk", "xbps" => "xbps", "eopkg" => "eopkg", "stone" => "stone", "pkg" => "pkg",
-            "appimage" => "appimage", "gurt" => "gurt", "tar.gz" => "tar.gz", "zip" => "zip", _ => "",
-        };
-        let what = label.split(' ').next().unwrap_or(fmt);
-        if same == fmt {
-            self.cg_curse(&format!("it's ALREADY a {what}. you can't congurt it into itself"));
-            return;
-        }
-        let (stem, _) = data::split_pkg_ext(&name);
-        let out = data::unique_path(&crate::app::zone_dir(&self.st), &format!("{stem}-converted{ext}"));
-        self.cg_state = "running";
-        self.cg_screen = format!("CONGURTING {name} → {what}…");
-        let (fp, op) = (f.display().to_string(), out.display().to_string());
-        self.go(Act::new(&["-y", "convert", &fp, &op]).quiet().then(After::Convert(name)));
-    }
-}
-
-pub fn files(app: &mut App, ui: &mut Ui) {
-    let p = app.pal;
-    if let Some(t) = app.cg_until {
-        if Instant::now() >= t {
-            app.cg_until = None;
-            if app.cg_state == "cursed" {
-                app.cg_state = if app.cg_file.is_some() { "loaded" } else { "jam" };
-            }
-        } else {
-            ui.ctx().request_repaint_after(Duration::from_millis(60));
-        }
-    }
-    egui::ScrollArea::vertical().id_salt("filescroll").auto_shrink([false, false]).show(ui, |ui| {
-        // the big drop target
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::click());
-        let hot = resp.hovered() || ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        ui.painter().rect_filled(r, CornerRadius::same(p.r), if hot { p.hl } else { p.panel });
-        let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()].map(|x| x + vec2(0.5, 0.5));
-        ui.painter().extend(egui::Shape::dashed_line(&pts, Stroke::new(1.5, if hot { p.accent } else { p.edge }), 6.0, 4.0));
-        ui.painter().text(r.center() - vec2(0.0, 34.0), Align2::CENTER_CENTER, "drop a file here, or click to pick one", sansb(16.0), p.ink);
-        ui.painter().text(r.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, "gurt figures out what it is and installs it straight onto your system, any distro, no box", sans(12.5), p.muted);
-        let fmts = ".deb  .rpm  .pkg.tar.zst  AppImage  .flatpak  .flatpakref  .snap  .apk  .xbps  .eopkg  .tar.gz  .zip  .7z  .exe  .msi  .dmg";
-        let g = elide(ui, fmts, mono(11.5), p.muted, r.width() - 30.0, 2);
-        let gs = g.size();
-        ui.painter().galley(pos2(r.center().x - gs.x / 2.0, r.center().y + 14.0), g, p.muted);
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            if let Some(f) = pick_file("pick a package to install") {
-                app.install_file(f);
-            } else if !data::has("zenity") && !data::has("kdialog") {
-                app.toast("no file picker here: drop the file on the window instead");
-            }
-        }
-        ui.add_space(14.0);
-        // The Congurter™
-        w::heading(ui, &p, "The Congurter™", 17.0);
-        w::hint(ui, &p, "any Linux package goes in, any other one comes out");
-        ui.add_space(6.0);
-        let narrow = app.width < 720.0;
-        let h = if narrow { 300.0 } else { 170.0 };
-        let (mr, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-        congurter(app, ui, mr, narrow);
-        ui.add_space(12.0);
-        // the Download Zone™
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Download Zone™").font(sansb(14.0)).color(if p.skin == Skin::W95 { hex(0xffffff) } else { p.ink }));
-            w::hint(ui, &p, &app.zone_msg.clone());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if w::btn(ui, &p, "open Downloads", Kind::Ghost, true).clicked() {
-                    let _ = std::process::Command::new("xdg-open").arg(data::downloads_dir()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
-                }
-            });
-        });
-        ui.add_space(4.0);
-        let zd = crate::app::zone_dir(&app.st);
-        let mut act: Option<(bool, String)> = None;
-        w::list_frame(ui, &p, |ui| {
-            ui.set_width(ui.available_width());
-            if app.zone.is_empty() {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new("empty… for now").font(mono(12.5)).color(p.muted));
-                });
-                ui.add_space(8.0);
-            }
-            for it in &app.zone {
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.set_min_height(34.0);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.add(egui::Label::new(egui::RichText::new(&it.name).font(monob(12.5)).color(p.ink)).truncate());
-                        let s = match &it.signed {
-                            Some(x) => format!("{} · signed with your gurt key ({x} next to it)", fmt_size(it.size)),
-                            None => fmt_size(it.size),
-                        };
-                        ui.label(egui::RichText::new(s).font(mono(11.0)).color(p.muted));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(8.0);
-                        if w::btn(ui, &p, "toss", Kind::Ghost, true).on_hover_text("toss it").clicked() {
-                            act = Some((false, it.name.clone()));
-                        }
-                        if w::btn(ui, &p, "retrieve", Kind::Primary, true).clicked() {
-                            act = Some((true, it.name.clone()));
-                        }
-                    });
-                });
-            }
-        });
-        match act {
-            Some((true, n)) => {
-                let src = zd.join(&n);
-                let dst = data::unique_path(&data::downloads_dir(), &n);
-                match std::fs::copy(&src, &dst) {
-                    Ok(_) => {
-                        for e in [".sig", ".sig2", ".asc"] {
-                            let s = zd.join(format!("{n}{e}"));
-                            if s.exists() {
-                                let _ = std::fs::copy(s, format!("{}{e}", dst.display()));
-                            }
-                        }
-                        app.zone_msg = format!("retrieved saved to {}", dst.display());
-                        app.sound.play("ok");
-                    }
-                    Err(e) => {
-                        app.zone_msg = format!("couldn't copy it: {e}");
-                        app.sound.play("err");
-                    }
-                }
-            }
-            Some((false, n)) => {
-                let _ = std::fs::remove_file(zd.join(&n));
-                for e in [".sig", ".sig2", ".asc"] {
-                    let _ = std::fs::remove_file(zd.join(format!("{n}{e}")));
-                }
-                app.sound.play("unpick");
-                app.load_zone();
-            }
-            None => {}
-        }
-        ui.add_space(8.0);
-        w::hint_mono(ui, &p, "from a terminal it's gurt outsource ./file.deb (or a download link). only install files you trust");
-    });
-}
-
-/// the machine: a hopper (drop a package in), a screen, a format dial and the big button
-fn congurter(app: &mut App, ui: &mut Ui, r: Rect, narrow: bool) {
-    let p = app.pal;
-    let shake = if app.cg_state == "cursed" { ((ui.input(|i| i.time) * 60.0).sin() * 3.0) as f32 } else { 0.0 };
-    let r = r.translate(vec2(shake, 0.0));
-    let body = if p.skin == Skin::W95 { hex(0xc0c0c0) } else { p.panel };
-    ui.painter().rect_filled(r, CornerRadius::same(p.r), body);
-    if p.skin == Skin::W95 { w::bevel(ui, r, false) } else { w::box_border(ui, &p, r) }
-    let (hop, rest) = if narrow {
-        let h = Rect::from_min_size(r.min + vec2(10.0, 10.0), vec2(r.width() - 20.0, 100.0));
-        (h, Rect::from_min_max(pos2(r.left() + 10.0, h.bottom() + 10.0), r.max - vec2(10.0, 10.0)))
-    } else {
-        let h = Rect::from_min_size(r.min + vec2(10.0, 10.0), vec2(210.0, r.height() - 20.0));
-        (h, Rect::from_min_max(pos2(h.right() + 12.0, r.top() + 10.0), r.max - vec2(10.0, 10.0)))
-    };
-    // the hopper
-    let hresp = ui.interact(hop, ui.scope_id().with("hopper"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    app.cg_hover = ui.ctx().pointer_hover_pos().is_some_and(|pos| hop.contains(pos)) || hresp.hovered();
-    let hot = app.cg_hover && ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-    ui.painter().rect_filled(hop, CornerRadius::same(p.r), if hot { p.hl } else { p.tag });
-    let hp = [hop.left_top(), hop.right_top(), hop.right_bottom(), hop.left_bottom(), hop.left_top()];
-    ui.painter().extend(egui::Shape::dashed_line(&hp, Stroke::new(1.0, if hot { p.accent } else { p.edge }), 5.0, 3.0));
-    let label = match &app.cg_file {
-        Some(f) => f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        None => "drop a package in the hopper".into(),
-    };
-    let g = elide(ui, &label, monob(12.5), p.ink, hop.width() - 16.0, 2);
-    let gs = g.size();
-    ui.painter().galley(hop.center() - gs / 2.0 - vec2(0.0, 6.0), g, p.ink);
-    ui.painter().text(hop.center() + vec2(0.0, gs.y / 2.0 + 4.0), Align2::CENTER_TOP, "or click to pick one", sans(11.5), p.muted);
-    if hresp.clicked() {
-        if let Some(f) = pick_file("pick a package to convert") {
-            app.cg_load(f);
-        }
-    }
-    // lights + the screen
-    let lights = [p.bad, p.accent, p.good];
-    for (i, c) in lights.iter().enumerate() {
-        let on = match app.cg_state {
-            "running" => ((ui.input(|x| x.time) * 6.0) as usize + i) % 3 == 0,
-            "jam" | "cursed" => i == 0,
-            "done" => i == 2,
-            "loaded" => i == 1,
-            _ => false,
-        };
-        let cr = Rect::from_min_size(rest.min + vec2(i as f32 * 16.0, 0.0), vec2(10.0, 10.0));
-        ui.painter().circle_filled(cr.center(), 4.0, if on { *c } else { c.gamma_multiply(0.25) });
-    }
-    if app.cg_state == "running" {
-        ui.ctx().request_repaint_after(Duration::from_millis(80));
-    }
-    let scr_h = if narrow { 70.0 } else { 70.0 };
-    let scr = Rect::from_min_size(rest.min + vec2(0.0, 18.0), vec2(rest.width(), scr_h));
-    let scr_col = if app.cg_state == "jam" || app.cg_state == "cursed" { hex(0xff5a4f) } else { hex(0x7dff8a) };
-    ui.painter().rect_filled(scr, CornerRadius::same(p.r), hex(0x061006));
-    ui.painter().rect_stroke(scr, CornerRadius::same(p.r), Stroke::new(1.0, p.edge), egui::StrokeKind::Inside);
-    let g = elide(ui, &app.cg_screen, mono(12.5), scr_col, scr.width() - 16.0, 4);
-    ui.painter().galley(scr.min + vec2(8.0, 7.0), g, scr_col);
-    // the dial + the button
-    let ctl = Rect::from_min_max(pos2(rest.left(), scr.bottom() + 10.0), rest.max);
-    let mut child = ui.new_child(UiBuilder::new().max_rect(ctl).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    child.label(egui::RichText::new("turn it into").font(mono(12.0)).color(p.muted));
-    egui::ComboBox::from_id_salt("convfmt").selected_text(CONV[app.cg_fmt].1).width(230.0).show_ui(&mut child, |ui| {
-        for (i, c) in CONV.iter().enumerate() {
-            if ui.selectable_label(app.cg_fmt == i, c.1).clicked() {
-                app.cg_fmt = i;
-            }
-        }
-    });
-    child.add_space(8.0);
-    let can = app.cg_file.is_some() && app.cg_state != "running" && !app.busy();
-    if w::btn_ex(&mut child, &p, "CONVERT", Kind::Primary, false, false, can).clicked() {
-        app.cg_press();
-    }
-    // a little smoke when it's cursed
-    if app.cg_state == "cursed" {
-        let t = ui.input(|i| i.time) as f32;
-        for k in 0..6 {
-            let x = r.left() + r.width() * (0.4 + 0.1 * k as f32);
-            let y = r.top() + r.height() * 0.5 - ((t * 40.0 + k as f32 * 13.0) % 60.0);
-            ui.painter().circle_filled(pos2(x, y), 6.0 + (k % 3) as f32 * 2.0, Color32::from_gray(140).gamma_multiply(0.35));
-        }
     }
 }
