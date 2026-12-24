@@ -1319,3 +1319,29 @@ mod link_tests {
         assert!(parse_link(&many).is_none());
     }
 }
+
+#[cfg(all(test, unix))]
+mod hand_tests {
+    use super::*;
+    #[test]
+    fn names() {
+        for (f, n) in [("helium-0.4.5.1-x86_64_linux", "helium"), ("helium", "helium"), ("android-studio", "androidstudio"), ("vscode-linux-x64", "vscode"), ("idea_v2026.1", "idea")] {
+            assert_eq!(bare_name(f), n, "{f}");
+        }
+        assert_eq!(appimage_name("Obsidian-1.6.7.AppImage"), "obsidian");
+    }
+    #[test]
+    fn programs() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = std::env::temp_dir().join(format!("gurt-hand-{}", std::process::id()));
+        let d = t.join("helium-0.4.5-x86_64_linux");
+        fs::create_dir_all(&d).unwrap();
+        assert_eq!(program_in(&d), None); // just a folder
+        for (f, mode) in [("chrome-sandbox", 0o755), ("helium", 0o755), ("helper", 0o755), ("notes.txt", 0o755), ("data", 0o644)] {
+            fs::write(d.join(f), "x").unwrap();
+            fs::set_permissions(d.join(f), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        assert_eq!(program_in(&d), Some(d.join("helium")));
+        fs::remove_dir_all(&t).unwrap();
+    }
+}
