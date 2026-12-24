@@ -1,6 +1,6 @@
 # Read markdown files in your terminal, nicely formatted
 pkgname=glow
-pkgver=3.0.0
+pkgver=3.1.0
 pkgrel=1
 pkgdesc="Read markdown files in your terminal, nicely formatted"
 url="https://github.com/charmbracelet/glow"

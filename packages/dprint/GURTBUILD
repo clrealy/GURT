@@ -1,6 +1,6 @@
 # Pluggable, super fast code formatter
 pkgname=dprint
-pkgver=0.59.0
+pkgver=0.67.2
 pkgrel=1
 pkgdesc="Pluggable, super fast code formatter"
 url="https://github.com/dprint/dprint"
@@ -11,8 +11,8 @@ arch=(x86_64 aarch64)
 # official prebuilt release binary
 source_x86_64=("https://github.com/dprint/dprint/releases/download/${pkgver}/dprint-x86_64-unknown-linux-musl.zip")
 source_aarch64=("https://github.com/dprint/dprint/releases/download/${pkgver}/dprint-aarch64-unknown-linux-musl.zip")
-sha256sums_x86_64=(c1e709d629caf8c1f8ef8328f2b5136c68dd5e878b36b04403bf9dfd133c559f)
-sha256sums_aarch64=(b90a0e7ede5fbae3e9f4e0e50455902a7e436f575c8db3b9b7fea9b7a0303210)
+sha256sums_x86_64=('55a55786eda77ab603625169322bdc7d37c8de692adc70886724ee64fb78e269')
+sha256sums_aarch64=('24a602ae1701e611dfb1874535e5e0d59e0a6b22d005a6f07efc70b9230d8006')
 
 package() {
   local f

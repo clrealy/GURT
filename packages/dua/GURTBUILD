@@ -1,6 +1,6 @@
 # See disk usage and delete stuff interactively, really fast
 pkgname=dua
-pkgver=2.45.1
+pkgver=3.2.0
 pkgrel=1
 pkgdesc="See disk usage and delete stuff interactively, really fast"
 url="https://github.com/Byron/dua-cli"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/Byron/dua-cli/releases/download/${_tag}/dua-${_tag}-x86_64-unknown-linux-musl.tar.gz")
 source_aarch64=("https://github.com/Byron/dua-cli/releases/download/${_tag}/dua-${_tag}-aarch64-unknown-linux-musl.tar.gz")
-sha256sums_x86_64=(e9279f02bbbf22611c1602c4d5b526c9b99962d3d828016d48a0ee5b27252805)
-sha256sums_aarch64=(8549719a92187491c1a6956aefddbd815ee5b3217491f2a3d98f2cc388bcb5ef)
+sha256sums_x86_64=('063fc6dc41db74008445b79e4fe907afb6cbd93c2e00d5df987c8ae03d621398')
+sha256sums_aarch64=('ccbfca9a77b35193a4bbcec2c3dfc372aec4435c207b044a2061d4e5675fa42c')
 
 package() {
   local f

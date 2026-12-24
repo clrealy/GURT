@@ -1,6 +1,6 @@
 # Modern DNS client for humans
 pkgname=doggo
-pkgver=1.4.0
+pkgver=1.5.0
 pkgrel=1
 pkgdesc="Modern DNS client for humans"
 url="https://github.com/mr-karan/doggo"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/mr-karan/doggo/releases/download/${_tag}/doggo-linux-x86_64.tar.gz")
 source_aarch64=("https://github.com/mr-karan/doggo/releases/download/${_tag}/doggo-linux-aarch64.tar.gz")
-sha256sums_x86_64=(f85e2471737677a5fa65491b4241e0f46960aae6cc2211cc660ee6394a1a3d06)
-sha256sums_aarch64=(bf5bd32f26fa8f652f3ac73f08af2ecc9e59955bc47e98a260d7dc6860710162)
+sha256sums_x86_64=('61e05402b9f00b7e9a655f2c2f78b82a9c5d1465c0080e38998110dc75b07614')
+sha256sums_aarch64=('d89c906ae017c1eb43da800883c366334ab84c360244cbb76d2d2b3483324891')
 
 package() {
   local f

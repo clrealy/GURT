@@ -1,6 +1,6 @@
 # Expose local servers behind NAT to the internet
 pkgname=frp
-pkgver=0.71.0
+pkgver=0.72.1
 pkgrel=1
 pkgdesc="Expose local servers behind NAT to the internet"
 url="https://github.com/fatedier/frp"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binaries
 source_x86_64=("https://github.com/fatedier/frp/releases/download/${_tag}/frp_${pkgver}_linux_amd64.tar.gz")
 source_aarch64=("https://github.com/fatedier/frp/releases/download/${_tag}/frp_${pkgver}_linux_arm64.tar.gz")
-sha256sums_x86_64=(84f27e39f11169f7adcef8e8b70c9329de17747b1f14dad9fb95eef5682ea716)
-sha256sums_aarch64=(f33c293c275d8fc68c654b6fba8f10b2551d6463d09a9fc9cffb7227eae82266)
+sha256sums_x86_64=('2cd1ea94ad059d457d52a74a5346fa7807ed196187405e834f5547df20ee4394')
+sha256sums_aarch64=('3e871c34999cc25a20078fe3ccd3e58c6bdd339abe7a07320c5431cb08f0ce2d')
 
 package() {
   local f

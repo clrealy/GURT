@@ -1,5 +1,5 @@
 pkgname = gh
-pkgver = 2.102.0
+pkgver = 2.108.0
 pkgrel = 1
 pkgdesc = GitHub's official command line tool: PRs, issues, repos and more
 url = https://github.com/cli/cli
@@ -10,5 +10,5 @@ arch = x86_64
 arch = aarch64
 makedepends = go
 makedepends = git
-source = cli::git+https://github.com/cli/cli.git#tag=v2.102.0
+source = cli::git+https://github.com/cli/cli.git#tag=v2.108.0
 alias = github-cli

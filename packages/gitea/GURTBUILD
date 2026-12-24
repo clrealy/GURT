@@ -1,6 +1,6 @@
 # Self-hosted git service, lightweight GitHub alternative
 pkgname=gitea
-pkgver=28.0.0
+pkgver=28.5.0
 pkgrel=1
 pkgdesc="Self-hosted git service, lightweight GitHub alternative"
 url="https://github.com/go-gitea/gitea"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("gitea::https://github.com/go-gitea/gitea/releases/download/${_tag}/gitea-${pkgver}-linux-amd64")
 source_aarch64=("gitea::https://github.com/go-gitea/gitea/releases/download/${_tag}/gitea-${pkgver}-linux-arm64")
-sha256sums_x86_64=(7f82b522c4a98191e8ace49d85e17a2056a3cedc3054a6367c13c0a813d015a8)
-sha256sums_aarch64=(c2d9cd7b038cdaf1994350dd7ced4b48f6f34bcbddd1b624f6fac752c05d899a)
+sha256sums_x86_64=('0f42727ad4b1ead8183b4dc73e6c5163a8c95ecb4317e766e6548cd81dc2c78b')
+sha256sums_aarch64=('1823472792c101c23fb2c3241a62a1b49d1f18774762e6a8f3da522fa8090afe')
 
 package() {
   install -Dm755 gitea "$pkgdir$prefix/bin/gitea"

@@ -1,6 +1,6 @@
 # GitHub's official command line tool: PRs, issues, repos and more
 pkgname=gh
-pkgver=2.102.0
+pkgver=2.108.0
 pkgrel=1
 pkgdesc="GitHub's official command line tool: PRs, issues, repos and more"
 url="https://github.com/cli/cli"
