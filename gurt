@@ -2575,6 +2575,7 @@ cmd_history() { # [n | <app>]
 }
 remove_pkg() {
   local key name o v pond
+  [[ $1 != distro-hopping ]] || is_installed "$1" || die "distro-hopping is a core system package: gurt won't remove it, not even with --force 🛡️"
   key=$(resolve_key "$1") || die "$1 isn't installed"
   name=${key#*:}; v=$(inst_ver "$key" 2>/dev/null) || v=""
   if [[ -z ${DECLARING:-} && -s $DECLARED ]] && cut -f2 "$DECLARED" | grep -qxF "$key"; then
@@ -3183,6 +3184,15 @@ verify_source_sigs() {
   rm -rf "$w"
 }
 
+lonely() { # girlfriend | touching-grass | distro-hopping (nothing gets installed or removed, sorry)
+  local n=$1
+  if [[ $n == distro-hopping ]]; then msg "distro-hopping is already installed and up to date 👍 (it never stops updating)"; return 0; fi
+  msg "resolving dependencies for $n"
+  [[ $n == touching-grass ]] || msg2 "$n needs touching-grass 🌱"
+  msg2 "touching-grass conflicts with distro-hopping, and you have distro-hopping installed 🐇"
+  ask "remove distro-hopping to make room?" || die "then there's no touching-grass$([[ $n == touching-grass ]] || echo " and no $n"). womp womp 😔"
+  die "distro-hopping is a core system package: gurt won't remove it, not even with --force 🛡️ womp womp"
+}
 install_any() { # spec reason
   local spec=$1 reason=${2:-explicit} src name
   if [[ $spec == */* ]]; then src=$(norm_src "${spec%%/*}"); name=${spec#*/}; else src=gurt; name=$spec; fi
@@ -3192,6 +3202,7 @@ install_any() { # spec reason
     printf '%s  Linus Torvalds is here. He sees you.%s\n\n' "$B" "$R0" >&2
     exit 1
   fi
+  case $src/$name in gurt/girlfriend|gurt/touching-grass|gurt/distro-hopping) is_gurt_pkg "$name" || { lonely "$name"; return; } ;; esac
   if $BOX || [[ $src == box-* ]]; then
     src=${src#box-}
     case $src in apt|dnf|zypper|pacman|xbps) box_install "$src" "$name" "$reason"; return ;;
