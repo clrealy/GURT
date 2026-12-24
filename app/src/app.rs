@@ -916,40 +916,7 @@ impl App {
                 });
             }
         });
-        // GURT's 4-block brand stripe (hard stops) under the header; the other skins draw their own edge
-        egui::Panel::top("stripe").exact_size(if p.skin == Skin::Gurt { 4.0 } else if matches!(p.skin, Skin::Xp | Skin::Vapor | Skin::Gold) { 3.0 } else { 1.0 }).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
-            let r = ui.max_rect();
-            let pt = ui.painter();
-            match p.skin {
-                Skin::Gurt => {
-                    let cols = [hex(0xe8302a), hex(0xffc629), hex(0x1fa64a), hex(0x2456e0)];
-                    for (i, c) in cols.iter().enumerate() {
-                        let x0 = r.left() + r.width() * i as f32 / 4.0;
-                        pt.rect_filled(Rect::from_min_max(pos2(x0, r.top()), pos2(x0 + r.width() / 4.0 + 1.0, r.bottom())), CornerRadius::ZERO, *c);
-                    }
-                }
-                Skin::Xp => {
-                    pt.rect_filled(r, CornerRadius::ZERO, hex(0x0a3fb0));
-                }
-                Skin::Vapor => {
-                    pt.line_segment([r.left_top() + vec2(0.0, 0.5), r.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, skin::VAPOR_CYAN));
-                    pt.line_segment([r.left_bottom() - vec2(0.0, 0.5), r.right_bottom() - vec2(0.0, 0.5)], Stroke::new(1.0, skin::VAPOR_CYAN));
-                }
-                Skin::Hacker => {
-                    pt.extend(egui::Shape::dashed_line(&[r.left_center(), r.right_center()], Stroke::new(1.0, p.accent), 4.0, 3.0));
-                }
-                Skin::W95 => {
-                    pt.rect_filled(r, CornerRadius::ZERO, hex(0x000000));
-                }
-                Skin::Win11 => {
-                    pt.rect_filled(r, CornerRadius::ZERO, p.edge);
-                }
-                Skin::Gold => {
-                    pt.line_segment([r.left_top() + vec2(0.0, 0.5), r.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, p.accent));
-                    pt.line_segment([r.left_bottom() - vec2(0.0, 0.5), r.right_bottom() - vec2(0.0, 0.5)], Stroke::new(1.0, p.accent));
-                }
-            }
-        });
+        stripe(ui, &p);
     }
 
     fn badge_of(&self, t: Tab) -> Option<usize> {
@@ -1063,6 +1030,43 @@ impl App {
             });
         });
     }
+}
+
+/// GURT's 4-block brand stripe (hard stops) under the header; the other skins draw their own edge
+pub fn stripe(ui: &mut Ui, p: &Pal) {
+    egui::Panel::top("stripe").exact_size(if p.skin == Skin::Gurt { 4.0 } else if matches!(p.skin, Skin::Xp | Skin::Vapor | Skin::Gold) { 3.0 } else { 1.0 }).frame(egui::Frame::new()).show_separator_line(false).show(ui, |ui| {
+        let r = ui.max_rect();
+        let pt = ui.painter();
+        match p.skin {
+            Skin::Gurt => {
+                let cols = [hex(0xe8302a), hex(0xffc629), hex(0x1fa64a), hex(0x2456e0)];
+                for (i, c) in cols.iter().enumerate() {
+                    let x0 = r.left() + r.width() * i as f32 / 4.0;
+                    pt.rect_filled(Rect::from_min_max(pos2(x0, r.top()), pos2(x0 + r.width() / 4.0 + 1.0, r.bottom())), CornerRadius::ZERO, *c);
+                }
+            }
+            Skin::Xp => {
+                pt.rect_filled(r, CornerRadius::ZERO, hex(0x0a3fb0));
+            }
+            Skin::Vapor => {
+                pt.line_segment([r.left_top() + vec2(0.0, 0.5), r.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, skin::VAPOR_CYAN));
+                pt.line_segment([r.left_bottom() - vec2(0.0, 0.5), r.right_bottom() - vec2(0.0, 0.5)], Stroke::new(1.0, skin::VAPOR_CYAN));
+            }
+            Skin::Hacker => {
+                pt.extend(egui::Shape::dashed_line(&[r.left_center(), r.right_center()], Stroke::new(1.0, p.accent), 4.0, 3.0));
+            }
+            Skin::W95 => {
+                pt.rect_filled(r, CornerRadius::ZERO, hex(0x000000));
+            }
+            Skin::Win11 => {
+                pt.rect_filled(r, CornerRadius::ZERO, p.edge);
+            }
+            Skin::Gold => {
+                pt.line_segment([r.left_top() + vec2(0.0, 0.5), r.right_top() + vec2(0.0, 0.5)], Stroke::new(1.0, p.accent));
+                pt.line_segment([r.left_bottom() - vec2(0.0, 0.5), r.right_bottom() - vec2(0.0, 0.5)], Stroke::new(1.0, p.accent));
+            }
+        }
+    });
 }
 
 /// a row of buttons on the right (one row high: a bare right-to-left layout would take all the height there is)

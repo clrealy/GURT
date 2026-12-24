@@ -80,7 +80,7 @@ impl Icons {
     }
 }
 
-const LOGO: &[u8] = include_bytes!("../../site/assets/site-logo.svg");
+const LOGO: &[u8] = include_bytes!("../../site/assets/gurt-logo.svg");
 const DIRT: &[u8] = include_bytes!("../../site/assets/dirt-logo.png");
 
 /// the gurt wordmark (the yellow g, the same file as the site's), or DIRT's logo in the dirt section

@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-# makes the gurt wordmark: g u r t traced from Liberation Serif Bold (SIL OFL), each letter its color,
-# a solid offset shadow (no blur, no glow), and a little bounce. writes:
-#   assets/gurt-logo.svg, site/assets/gurt-logo.svg   → the logo
-#   site/assets/site-logo.svg                         → the site's, with a yellow g
-#   app/assets/logo.svg for the app, themeable (the g follows the text color)
+# makes the gurt wordmark: g u r t traced from Liberation Serif Bold (SIL OFL), each letter its color (the g yellow,
+# everywhere), a solid offset shadow (no blur, no glow), and a little bounce. writes:
+#   assets/gurt-logo.svg, site/assets/gurt-logo.svg   → the logo (the site's and the app's too: app/src/icons.rs)
 #   site/assets/favicon.svg                           → the icon (g + the color stripe)
 # then tools/render-logo.js turns them into the PNGs.  needs: pip install fonttools
 import os
@@ -23,7 +21,7 @@ def glyph(ch):
     return pen.getCommands(), gs[name].width, bp.bounds
 
 # letter, fill, vertical bounce (font units, + = down), tilt (degrees)
-LETTERS = [("g", INK, 0, -4), ("u", RED, 40, 3), ("r", GREEN, -70, -5), ("t", BLUE, 10, 4)]
+LETTERS = [("g", GOLD, 0, -4), ("u", RED, 40, 3), ("r", GREEN, -70, -5), ("t", BLUE, 10, 4)]
 SH = 70          # shadow offset (font units)
 TRACK = -30      # letters a bit tighter than the font
 x, parts, minx, maxx, miny, maxy = 0, [], 1e9, -1e9, 1e9, -1e9
@@ -38,26 +36,16 @@ for ch, fill, dy, rot in LETTERS:
     x += adv + TRACK
 W, H = maxx - minx, maxy - miny
 
-def svg(ink=INK, themed=False, gold=False):   # gold: a yellow g with a dark shadow like the other letters (the site, which is gray)
-    out = []
-    for ch, fill, tf, d in parts:   # the g's shadow is gold: a black g on a black shadow is just a blob
-        out.append(f'<path transform="translate({SH} {SH}) {tf}" d="{d}" fill="{GOLD if ch == "g" and not gold else SHADOW}"/>')
-    for ch, fill, tf, d in parts:
-        if ch == "g" and themed:
-            out.append(f'<path class="logo-g" transform="{tf}" d="{d}" fill="{ink}" stroke="{SHADOW}" stroke-width="18"/>')
-        else:
-            out.append(f'<path transform="{tf}" d="{d}" fill="{GOLD if ch == "g" and gold else fill}" stroke="{SHADOW}" stroke-width="18"/>')
+def svg():
+    out = [f'<path transform="translate({SH} {SH}) {tf}" d="{d}" fill="{SHADOW}"/>' for ch, fill, tf, d in parts]
+    out += [f'<path transform="{tf}" d="{d}" fill="{fill}" stroke="{SHADOW}" stroke-width="18"/>' for ch, fill, tf, d in parts]
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{minx:.0f} {miny:.0f} {W:.0f} {H:.0f}" role="img" aria-label="gurt">'
             + "".join(out) + "</svg>")
 
 for p in ("assets/gurt-logo.svg", "site/assets/gurt-logo.svg"):
     open(os.path.join(ROOT, p), "w").write(svg() + "\n")
-open(os.path.join(ROOT, "site/assets/site-logo.svg"), "w").write(svg(gold=True) + "\n")
-# the app swaps var(--logo-ink) for the skin's ink when it draws it (app/src/icons.rs)
-app_svg = svg("var(--logo-ink)", themed=True).replace(' role="img" aria-label="gurt"', "").replace("<svg ", '<svg width="3791" height="1805" ', 1)
-open(os.path.join(ROOT, "app/assets/logo.svg"), "w").write(app_svg)
 
-# the icon: a big g with the red/green/blue stripe under it, in a cream box with a dark outline. it has to read at
+# the icon: a big yellow g with the red/green/blue stripe under it, in a gray box with a dark outline. it has to read at
 # 16px (a browser tab), so the box fills the square, the outline is thin and the g is as big as it fits.
 # nothing outside the outline: the corners stay transparent
 d, adv, (x0, y0, x1, y1) = glyph("g")
@@ -65,9 +53,9 @@ gw, gh = x1 - x0, y1 - y0
 S = 1000; top, bottom = 70, 800; sc = (bottom - top) / gh
 gx = (S - gw * sc) / 2 - x0 * sc - 14; gy = top + y1 * sc
 icon = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {S} {S}">'
-        f'<rect x="18" y="18" width="{S-36}" height="{S-36}" rx="120" fill="#fbf8ee" stroke="{INK}" stroke-width="36"/>'
-        f'<path transform="translate({gx + 30:.0f} {gy + 30:.0f}) scale({sc:.4f} {-sc:.4f})" d="{d}" fill="{GOLD}"/>'
-        f'<path transform="translate({gx:.0f} {gy:.0f}) scale({sc:.4f} {-sc:.4f})" d="{d}" fill="{INK}"/>'
+        f'<rect x="18" y="18" width="{S-36}" height="{S-36}" rx="120" fill="#34363c" stroke="{INK}" stroke-width="36"/>'
+        f'<path transform="translate({gx + 30:.0f} {gy + 30:.0f}) scale({sc:.4f} {-sc:.4f})" d="{d}" fill="{SHADOW}"/>'
+        f'<path transform="translate({gx:.0f} {gy:.0f}) scale({sc:.4f} {-sc:.4f})" d="{d}" fill="{GOLD}"/>'
         f'<rect x="130" y="842" width="247" height="76" fill="{RED}"/><rect x="377" y="842" width="246" height="76" fill="{GREEN}"/><rect x="623" y="842" width="247" height="76" fill="{BLUE}"/>'
         "</svg>")
 open(os.path.join(ROOT, "site/assets/favicon.svg"), "w").write(icon + "\n")

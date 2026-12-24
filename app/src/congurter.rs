@@ -216,28 +216,30 @@ fn machine_box(app: &mut App, ui: &mut Ui) {
 // ── the machine: a hopper on top, a screen, lights, gears, a dial, one big button, and a belt it comes out on ──
 struct Paint {
     metal: Color32,
-    dark: Color32,   // inside things: the screen, the gear window
-    glow: Color32,   // what the screen writes in
+    line: Color32, // the edges of its parts
+    dark: Color32, // inside things: the screen, the gear window (dark in light mode too)
+    glow: Color32, // what the screen writes in
 }
 fn paint_of(p: &Pal) -> Paint {
     let (metal, dark, glow) = match p.skin {
-        Skin::Gurt => (p.tag, p.code, p.link),
-        Skin::Win11 => (p.tag, p.code, p.ink),
+        Skin::Gurt => (p.tag, hex(0x232529), hex(0xffcf4a)),
+        Skin::Win11 => (p.tag, hex(0x1c1c1c), hex(0xffffff)),
         Skin::Xp => (hex(0xece9d8), hex(0x10243f), hex(0xcfe0ff)),
         Skin::W95 => (hex(0xc0c0c0), hex(0x000000), hex(0xc0c0c0)),
         Skin::Vapor => (p.tag, p.code, VAPOR_CYAN),
         Skin::Hacker => (p.panel, p.code, p.accent),
         Skin::Gold => (p.tag, p.code, p.accent),
     };
-    Paint { metal, dark, glow }
+    let line = if p.skin == Skin::Win11 { crate::skin::mix(p.edge, p.muted, 0.35) } else { p.edge };
+    Paint { metal, line, dark, glow }
 }
 /// an edge around a part: raised (a plate) or sunk in (a window)
-fn edge(ui: &Ui, p: &Pal, r: Rect, sunk: bool) {
+fn edge(ui: &Ui, p: &Pal, c: &Paint, r: Rect, sunk: bool) {
     match p.skin {
         Skin::W95 => w::bevel(ui, r, sunk),
         Skin::Hacker => w::dashed_rect(ui, r, p.edge),
         _ => {
-            ui.painter().rect_stroke(r, CornerRadius::same(p.r), Stroke::new(1.0, p.edge), StrokeKind::Inside);
+            ui.painter().rect_stroke(r, CornerRadius::same(p.r), Stroke::new(1.0, c.line), StrokeKind::Inside);
         }
     }
 }
@@ -271,7 +273,7 @@ fn machine(app: &mut App, ui: &mut Ui, r: Rect) {
     }
     let cx = r.center().x;
     let pt = ui.painter().clone();
-    let border = Stroke::new(1.0, if p.skin == Skin::W95 { hex(0x000000) } else { p.edge });
+    let border = Stroke::new(1.0, if p.skin == Skin::W95 { hex(0x000000) } else { c.line });
 
     // the hopper: a rim, a funnel, a neck into the machine
     let rim = Rect::from_min_max(pos2(r.left() + 26.0, r.top()), pos2(r.right() - 26.0, r.top() + 9.0));
@@ -287,7 +289,7 @@ fn machine(app: &mut App, ui: &mut Ui, r: Rect) {
         pt.extend(Shape::dashed_line(&[funnel[3], funnel[0], funnel[1], funnel[2]], Stroke::new(1.0, p.accent), 4.0, 3.0));
     }
     pt.rect_filled(rim, CornerRadius::same(p.r), c.metal);
-    edge(ui, &p, rim, false);
+    edge(ui, &p, &c, rim, false);
     let (big, small) = match &app.cg_file {
         Some(f) => (f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), "click to swap it"),
         None => ("drop a package in".to_string(), "or click to pick one"),
@@ -312,17 +314,17 @@ fn machine(app: &mut App, ui: &mut Ui, r: Rect) {
     // the cabinet
     let body = Rect::from_min_max(pos2(r.left(), bottom), pos2(r.right(), r.bottom() - 34.0));
     pt.rect_filled(body, CornerRadius::same(p.r), c.metal);
-    edge(ui, &p, body, false);
+    edge(ui, &p, &c, body, false);
     for q in [body.left_top() + vec2(9.0, 9.0), body.right_top() + vec2(-9.0, 9.0), body.left_bottom() + vec2(9.0, -9.0), body.right_bottom() + vec2(-9.0, -9.0)] {
-        pt.circle_filled(q, 2.5, p.edge);
+        pt.circle_filled(q, 2.5, c.line);
     }
     let inside = body.shrink2(vec2(20.0, 14.0));
 
     // the screen
     let scr = Rect::from_min_size(inside.min, vec2(inside.width(), 72.0));
     pt.rect_filled(scr, CornerRadius::same(p.r), c.dark);
-    edge(ui, &p, scr, true);
-    let ink = if matches!(app.cg_state, "jam" | "cursed") { if matches!(p.skin, Skin::Xp | Skin::W95) { hex(0xff8f85) } else { p.bad } } else { c.glow };
+    edge(ui, &p, &c, scr, true);
+    let ink = if matches!(app.cg_state, "jam" | "cursed") { if p.dark { p.bad } else { hex(0xff8f85) } } else { c.glow };
     let mut job = egui::text::LayoutJob::simple(app.cg_screen.clone(), monob(12.5), ink, scr.width() - 18.0);
     job.halign = egui::Align::Center;
     job.wrap.max_rows = 4;
@@ -355,10 +357,10 @@ fn machine(app: &mut App, ui: &mut Ui, r: Rect) {
     pt.rect_filled(win, CornerRadius::same(p.r), c.dark);
     let a = if running { t * 2.6 } else { 0.35 };
     let gp = pt.with_clip_rect(win.shrink(1.0));
-    let gcol = if p.skin == Skin::Hacker { p.accent } else { crate::skin::mix(p.edge, if p.dark { p.ink } else { Color32::WHITE }, 0.3) };
+    let gcol = if p.skin == Skin::Hacker { p.accent } else { crate::skin::mix(c.line, Color32::WHITE, 0.3) };
     gear(&gp, win.min + vec2(33.0, 37.0), 17.0, 10, a, gcol, c.dark);
     gear(&gp, win.min + vec2(69.5, 26.0), 12.5, 8, -a * 10.0 / 8.0 + 0.32, if running { p.accent } else { crate::skin::mix(gcol, c.dark, 0.3) }, c.dark);
-    edge(ui, &p, win, true);
+    edge(ui, &p, &c, win, true);
 
     // the dial: ◀ what it makes ▶
     let dial = Rect::from_min_max(pos2(win.right() + 14.0, row.top()), row.max);
@@ -370,7 +372,7 @@ fn machine(app: &mut App, ui: &mut Ui, r: Rect) {
         let b = Rect::from_min_size(pos2(x, bar.top()), vec2(26.0, bar.height()));
         let resp = ui.interact(b, ui.scope_id().with(("dial", left)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         pt.rect_filled(b, CornerRadius::same(p.r), if resp.hovered() { p.hl } else { c.metal });
-        edge(ui, &p, b, resp.is_pointer_button_down_on());
+        edge(ui, &p, &c, b, resp.is_pointer_button_down_on());
         let (m, d) = (b.center(), if left { -4.0 } else { 4.0 });
         let ink = if resp.hovered() { p.hl_ink.unwrap_or(p.accent) } else { ink };
         pt.add(Shape::convex_polygon(vec![m + vec2(d, 0.0), m + vec2(-d, -5.5), m + vec2(-d, 5.5)], ink, Stroke::NONE));
@@ -381,7 +383,7 @@ fn machine(app: &mut App, ui: &mut Ui, r: Rect) {
     }
     let mid = Rect::from_min_max(pos2(bar.left() + 30.0, bar.top()), pos2(bar.right() - 30.0, bar.bottom()));
     pt.rect_filled(mid, CornerRadius::same(p.r), c.dark);
-    edge(ui, &p, mid, true);
+    edge(ui, &p, &c, mid, true);
     pt.text(mid.center(), Align2::CENTER_CENTER, name, monob(12.5), c.glow);
     let g = crate::tabs::elide(ui, who, sans(11.5), p.muted, dial.width(), 1);
     pt.galley(pos2(dial.center().x - g.size().x / 2.0, dial.bottom() - 15.0), g, p.muted);
@@ -392,11 +394,11 @@ fn machine(app: &mut App, ui: &mut Ui, r: Rect) {
     let resp = ui.interact(b, ui.scope_id().with("congurt"), if can { Sense::click() } else { Sense::hover() });
     let down = resp.is_pointer_button_down_on() || running;
     pt.rect_filled(b, CornerRadius::same(p.r), c.dark); // the well it sits in
-    edge(ui, &p, b, true);
+    edge(ui, &p, &c, b, true);
     let cap = b.shrink(4.0).translate(vec2(0.0, if down { 1.0 } else { 0.0 }));
     let (fill, ink) = if can || running { (if resp.hovered() { crate::skin::mix(p.accent, Color32::WHITE, 0.2) } else { p.accent }, p.accent_ink) } else { (c.metal, p.muted) };
     pt.rect_filled(cap, CornerRadius::same(p.r), fill);
-    edge(ui, &p, cap, down);
+    edge(ui, &p, &c, cap, down);
     pt.text(cap.center(), Align2::CENTER_CENTER, "CONGURT", monob(15.0), ink);
     if can && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         app.cg_press();
@@ -406,14 +408,14 @@ fn machine(app: &mut App, ui: &mut Ui, r: Rect) {
     let belt = Rect::from_min_max(pos2(r.left() + 8.0, r.bottom() - 13.0), pos2(r.right() - 8.0, r.bottom()));
     let slot = Rect::from_min_max(pos2(cx - 24.0, body.bottom()), pos2(cx + 24.0, body.bottom() + 5.0));
     pt.rect_filled(slot, CornerRadius::ZERO, c.dark);
-    pt.rect_stroke(slot, CornerRadius::ZERO, Stroke::new(1.0, p.edge), StrokeKind::Inside);
+    pt.rect_stroke(slot, CornerRadius::ZERO, Stroke::new(1.0, c.line), StrokeKind::Inside);
     pt.rect_filled(belt, CornerRadius::same(6), c.dark);
-    pt.rect_stroke(belt, CornerRadius::same(6), Stroke::new(1.0, p.edge), StrokeKind::Inside);
+    pt.rect_stroke(belt, CornerRadius::same(6), Stroke::new(1.0, c.line), StrokeKind::Inside);
     let roll = if running { (t * 40.0) % 18.0 } else { 0.0 };
     let rp = pt.with_clip_rect(belt.shrink(2.0));
     let mut x = belt.left() + 9.0 - roll;
     while x < belt.right() + 9.0 {
-        rp.circle_filled(pos2(x, belt.center().y), 3.5, p.edge);
+        rp.circle_filled(pos2(x, belt.center().y), 3.5, c.line);
         x += 18.0;
     }
     let out = ui.ctx().animate_value_with_time(ui.scope_id().with("out"), if app.cg_state == "done" { 1.0 } else { 0.0 }, 0.9);

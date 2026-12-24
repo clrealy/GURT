@@ -176,11 +176,11 @@ figure{margin:4px 0 16px}figure img{width:100%;height:auto;border:1px solid var(
 /* the end */
 .foot{text-align:center;color:var(--muted);font-size:12.5px;padding:6px 16px 14px}
 .foot p{margin:4px 0}
-.foot .john{margin:4px auto 6px}
 .foot button{background:none;border:0;padding:0 4px;color:var(--link);font:12.5px var(--sans);cursor:pointer}.foot button:hover{text-decoration:underline}
 .egg{text-align:center;padding:10px 16px 30px}
 .egg p{font:700 14px var(--mono)}
-#heyo{background:none;border:0;color:#ff1a1a;font:700 8px var(--mono);opacity:.25;cursor:pointer;margin:46px auto 20px;display:block}#heyo:hover,#heyo:focus-visible{opacity:1}
+#heyo{background:none;border:0;color:#ff1a1a;font:700 8px var(--mono);opacity:.25;cursor:pointer;padding:6px}
+.heyo{display:flex;align-items:center;justify-content:center;gap:4px;margin:26px 0 14px}#heyo:hover,#heyo:focus-visible{opacity:1}
 #heyo-found{color:var(--muted);font-size:13.5px}#heyo-found b{color:var(--bad)}
 #kkey{display:block;font:700 21px var(--mono);border:1px solid var(--accent);padding:8px 10px;margin:4px 0 8px;user-select:all}
 #kdlg{max-width:440px}

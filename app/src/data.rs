@@ -726,6 +726,9 @@ fn by_hand(pm: &str, db: &Path) -> Vec<Hand> {
     out
 }
 
+/// every system has these commands: finding one says nothing about the app of the same name
+const COMMANDS: [&str; 24] = ["echo", "test", "time", "kill", "watch", "look", "split", "join", "sort", "cut", "link", "install", "factor", "fold", "clear", "reset", "column", "script", "write", "wall", "head", "tail", "touch", "yes"];
+
 fn outside_apps(main: &[Pkg], pm: &str, flatpaks: &HashSet<String>) -> HashMap<String, String> {
     let native = native_pkgs(pm);
     let snaps: HashSet<String> = Command::new("snap")
@@ -764,7 +767,7 @@ fn outside_apps(main: &[Pkg], pm: &str, flatpaks: &HashSet<String>) -> HashMap<S
             Some(pm.to_string())
         } else if names.iter().any(|n| snaps.contains(n)) {
             Some("snap".into())
-        } else if names.iter().any(|n| onpath.contains(n)) {
+        } else if names.iter().any(|n| onpath.contains(n) && !COMMANDS.contains(&n.as_str())) {
             Some("on your PATH".into())
         } else if names.iter().any(|n| opt.contains(&squash(n))) {
             Some("/opt".into())

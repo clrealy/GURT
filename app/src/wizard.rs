@@ -187,24 +187,20 @@ pub fn show_app(app: &mut App, ui: &mut Ui) {
     }
     let step = app.wiz.as_ref().unwrap().step;
     let state = app.wiz.as_ref().unwrap().state;
-    // the title bar: the skin's accent (GURT yellow, XP blue, 95 navy)
-    let (bar, bar_ink) = match p.skin {
-        Skin::Xp => (hex(0x245edb), hex(0xffffff)),
-        Skin::W95 => (hex(0x000080), hex(0xffffff)),
-        Skin::Hacker => (hex(0x000000), p.accent),
-        _ => (p.accent, p.accent_ink),
-    };
-    egui::Panel::top("wiztop").exact_size(56.0).frame(egui::Frame::new().fill(bar).inner_margin(egui::Margin::symmetric(14, 8))).show_separator_line(false).show(ui, |ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(egui::RichText::new("GURT Setup Wizard").font(monob(15.0)).color(bar_ink));
-            ui.label(egui::RichText::new(format!("step {} of {}: {}", step + 1, STEPS.len(), STEPS[step])).font(mono(12.0)).color(bar_ink));
+    let bar_ink = if matches!(p.skin, Skin::Xp | Skin::W95) { hex(0xffffff) } else { p.ink };
+    egui::Panel::top("wiztop").exact_size(58.0).frame(egui::Frame::new().fill(p.header).inner_margin(egui::Margin::symmetric(14, 8))).show_separator_line(false).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            crate::icons::logo(ui, 40.0, false);
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add_space(3.0);
+                ui.label(egui::RichText::new("GURT Setup Wizard").font(monob(15.0)).color(bar_ink));
+                ui.label(egui::RichText::new(format!("step {} of {}: {}", step + 1, STEPS.len(), STEPS[step])).font(mono(12.0)).color(bar_ink));
+            });
         });
-        if p.skin == Skin::Hacker {
-            let r = ui.max_rect();
-            ui.painter().extend(egui::Shape::dashed_line(&[r.left_bottom() + vec2(-14.0, 8.0), r.right_bottom() + vec2(14.0, 8.0)], Stroke::new(1.0, p.accent), 4.0, 3.0));
-        }
     });
+    crate::app::stripe(ui, &p);
     // the footer: Cancel · < Back · Next >
     let mut nav: Option<&'static str> = None;
     egui::Panel::bottom("wizfoot").exact_size(50.0).frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::symmetric(14, 10))).show_separator_line(false).show(ui, |ui| {

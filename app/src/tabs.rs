@@ -1033,8 +1033,8 @@ fn installed_rows(app: &mut App, ui: &mut Ui) {
         }
     }
     let mut list: Vec<Row> = idx.into_iter().map(Row::Inst).collect();
-    if list.is_empty() {
-        list.push(Row::Empty(if st.installed.is_empty() { "nothing installed with gurt yet".into() } else { "nothing matched".into() }));
+    if list.is_empty() && q.is_empty() {
+        list.push(Row::Empty("nothing installed with gurt yet".into()));
     }
     let mut others: Vec<(&String, &String)> = st.outside.iter().filter(|(n, _)| q.is_empty() || n.to_lowercase().contains(&q)).collect();
     others.sort();
@@ -1046,6 +1046,9 @@ fn installed_rows(app: &mut App, ui: &mut Ui) {
     if !hand.is_empty() {
         list.push(Row::Head(format!("installed by hand ({})", hand.len())));
         list.extend(hand.into_iter().map(Row::Hand));
+    }
+    if list.is_empty() {
+        list.push(Row::Empty("nothing matched".into()));
     }
     rows(app, ui, &list, "igrid");
 }

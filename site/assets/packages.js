@@ -149,7 +149,7 @@ function setSrc(src) {
   $$(".src").forEach(b => { const on = b.dataset.src === src; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   const main = src === "gurt" || src === "dirt";
   document.documentElement.classList.toggle("dirt", src === "dirt");
-  $(".lg").src = src === "dirt" ? "/assets/dirt-logo.png" : "/assets/site-logo.svg";
+  $(".lg").src = src === "dirt" ? "/assets/dirt-logo.png" : "/assets/gurt-logo.svg";
   $("#dirtnote").hidden = src !== "dirt";
   $("#secttitle").textContent = SRC[src].title;
   $("#q").placeholder = src === "dirt" ? "search DIRT…" : "search Main GURT…";
