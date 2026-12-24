@@ -9,8 +9,8 @@ maintainer="clrealy"
 category="fun"
 arch=(any)
 hidden=true
-aliases=(skav°7)
-secret=true   # only "gurt install skav°7" works, "gurt install hpa2" pretends it doesn't exist
+aliases=(skav°7 skav7)
+secret=true   # only its aliases work (skav7 for keyboards without a °), "gurt install hpa2" pretends it doesn't exist
 source=()
 sha256sums=()
 

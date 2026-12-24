@@ -2,11 +2,15 @@
 //! GURT, the app. a native window for the gurt CLI (gurt gui), the GURT Setup Wizard (--wizard) and GURTd (--daemon)
 //!   gurt-app [--gurt <path to gurt>] [--wizard [--from-app]] [--daemon] [file to install]
 mod app;
+#[cfg(unix)]
+mod audio;
+mod congurter;
 mod daemon;
 mod data;
 mod dialogs;
 mod icons;
 mod jobs;
+mod settings;
 mod skin;
 #[cfg(unix)]
 mod stone;

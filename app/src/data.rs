@@ -228,7 +228,9 @@ pub struct State {
     pub cros: bool,
     pub windows: bool, // native gurt on Windows (gurt.ps1)
     pub bsd: String,   // freebsd | ghostbsd | dragonfly | openbsd | netbsd, empty elsewhere
-    pub nixos: bool,   // NixOS: nixpkgs, AppImages and Flathub, not other distros' packages (yet)
+    pub nixos: bool,
+    pub native: bool,       // native first: your distro's build before Flathub's
+    pub real: Option<bool>, // real packages (None: not on this distro)   // NixOS: nixpkgs, AppImages and Flathub, not other distros' packages (yet)
     pub nix: bool,
     pub hook: bool,
     pub dev: String,
@@ -238,6 +240,7 @@ pub struct State {
     pub dirtpkgs: Vec<Pkg>,
     pub installed: Vec<Installed>,
     pub outside: HashMap<String, String>, // Main GURT apps on this computer, not from gurt → how
+    pub byhand: Vec<Hand>,                // apps you unpacked yourself that Main GURT doesn't have
     pub vibes: HashMap<String, Vec<String>>,
     pub packs: Vec<Pack>,
     pub ghonly: Vec<GhApp>,
@@ -565,7 +568,10 @@ fn squash(s: &str) -> String {
 /// Obsidian-1.6.7.AppImage → obsidian
 fn appimage_name(f: &str) -> String {
     let low = f.to_lowercase();
-    let stem = &low[..low.len().saturating_sub(9)];
+    bare_name(&low[..low.len().saturating_sub(9)])
+}
+/// helium-0.4.5-x86_64_linux → helium (lowercase in, letters + digits out)
+fn bare_name(stem: &str) -> String {
     let mut cut = stem.len();
     let b = stem.as_bytes();
     for i in 1..stem.len() {
@@ -581,6 +587,143 @@ fn appimage_name(f: &str) -> String {
         }
     }
     squash(&stem[..cut])
+}
+
+// ── apps you unpacked yourself: a folder in /opt (or ~/opt, ~/.local/opt, ~/Applications) with a program in it, or your
+//    own menu entry that starts something from your home. your distro's and gurt's own don't count ──
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hand {
+    pub name: String,
+    pub desc: String,
+    pub place: String, // /opt/helium
+    pub run: String,   // the program ("" = none found)
+    pub icon: String,  // a file, or a theme icon's name
+}
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+fn opt_dirs() -> Vec<PathBuf> {
+    let h = home();
+    let mut out: Vec<PathBuf> = ["/opt".into(), h.join("opt"), h.join(".local/opt"), h.join("Applications")]
+        .iter()
+        .flat_map(|d: &PathBuf| fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    out.sort();
+    out
+}
+fn runs(p: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    p.is_file()
+}
+/// the program in an app's folder: one called like the folder, else the only one there is
+fn program_in(dir: &Path) -> Option<PathBuf> {
+    let want = bare_name(&file_name(dir).to_lowercase());
+    let mut all: Vec<PathBuf> = Vec::new();
+    for d in [dir.to_path_buf(), dir.join("bin")] {
+        for e in fs::read_dir(d).into_iter().flatten().flatten() {
+            let (p, n) = (e.path(), e.file_name().to_string_lossy().to_lowercase());
+            if runs(&p) && !n.contains(".so") && !n.ends_with(".md") && !n.ends_with(".txt") && !["chrome-sandbox", "chrome_crashpad_handler", "crashpad_handler", "chrome-management-service", "uninstall", "uninstall.sh", "install.sh"].contains(&n.as_str()) {
+                all.push(p);
+            }
+        }
+    }
+    all.sort();
+    let named = |f: &dyn Fn(&str) -> bool| all.iter().find(|p| f(&squash(&file_name(p)))).cloned();
+    named(&|n| n == want).or_else(|| named(&|n| !want.is_empty() && (n.starts_with(&want) || want.starts_with(n)))).or_else(|| (all.len() == 1).then(|| all[0].clone()))
+}
+struct MenuEntry {
+    name: String,
+    comment: String,
+    icon: String,
+    exec: PathBuf,
+}
+fn my_menu() -> Vec<MenuEntry> {
+    let mut out = Vec::new();
+    for d in [home().join(".local/share/applications"), "/usr/local/share/applications".into(), "/usr/share/applications".into()] {
+        for e in fs::read_dir(d).into_iter().flatten().flatten() {
+            let Ok(s) = fs::read_to_string(e.path()) else { continue };
+            // only the main section: the ones under it are its right-click actions
+            let main: Vec<&str> = s.lines().skip_while(|l| l.trim() != "[Desktop Entry]").skip(1).take_while(|l| !l.starts_with('[')).collect();
+            let get = |k: &str| main.iter().find_map(|l| l.strip_prefix(k)).unwrap_or("").trim().to_string();
+            if get("NoDisplay=") == "true" || get("Hidden=") == "true" {
+                continue;
+            }
+            let exec = get("Exec=");
+            let mut words = exec.split_whitespace().skip_while(|w| *w == "env" || w.contains('=')).map(|w| w.trim_matches('"'));
+            let Some(x) = words.next().filter(|x| x.starts_with('/')) else { continue };
+            if words.any(|w| w.starts_with("--app-id=")) {
+                continue; // a website "installed" by a browser
+            }
+            out.push(MenuEntry { name: get("Name="), comment: get("Comment="), icon: get("Icon="), exec: x.into() });
+        }
+    }
+    out
+}
+/// does your distro's package manager own this?
+fn pm_owns(pm: &str, p: &Path) -> bool {
+    let cmd: &[&str] = match pm {
+        "apt" => &["dpkg", "-S"],
+        "dnf" | "yum" | "zypper" => &["rpm", "-qf"],
+        "pacman" => &["pacman", "-Qo"],
+        "apk" => &["apk", "info", "--who-owns"],
+        "eopkg" => &["eopkg", "search-file"],
+        _ => return false,
+    };
+    Command::new(cmd[0]).args(&cmd[1..]).arg(p).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+/// is it in one of gurt's own packages?
+fn gurt_owns(db: &Path, p: &Path) -> bool {
+    let want = p.display().to_string();
+    let want = want.trim_start_matches('/');
+    fs::read_dir(db).into_iter().flatten().flatten().any(|d| {
+        fs::read_to_string(d.path().join("files")).is_ok_and(|s| s.lines().any(|l| {
+            let l = l.trim_start_matches("./").trim_start_matches('/');
+            l.strip_prefix(want).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+        }))
+    })
+}
+fn by_hand(pm: &str, db: &Path) -> Vec<Hand> {
+    let menu = my_menu();
+    let h = home();
+    let mut out: Vec<Hand> = Vec::new();
+    for dir in opt_dirs() {
+        let name = file_name(&dir);
+        if ["gurt", "containerd", "cni", "homebrew", "rocm", "bin", "lib", "share", "etc"].contains(&name.as_str()) || pm_owns(pm, &dir) || gurt_owns(db, &dir) {
+            continue;
+        }
+        let e = menu.iter().find(|m| m.exec.starts_with(&dir));
+        let run = e.map(|m| m.exec.clone()).or_else(|| program_in(&dir));
+        if run.is_none() {
+            continue; // a folder of something else
+        }
+        let pretty = bare_name(&name.to_lowercase());
+        let icon = e.map(|m| m.icon.clone()).filter(|i| !i.is_empty()).or_else(|| {
+            let c = ["product_logo_256.png".to_string(), "product_logo_128.png".into(), "icon.png".into(), format!("{pretty}.png"), format!("{pretty}.svg"), "logo.png".into(), "resources/app/resources/linux/code.png".into(), "browser/chrome/icons/default/default128.png".into()];
+            c.iter().map(|f| dir.join(f)).find(|f| f.is_file()).map(|f| f.display().to_string())
+        });
+        out.push(Hand {
+            name: e.map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or(pretty),
+            desc: e.map(|m| m.comment.clone()).unwrap_or_default(),
+            place: dir.display().to_string(),
+            run: run.map(|r| r.display().to_string()).unwrap_or_default(),
+            icon: icon.unwrap_or_default(),
+        });
+    }
+    // your own menu entries for something in your home folder
+    for m in menu {
+        if m.exec.starts_with(&h) && runs(&m.exec) && !m.name.is_empty() && !out.iter().any(|x| m.exec.starts_with(&x.place)) && !gurt_owns(db, &m.exec) {
+            out.push(Hand { place: m.exec.display().to_string(), run: m.exec.display().to_string(), name: m.name, desc: m.comment, icon: m.icon });
+        }
+    }
+    out.sort_by_key(|x| x.name.to_lowercase());
+    out.dedup_by(|a, b| a.name == b.name);
+    out
 }
 
 fn outside_apps(main: &[Pkg], pm: &str, flatpaks: &HashSet<String>) -> HashMap<String, String> {
@@ -608,7 +751,7 @@ fn outside_apps(main: &[Pkg], pm: &str, flatpaks: &HashSet<String>) -> HashMap<S
             }
         }
     }
-    let opt: HashSet<String> = fs::read_dir("/opt").map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_lowercase()).collect()).unwrap_or_default();
+    let opt: HashSet<String> = opt_dirs().iter().map(|d| bare_name(&file_name(d).to_lowercase())).collect();
     let mut out = HashMap::new();
     for a in main {
         let names: Vec<String> = std::iter::once(a.name.to_lowercase()).chain(a.alias.iter().filter(|x| !x.is_empty()).map(|x| x.to_lowercase())).collect();
@@ -623,7 +766,7 @@ fn outside_apps(main: &[Pkg], pm: &str, flatpaks: &HashSet<String>) -> HashMap<S
             Some("snap".into())
         } else if names.iter().any(|n| onpath.contains(n)) {
             Some("on your PATH".into())
-        } else if names.iter().any(|n| opt.contains(n)) {
+        } else if names.iter().any(|n| opt.contains(&squash(n))) {
             Some("/opt".into())
         } else if names.iter().any(|n| images.contains(&squash(n))) {
             Some("AppImage".into())
@@ -683,17 +826,22 @@ pub fn load_state() -> State {
         HashSet::new()
     };
     let gurt_keys: HashSet<String> = installed.iter().map(|i| i.key.clone()).chain(installed.iter().filter(|i| i.src == "gurt").map(|i| i.name.clone())).collect();
-    let outside = outside_apps(&main, &g("pm"), &flatpaks)
+    let outside: HashMap<String, String> = outside_apps(&main, &g("pm"), &flatpaks)
         .into_iter()
         .filter(|(n, _)| !gurt_keys.contains(n) && !main.iter().any(|a| &a.name == n && gurt_keys.contains(&a.ikey)))
         .collect();
+    // one line per app: a hand-installed one Main GURT knows is in `outside` already
+    let known: HashSet<String> = main.iter().filter(|m| HashMap::contains_key(&outside, &m.name)).flat_map(|m| std::iter::once(&m.name).chain(&m.alias)).map(|n| squash(n)).collect();
+    let byhand = if g("windows") == "yes" { vec![] } else { by_hand(&g("pm"), &db) }.into_iter().filter(|x| !known.contains(&squash(&x.name)) && !known.contains(&bare_name(&file_name(Path::new(&x.place)).to_lowercase()))).collect();
     State {
         version: g("version"), pm: g("pm"), dirt: g("dirt") == "on", wsl: g("wsl") == "yes", cros: g("cros") == "yes", windows: g("windows") == "yes",
         bsd: Some(g("bsd")).filter(|b| !b.is_empty() && b != "no").unwrap_or_default(),
         nixos: g("nixos") == "yes",
+        native: g("native") != "off",
+        real: match g("real").as_str() { "on" => Some(true), "off" => Some(false), _ => None },
         nix: g("nix") == "yes", hook: g("hook") == "on", dev, unlocks, all_unlocked: all,
         fossonly: strict, notify: notify_on(), vibes: vibes(&repo), packs: packs(&repo), ghonly: ghonly(&repo),
-        main, dirtpkgs, installed, outside, cache: g("cache"), repo,
+        main, dirtpkgs, installed, outside, byhand, cache: g("cache"), repo,
     }
 }
 
@@ -729,7 +877,7 @@ pub fn how_label(h: &str) -> String {
     match h {
         "AppImage" => "an AppImage you downloaded".into(),
         "on your PATH" => "something on your PATH".into(),
-        "/opt" => "a folder in /opt".into(),
+        "/opt" => "a folder you unpacked (in /opt, or your home)".into(),
         _ => h.into(),
     }
 }
@@ -740,7 +888,7 @@ pub fn no_emoji(s: &str) -> String {
         .chars()
         .filter(|&c| {
             let u = c as u32;
-            !(u == 0xFE0F || u == 0x200D || (0x1F000..=0x1FAFF).contains(&u) || (0x2600..=0x27BF).contains(&u) && !matches!(c, '✓' | '✗' | '×') || (0x1F900..=0x1F9FF).contains(&u) || (0x2B00..=0x2BFF).contains(&u))
+            !(u == 0xFE0F || u == 0x200D || (0x1F000..=0x1FAFF).contains(&u) || (0x2600..=0x27BF).contains(&u) && !matches!(c, '✓' | '✗' | '×') || (0x1F900..=0x1F9FF).contains(&u) || (0x2B00..=0x2BFF).contains(&u) || (0x23E9..=0x23FA).contains(&u) || u == 0x231A || u == 0x231B)
         })
         .collect();
     let mut out = String::with_capacity(t.len());
@@ -788,6 +936,9 @@ impl DesktopIcons {
     }
     /// the icon file for an app (name, its Flathub id, its aliases)
     pub fn find(&self, wants: &[String]) -> Option<PathBuf> {
+        if let Some(f) = wants.iter().filter(|w| w.starts_with('/')).find_map(|w| theme_icon(w)) {
+            return Some(f);
+        }
         let wants: Vec<String> = wants.iter().filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect();
         for (stem, icon) in &self.by_stem {
             if wants.iter().any(|w| stem == w || stem.ends_with(&format!(".{w}")) || stem.ends_with(&format!("_{w}"))) {
