@@ -530,7 +530,6 @@ In the app, the Updates tab shows a 🐧 "your system" card with how many distro
 - **Checks for updates** every 6 hours and sends a notification. It replaces the old 6-hour alert timer.
 - **Auto-update** (off unless you turn it on): updates your GURT apps by itself when that needs no password; flatpaks always can. Apps that need your password, and your system's own packages, wait for you, with a notification.
 - **Watches Downloads**: a new .deb, .rpm, AppImage… gets an "Install with GURT?" notification.
-- **GURT opens instantly**: the app's server stays running, so `gurt gui` just opens a window onto it. A tray icon too, where your desktop has AppIndicator.
 - **Saver** (on by default): no update checks or auto-updates while you're on battery or a metered connection (a phone hotspot). They run as soon as you're plugged in or back on normal Wi-Fi.
 - **Quiet hours** (`gurt gurtd quiet 22-8`): GURTd still checks and auto-updates, but its popups wait until quiet hours end. "Install with GURT?" for a fresh download still pops up, since you're clearly awake.
 

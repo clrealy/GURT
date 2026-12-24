@@ -169,7 +169,7 @@ article .cmdbox,article .term,.tblwrap{margin-bottom:14px}
 .tblwrap th,.tblwrap td{text-align:left;vertical-align:top;padding:5px 10px;border-top:1px solid var(--line)}
 .tblwrap th{border-top:0;background:var(--tag);font:700 13px var(--mono)}
 .tblwrap td:first-child{white-space:nowrap}
-figure{margin:4px 0 16px}figure img{width:100%;height:auto;border:1px solid var(--line)}figcaption{margin-top:4px;font-size:13px;color:var(--muted)}
+figure{margin:4px 0 16px}figure img{max-width:100%;height:auto;border:1px solid var(--line)}figcaption{margin-top:4px;font-size:13px;color:var(--muted)}
 .next{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:22px;padding-top:12px;border-top:1px solid var(--line)}
 .links a{display:block;padding:1px 0}.links a[aria-current]{color:var(--ink);font-weight:700}
 .arts dt{font-weight:700;margin-top:10px}.arts dt:first-child{margin-top:0}.arts dd{margin:0}.arts{margin:0}

@@ -256,7 +256,7 @@ fn draw_row(app: &mut App, ui: &mut Ui, row: &Row, rect: Rect, sep: bool) {
             let st = app.st.clone();
             let desc = st.pkg(n).map(|m| m.desc.clone()).unwrap_or_default();
             let src_is = !(how == "on your PATH" || how == "/opt" || how == "AppImage");
-            let src = if src_is { how.clone() } else { "by hand".to_string() };
+            let src = if src_is { how.clone() } else if how == "on your PATH" { "system".into() } else { "by hand".to_string() };
             Card { icon: n.clone(), name: n.clone(), src, ver: String::new(), desc, extra: String::new(),
                 chips: if src_is { vec![] } else { vec![(how.clone(), ChipKind::Plain, format!("installed with {}, not with gurt", data::how_label(how)))] }, btns: vec![] }
         }

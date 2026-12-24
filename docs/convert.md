@@ -85,4 +85,6 @@ Upload that folder to any web server, GitHub Pages is fine, and give people the 
 
 ## In the app
 
-It's called **the Congurter**, in the Install a file tab. Drop a package in the top, pick a format, press the big button.
+It's called **the Congurter**, in the Install a file tab. Drop a package in the top, turn the dial to a format, press the big button.
+
+![The Congurter: a hopper, a screen, gears, a dial and one big button](/assets/docs/congurter.png)

@@ -1481,7 +1481,6 @@ alias_lookup()  {
   [[ -n $f ]] || return 1
   f=${f%/.gurtinfo}; echo "${f##*/}"
 }
-is_hidden()     { grep -qx 'hidden = true' "$(repo_info "$1")" 2>/dev/null; }
 repo_ver()      { local f; f=$(repo_info "$1"); echo "$(info_get "$f" pkgver)-$(info_get "$f" pkgrel)"; }
 # is $2 newer than $1?
 vnewer() { # a b → is b newer than a? an epoch (Debian's / Fedora's 1:…) outranks everything after it
