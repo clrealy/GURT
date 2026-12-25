@@ -6,7 +6,7 @@ A .qrice is a gzipped tarball with a rice.toml manifest at its root.
 import argparse, datetime, json, os, shutil, subprocess, sys, tarfile, tempfile, tomllib
 from pathlib import Path
 
-VERSION = "0.4.5"
+VERSION = "0.5.0"
 # openSUSE (and others) keep admin tools like plymouth-set-default-theme and grub2-mkconfig in
 # /usr/sbin, which isn't in a normal user's PATH, so look there too
 for _d in ("/usr/local/sbin", "/usr/sbin", "/sbin"):
@@ -66,10 +66,22 @@ def kwrite(file, group, key, value):
     if tool: run([tool, "--file", file, "--group", group, "--key", key, value])
 
 def find_libexec(name):
-    for d in ["/usr/libexec", "/usr/lib/libexec", "/usr/lib64/libexec", "/usr/lib/x86_64-linux-gnu/libexec"]:
+    for d in ["/usr/libexec", "/usr/lib/libexec", "/usr/lib64/libexec", "/usr/lib/x86_64-linux-gnu/libexec",
+              "/usr/lib/aarch64-linux-gnu/libexec", "/usr/lib", "/usr/lib/x86_64-linux-gnu/libexec/kf6"]:
         p = Path(d) / name
         if p.exists(): return str(p)
     return shutil.which(name)
+
+def qdbus(*args):
+    """Call a running KDE program over D-Bus. Returns what it printed, or None if it didn't work."""
+    tool = next((t for t in (shutil.which("qdbus6"), shutil.which("qdbus-qt6"), "/usr/lib/qt6/bin/qdbus", "/usr/lib64/qt6/bin/qdbus",
+                             shutil.which("qdbus"), shutil.which("qdbus-qt5")) if t and os.access(t, os.X_OK)), None)
+    if not tool: return None
+    r = subprocess.run([tool, *args], text=True, capture_output=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+def plasma_script(js):
+    return qdbus("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", js)
 
 # ---------- archive handling ----------
 def safe_extract(archive: Path, dest: Path):
@@ -102,10 +114,19 @@ def desktop():
     return (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower()
 
 # ---------- backup / undo ----------
+WALLPAPERS_JS = """
+var out = [];
+desktops().forEach(function(d) {
+    d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
+    out.push({desktop: d.id, plugin: d.wallpaperPlugin, image: String(d.readConfig("Image", ""))});
+});
+print(JSON.stringify(out));"""
+
 def make_backup(manifest):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     b = BACKUPS / stamp
-    info = {"rice": manifest["rice"]["name"], "time": stamp}
+    info = {"rice": manifest["rice"]["name"], "time": stamp,
+            "system": [k for k in ("grub", "plymouth", "sddm") if k in manifest]}
     if DRY: return b, info
     b.mkdir(parents=True, exist_ok=True)
     info["colorscheme"] = kread("kdeglobals", "General", "ColorScheme")
@@ -113,6 +134,12 @@ def make_backup(manifest):
     info["cursor"] = kread("kcminputrc", "Mouse", "cursorTheme")
     info["sounds"] = kread("kdeglobals", "Sounds", "Theme")
     info["konsole_profile"] = kread("konsolerc", "Desktop Entry", "DefaultProfile")
+    # empty means "never picked one", which is Plasma's own light colors
+    if have("plasma-apply-colorscheme"): info["colorscheme"] = info["colorscheme"] or "BreezeLight"
+    try: info["wallpapers"] = json.loads(plasma_script(WALLPAPERS_JS) or "")
+    except ValueError: pass
+    info["plasma_theme"] = kread("plasmarc", "Theme", "name")
+    info["decoration"] = {k: kread("kwinrc", "org.kde.kdecoration2", k) for k in DECO_KEYS}
     ff = HOME / ".config/fastfetch"
     if ff.exists(): shutil.copytree(ff, b / "fastfetch")
     if Path("/etc/default/grub").exists(): shutil.copy2("/etc/default/grub", b / "etc-default-grub")
@@ -267,7 +294,76 @@ def apply_gtk(root, sec, rice):
         if f.exists(): copy_into(f, HOME / ".config" / v / "gtk.css"); n += 1
     step(f"GTK colors installed ({n} versions), reopen GTK apps to see them")
 
-USER_PARTS = [("colors", apply_colors), ("wallpaper", apply_wallpaper), ("konsole", apply_konsole),
+def apply_plasma(root, sec, rice):
+    src = root / sec["dir"]
+    copy_into(src, HOME / ".local/share/plasma/desktoptheme" / src.name)
+    if have("plasma-apply-desktoptheme"):
+        # Plasma keeps drawing the old pictures when the theme it's on is replaced, so step off it first
+        if kread("plasmarc", "Theme", "name") == src.name: run(["plasma-apply-desktoptheme", "default"], check=False)
+        run(["plasma-apply-desktoptheme", src.name], check=False); step(f"plasma style: {src.name}")
+    else: warn(f"set plasma style {src.name} manually in System Settings")
+
+DECO_KEYS = ("library", "theme", "ButtonsOnLeft", "ButtonsOnRight")
+
+def apply_decoration(root, sec, rice):
+    """window title bars (an Aurorae theme)"""
+    src = root / sec["dir"]; theme = f"__aurorae__svg__{src.name}"
+    copy_into(src, HOME / ".local/share/aurorae/themes" / src.name)
+    tool = find_libexec("kwin-applywindowdecoration")
+    if tool: run([tool, theme], check=False)
+    if DRY or kread("kwinrc", "org.kde.kdecoration2", "theme") != theme:
+        kwrite("kwinrc", "org.kde.kdecoration2", "library", "org.kde.kwin.aurorae")
+        kwrite("kwinrc", "org.kde.kdecoration2", "theme", theme)
+    if sec.get("buttons_left") is not None: kwrite("kwinrc", "org.kde.kdecoration2", "ButtonsOnLeft", sec["buttons_left"])
+    if sec.get("buttons_right") is not None: kwrite("kwinrc", "org.kde.kdecoration2", "ButtonsOnRight", sec["buttons_right"])
+    if not DRY: qdbus("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure")
+    step(f"title bars: {src.name}")
+
+LAUNCHERS = ["org.kde.plasma.kickoff", "org.kde.plasma.kicker", "org.kde.plasma.kickerdash"]
+
+def apply_panel(root, sec, rice):
+    """the start button's picture, and the height of the panel it's on"""
+    new = {}
+    if sec.get("start"):
+        src = root / sec["start"]; dst = HOME / ".local/share/quickrice" / f"{rice}-{src.name}"
+        copy_into(src, dst); new["icon"] = str(dst)
+    if sec.get("height"): new["height"] = int(sec["height"])
+    if DRY: step("start button + panel"); return
+    old = plasma_script("""
+var want = %s, launchers = %s, old = [];
+panels().forEach(function(p) { p.widgets().forEach(function(w) {
+    if (launchers.indexOf(w.type) < 0) return;
+    w.currentConfigGroup = ["General"];
+    old.push({panel: p.id, widget: w.id, height: p.height, floating: p.floating === true,
+              icon: String(w.readConfig("icon", "")), menuLabel: String(w.readConfig("menuLabel", ""))});
+    if (want.icon) { w.writeConfig("icon", want.icon); w.writeConfig("menuLabel", ""); w.reloadConfig(); }
+    p.floating = false;
+    if (want.height) p.height = want.height;
+}); });
+print(JSON.stringify(old));""" % (json.dumps(new), json.dumps(LAUNCHERS)))
+    try: old = json.loads(old or "")
+    except ValueError: warn("couldn't reach the panel (is Plasma running?), the start button stays as it is"); return
+    if not old: warn("no panel with a start button on it, so there's nothing to change"); return
+    if CURRENT_BACKUP: (CURRENT_BACKUP / "panel.json").write_text(json.dumps(old, indent=2))
+    step("start button + panel")
+
+def undo_panel(b):
+    f = b / "panel.json"
+    if not f.exists(): return
+    out = plasma_script("""
+var old = %s;
+old.forEach(function(o) {
+    var p = panelById(o.panel); if (!p) return;
+    p.height = o.height; p.floating = o.floating;
+    var w = p.widgetById(o.widget); if (!w) return;
+    w.currentConfigGroup = ["General"];
+    w.writeConfig("icon", o.icon || "start-here-kde-symbolic"); w.writeConfig("menuLabel", o.menuLabel); w.reloadConfig();
+});""" % json.dumps(json.loads(f.read_text())))
+    step("start button restored") if out is not None else warn("couldn't reach the panel to put the start button back")
+
+CURRENT_BACKUP = None
+USER_PARTS = [("colors", apply_colors), ("wallpaper", apply_wallpaper), ("plasma", apply_plasma),
+              ("decoration", apply_decoration), ("panel", apply_panel), ("konsole", apply_konsole),
               ("fastfetch", apply_fastfetch), ("sounds", apply_sounds), ("icons", apply_icons), ("cursor", apply_cursor),
               ("kvantum", apply_kvantum), ("gtk", apply_gtk)]
 SDDM_CONF = "/etc/sddm.conf.d/kde_settings.conf"   # what KDE's Login Screen settings use
@@ -329,7 +425,7 @@ def cmd_info(a):
     if sys_parts: print(f"   {C['y']}needs sudo for: {', '.join(sys_parts)}{C['x']}")
 
 def cmd_apply(a):
-    global DRY; DRY = a.dry_run
+    global DRY, CURRENT_BACKUP; DRY = a.dry_run
     with tempfile.TemporaryDirectory() as td:
         root = safe_extract(Path(a.file), Path(td)); m = load_manifest(root)
         r = m["rice"]; name = r["name"]
@@ -344,7 +440,7 @@ def cmd_apply(a):
         if sys_parts and not a.yes and not DRY:
             ans = input(f"  this rice changes system stuff ({', '.join(k for k, _ in sys_parts)}) and needs sudo. continue? [y/N] ")
             if ans.lower() not in ("y", "yes"): sys_parts = []; warn("skipping system parts")
-        b, _ = make_backup(m); step(f"backup saved ({b.name}) — undo with: quickrice undo")
+        b, _ = make_backup(m); CURRENT_BACKUP = None if DRY else b; step(f"backup saved ({b.name}) — undo with: quickrice undo")
         if sys_parts and have("snapper") and not a.no_snapshot and (DRY or can_sudo()):
             run(["snapper", "create", "-d", f"quickrice before {name}"], sudo=True, check=False); step("snapper snapshot taken")
         failed = []
@@ -372,7 +468,7 @@ def cmd_pack(a):
     m = load_manifest(src)
     for k, _ in USER_PARTS + SYSTEM_PARTS:
         sec = m.get(k, {})
-        for key in ("file", "dir"):
+        for key in ("file", "dir", "start"):
             if key in sec and not (src / sec[key]).exists(): fail(f"[{k}] {key} = {sec[key]} doesn't exist")
         for f in sec.get("files", []):
             if not (src / f).exists(): fail(f"[{k}] missing {f}")
@@ -385,9 +481,26 @@ def cmd_undo(a):
     if not BACKUPS.exists() or not any(BACKUPS.iterdir()): fail("no backups yet")
     b = sorted(BACKUPS.iterdir())[-1] if not a.backup else BACKUPS / a.backup
     info = json.loads((b / "backup.json").read_text())
+    # a rice that never touched the system parts doesn't need your password to go away (older backups don't say)
+    system = info.get("system", ["grub", "plymouth", "sddm"]) if not a.user_only else []
     say(f"⏪ undoing {info['rice']} (backup {b.name})", "b")
     if info.get("colorscheme") and have("plasma-apply-colorscheme"):
         run(["plasma-apply-colorscheme", info["colorscheme"]], check=False); step("colors restored")
+    if info.get("wallpapers") and plasma_script("""
+var old = %s;
+old.forEach(function(o) {
+    var d = desktopById(o.desktop); if (!d) return;
+    d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"]; d.writeConfig("Image", o.image);
+    d.wallpaperPlugin = o.plugin; d.reloadConfig();
+});""" % json.dumps(info["wallpapers"])) is not None: step("wallpaper restored")
+    if "plasma_theme" in info and have("plasma-apply-desktoptheme"):
+        run(["plasma-apply-desktoptheme", info["plasma_theme"] or "default"], check=False); step("plasma style restored")
+    if "decoration" in info:
+        d = info["decoration"]
+        if not d.get("theme"): d = dict(d, library="org.kde.breeze", theme="Breeze")
+        for k in DECO_KEYS: kwrite("kwinrc", "org.kde.kdecoration2", k, d.get(k) or {"ButtonsOnLeft": "MS", "ButtonsOnRight": "HIAX"}.get(k, ""))
+        qdbus("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure"); step("title bars restored")
+    undo_panel(b)
     tool = find_libexec("plasma-changeicons")
     if info.get("icons") and tool: run([tool, info["icons"]], check=False); step("icons restored")
     if info.get("cursor") and have("plasma-apply-cursortheme"): run(["plasma-apply-cursortheme", info["cursor"]], check=False); step("cursor restored")
@@ -402,13 +515,13 @@ def cmd_undo(a):
         if (b / v / "gtk.css").exists(): copy_into(b / v / "gtk.css", dst)
         elif dst.exists() and not DRY: dst.unlink()
     step("GTK colors restored")
-    if (b / "etc-default-grub").exists() and not a.user_only:
+    if (b / "etc-default-grub").exists() and "grub" in system:
         _, mk = grub_info()
         run(["cp", str(b / "etc-default-grub"), "/etc/default/grub"], sudo=True); run(mk, sudo=True); step("GRUB config restored")
-    if info.get("sddm") and not a.user_only:
+    if info.get("sddm") and "sddm" in system:
         sddm_set_theme(info["sddm"]); step(f"login screen back to {info['sddm']}")
         run(["rm", "-f", "/etc/sddm.conf.d/10-quickrice-no-osk.conf"], sudo=True)
-    if info.get("plymouth") and not a.user_only and have("plymouth-set-default-theme"):
+    if info.get("plymouth") and "plymouth" in system and have("plymouth-set-default-theme"):
         run(["plymouth-set-default-theme", "-R", info["plymouth"]], sudo=True); step(f"plymouth back to {info['plymouth']}")
     say("done! log out + back in to see it", "g")
 

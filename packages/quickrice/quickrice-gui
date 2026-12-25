@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QVBox
                                QCheckBox, QPlainTextEdit, QFrame, QMessageBox, QTabWidget, QListWidget, QGridLayout, QSizePolicy)
 
 PARTS = [("colors", "🎨", "Color scheme", False), ("wallpaper", "🖼️", "Wallpaper", False),
+         ("plasma", "🧱", "Taskbar + menus", False), ("decoration", "🪟", "Title bars", False), ("panel", "🟢", "Start button", False),
          ("konsole", "💻", "Konsole theme", False), ("fastfetch", "🧸", "Fastfetch", False),
          ("sounds", "🔔", "Sounds", False), ("icons", "📁", "Icons", False), ("cursor", "🖱️", "Cursor", False),
          ("kvantum", "🧩", "App style", False), ("gtk", "🐾", "GTK apps", False),
