@@ -14,6 +14,9 @@ printf '%s\n' 'pkgname=fake' 'pkgver=1.0.0' 'pkgrel=1' 'arch=(x86_64)' 'url="htt
   'sha256sums=(1111111111111111111111111111111111111111111111111111111111111111)' > "$t/repo/packages/fake/GURTBUILD"
 echo '{"tag_name":"v1.2.0"}' > "$t/api/repos/x/fake/releases/latest"
 cp "$t/repo/packages/fake/GURTBUILD" "$t/fake.before"
+for n in skipped 1.2.0 later 1.1.0; do   # nobump=<version>: that release only
+  case $n in [0-9]*) mkdir -p "$t/repo/packages/$p" && sed "s/^pkgname=.*/pkgname=$p/; s/^pkgrel=1/&\\nnobump=$n   # why/" "$t/fake.before" > "$t/repo/packages/$p/GURTBUILD" ;; *) p=$n ;; esac
+done
 ( cd "$t/repo" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm init )
 GURT_BUMP_API="file://$t/api" python3 "$t/repo/tools/bump.py" --write | tee "$t/out.txt"
 fail() { echo "::error::$*"; exit 1; }
@@ -26,4 +29,6 @@ done
 grep -qx 'pkgver = 1.8.1' "$j/.gurtinfo" || fail "jq's .gurtinfo wasn't regenerated"
 cmp -s "$t/fake.before" "$t/repo/packages/fake/GURTBUILD" || fail "a release without the recipe's file still changed the recipe"
 grep -q '🙋 fake' "$t/out.txt" || fail "the bot didn't say it left fake for a human"
+if grep -q 'skipped:' "$t/out.txt"; then fail "the bot tried a release its recipe skips"; fi
+grep -q 'later: 1.0.0 -> 1.2.0' "$t/out.txt" || fail "skipping 1.1.0 kept the bot from trying 1.2.0"
 echo "bump bot ✅ ($t)"
