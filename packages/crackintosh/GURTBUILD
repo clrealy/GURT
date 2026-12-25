@@ -1,0 +1,30 @@
+# crackintosh: pick a macOS, pick a USB, and it makes an OpenCore Hackintosh USB for this PC
+pkgname=crackintosh
+pkgver=1.0
+pkgrel=1
+pkgdesc="Make an OpenCore Hackintosh USB: pick a macOS, pick a USB, and it makes the EFI for your PC (6th to 10th gen Intel)"
+aliases=(opcrackintosh)
+url="https://github.com/clrealy/OPCrackintosh"
+license="GPL-3.0-only"
+maintainer="clrealy"
+category="system"
+_commit=1a6ee2c9e37cb9240f946f255136bbfbe0c6abb8
+icon="https://raw.githubusercontent.com/clrealy/OPCrackintosh/$_commit/crackintosh.png"
+arch=(any)          # it only makes USBs for x86_64 PCs, and says so
+depends=(python3 python3-pyqt6 pkexec dosfstools sfdisk lsblk)
+makedepends=(git)
+source=("crackintosh::git+https://github.com/clrealy/OPCrackintosh.git#commit=$_commit")
+sha256sums=(SKIP)
+
+package() {
+  cd crackintosh
+  # the app finds its other files (and the part that runs as root) next to itself
+  install -d "$pkgdir$prefix/lib/crackintosh" "$pkgdir$prefix/bin"
+  install -m644 lib/*.py "$pkgdir$prefix/lib/crackintosh/"
+  install -m755 lib/crackintosh.py lib/crackintosh-usb "$pkgdir$prefix/lib/crackintosh/"
+  ln -s ../lib/crackintosh/crackintosh.py "$pkgdir$prefix/bin/crackintosh"
+  install -Dm644 crackintosh.png "$pkgdir$prefix/share/icons/hicolor/256x256/apps/crackintosh.png"
+  install -Dm644 LICENSE "$pkgdir$prefix/share/licenses/crackintosh/LICENSE"
+  printf '[Desktop Entry]\nType=Application\nName=Crackintosh\nComment=Make an OpenCore Hackintosh USB\nExec=%s/bin/crackintosh\nIcon=crackintosh\nCategories=System;Utility;\n' "$prefix" > crackintosh.desktop
+  install -Dm644 crackintosh.desktop "$pkgdir$prefix/share/applications/crackintosh.desktop"
+}
