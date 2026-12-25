@@ -1,6 +1,6 @@
 # Encrypted folder you can mount like a normal one
 pkgname=gocryptfs
-pkgver=2.6.1
+pkgver=2.7.0
 pkgrel=1
 pkgdesc="Encrypted folder you can mount like a normal one"
 url="https://github.com/rfjakob/gocryptfs"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/rfjakob/gocryptfs/releases/download/${_tag}/gocryptfs_${_tag}_linux-static_amd64.tar.gz")
 source_aarch64=("https://github.com/rfjakob/gocryptfs/releases/download/${_tag}/gocryptfs_${_tag}_linux-static_arm64.tar.gz")
-sha256sums_x86_64=(49b8c0eb0f6373b6ac99c394a52909d8478e74c08d0961527c1162967cc28c44)
-sha256sums_aarch64=(64576d550ab8af3f1dc729e93779540c5ecc00967d0185aae51a29a3755d86d0)
+sha256sums_x86_64=('3e2e2a5270921e01bfbb46ebc39b614d0146d6961a28de4ba9cc5d43534b8dcf')
+sha256sums_aarch64=('0b58b9d1c09a93a8b43543e61b1b690281d39ba054e3b48804c07acdcd465821')
 
 package() {
   local f

@@ -1,6 +1,6 @@
 # Self-hosted Tailscale control server
 pkgname=headscale
-pkgver=0.29.4
+pkgver=0.29.9
 pkgrel=1
 pkgdesc="Self-hosted Tailscale control server"
 url="https://github.com/juanfont/headscale"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("headscale::https://github.com/juanfont/headscale/releases/download/${_tag}/headscale_${pkgver}_linux_amd64")
 source_aarch64=("headscale::https://github.com/juanfont/headscale/releases/download/${_tag}/headscale_${pkgver}_linux_arm64")
-sha256sums_x86_64=(212ed0a884c0d3541e094c4bebbe94397df6f4e01bd3d7f059c520cb55e0d757)
-sha256sums_aarch64=(cbad8f02524cc6a94955a107a72e1d4cc652ae3f22e740d5c60884e7f384d60e)
+sha256sums_x86_64=('b40becb5d94675a05fa7ec11a5ccd0c5c92ecaf03aee80afd3b0c05ef1cfe746')
+sha256sums_aarch64=('06a6bd3a64847786bac16c1ee27a9fbd77e9bdeae2341c53b076e32acf30cea9')
 
 package() {
   install -Dm755 headscale "$pkgdir$prefix/bin/headscale"

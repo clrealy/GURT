@@ -1,6 +1,6 @@
 # Manage Kubernetes from your terminal
 pkgname=k9s
-pkgver=0.51.0
+pkgver=0.60.0
 pkgrel=1
 pkgdesc="Manage Kubernetes from your terminal"
 url="https://github.com/derailed/k9s"
