@@ -1,0 +1,19 @@
+pkgname = crackintosh
+pkgver = 1.0
+pkgrel = 1
+pkgdesc = Make an OpenCore Hackintosh USB: pick a macOS, pick a USB, and it makes the EFI for your PC (6th to 10th gen Intel)
+url = https://github.com/clrealy/OPCrackintosh
+license = GPL-3.0-only
+maintainer = clrealy
+category = system
+icon = https://raw.githubusercontent.com/clrealy/OPCrackintosh/1a6ee2c9e37cb9240f946f255136bbfbe0c6abb8/crackintosh.png
+arch = any
+depends = python3
+depends = python3-pyqt6
+depends = pkexec
+depends = dosfstools
+depends = sfdisk
+depends = lsblk
+makedepends = git
+source = crackintosh::git+https://github.com/clrealy/OPCrackintosh.git#commit=1a6ee2c9e37cb9240f946f255136bbfbe0c6abb8
+alias = opcrackintosh

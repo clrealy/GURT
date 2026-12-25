@@ -60,6 +60,11 @@ python3-tk  apt=python3-tk  dnf=python3-tkinter  pacman=tk  zypper=python3-tk  a
 python3-yaml  apt=python3-yaml  dnf=python3-pyyaml  pacman=python-yaml  zypper=python3-PyYAML  apk=py3-yaml  xbps=python3-yaml  emerge=dev-python/pyyaml
 # PySide6 (Qt for Python)
 python3-pyside6  apt=python3-pyside6.qtwidgets  dnf=python3-pyside6  pacman=pyside6  zypper=python3-pyside6  apk=py3-pyside6  emerge=dev-python/pyside
+python3-pyqt6    apt=python3-pyqt6  dnf=python3-pyqt6  pacman=python-pyqt6  zypper=python3-PyQt6  apk=py3-qt6  xbps=python3-PyQt6  emerge=dev-python/pyqt6  nixos=python3Packages.pyqt6
+pkexec           apt=pkexec  dnf=polkit  pacman=polkit  zypper=pkexec  apk=polkit  xbps=polkit  emerge=sys-auth/polkit  nixos=polkit
+dosfstools       emerge=sys-fs/dosfstools
+sfdisk           apt=fdisk  dnf=util-linux  pacman=util-linux  zypper=util-linux  apk=sfdisk  xbps=util-linux  emerge=sys-apps/util-linux  nixos=util-linux
+lsblk            apt=util-linux  dnf=util-linux  pacman=util-linux  zypper=util-linux-systemd  apk=lsblk  xbps=util-linux  emerge=sys-apps/util-linux  nixos=util-linux
 gzip        emerge=app-arch/gzip
 rust        apt=cargo  dnf=cargo  pacman=rust  zypper=cargo  apk=cargo  xbps=cargo  emerge=dev-lang/rust
 go          apt=golang-go  dnf=golang  pacman=go  zypper=go  apk=go  xbps=go  emerge=dev-lang/go
