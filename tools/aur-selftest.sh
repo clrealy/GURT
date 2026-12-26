@@ -31,7 +31,7 @@ for n; do :; done; [ -e "$T_INST/$n" ] && { printf 'install ok installed'; exit 
 S
 printf '#!/bin/sh\nexec "$@"\n' > "$bin/sudo"; printf '#!/bin/sh\nexit 1\n' > "$bin/dpkg"; chmod +x "$bin"/*
 # a PATH with everything but `python`, like Debian's
-mkdir "$t/path"; for d in /usr/local/bin /usr/bin /bin /usr/sbin /sbin; do for f in "$d"/*; do n=${f##*/}; [[ $n == python || -e $t/path/$n ]] || ln -s "$f" "$t/path/$n"; done; done
+mkdir "$t/path"; for d in /usr/local/bin /usr/bin /bin /usr/sbin /sbin; do for f in "$d"/*; do n=${f##*/}; [[ $n == python || -e $t/path/$n || -L $t/path/$n ]] || ln -s "$f" "$t/path/$n"; done; done
 export PATH="$bin:$t/path"
 mkdir "$t/w"; cat > "$t/w/PKGBUILD" <<'P'
 pkgname=snakeapp
