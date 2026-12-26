@@ -1240,7 +1240,7 @@ obs_search() {
       BEGIN { n = split(mine, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
       { b = tolower($1); sub(/.*\//, "", b); r = (b == t ? 0 : index(b, t) == 1 ? 1 : index(b, t) ? 2 : index(tolower($4), t) ? 3 : -1); if (r < 0) next
         ok = 0; n = split($3, a, ","); for (i = 1; i <= n; i++) if (a[i] in want) ok = 1
-        print r + (ok ? 0 : 4) "\t" $1 "\t" ($2 == "" ? "?" : $2) "\t" $4 (ok ? "" : " (not built for your distro, only " (length($3) > 60 ? substr($3, 1, 57) "…" : $3) ")") }' "$f" | sort -t$'\t' -k1,1n -k2,2 | sed -n 1,30p)
+        print r + (ok ? 0 : 4) "\t" $1 "\t" ($2 == "" ? "?" : $2) "\t" $4 (ok ? "" : " (not built for your distro, only " (length($3) > 60 ? substr($3, 1, 57) "…" : $3) ")") }' "$f" | sort -t$'\t' -k1,1n -k2,2 | awk -F'\t' '$1 < 4 ? ++a <= 30 : ++b <= 8')
   else warn "couldn't get the list of OBS packages"; fi
   web=$(curl -fsSL -m 15 "$OBS_WEB/search?search_text=$(urlenc "$1")&search_for=2" 2>/dev/null | grep -oE 'href="/package/show/home:[A-Za-z0-9_.:+-]+/[A-Za-z0-9_.+-]+"' |
         sed 's|^href="/package/show/||; s|"$||' | awk '!s[$0]++ { print "0\t" $0 "\t?\ta home: project, anyone can have one: look at who it is first" }' | sed -n 1,10p) || web=""
@@ -1699,7 +1699,8 @@ download() {
 fetch_quiet() {  # url dest — for indexes
   local u all=(); mapfile -t all < <(url_alts "$1")
   for u in "$1" "${all[@]}"; do
-    if command -v curl >/dev/null; then curl -fsSL --retry 2 -o "$2" "$u" && return 0
+    # (a server that doesn't have it is only worth a word when there's nobody left to ask)
+    if command -v curl >/dev/null; then curl "$([[ -n ${all[*]} && $u != "${all[-1]}" ]] && echo -fsL || echo -fsSL)" --retry 2 -o "$2" "$u" && return 0
     else wget -q -O "$2" "$u" && return 0; fi
   done
   return 1

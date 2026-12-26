@@ -345,17 +345,6 @@ jobs:
 
   # every other source, for real: Void, Solus, Alpine and Gentoo repos, GitHub releases, PyPI / npm / crates.io,
   # AppImageHub and Homebrew (runs as a normal user, like people do)
-  probe:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          time python3 tools/gen-lists.py /tmp/l obs
-          zcat /tmp/l/obs.tsv.gz | shuf -n 12; zcat /tmp/l/obs.tsv.gz | grep -E '/(htop|vlc|0ad|telegram-desktop)	'; zcat /tmp/l/obs.tsv.gz | cut -f3 | tr , '\n' | sort | uniq -c | sort -rn | head -30
-          export GURT_LISTS_URL=file:///tmp/l GURT_PLAIN=1; python3 tools/gen-lists.py /tmp/l nixpkgs; ./gurt sync all; ./gurt search obs/vlc; ./gurt search nix/btop; ./gurt search nur/ | head
-          curl -s 'https://build.opensuse.org/search?search_text=yay&search_for=2' | grep -oE 'href="/package/show/[^"]*"' | head
-        shell: bash {0}
-
   sources:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     needs: lint
