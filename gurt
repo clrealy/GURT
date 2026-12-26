@@ -1798,6 +1798,13 @@ build_pkg() {
     msg "building $(pretty "$(pkey "$src" "$pkgname")") ${epoch:+$epoch:}$pkgver-$pkgrel"
     [[ -n $install ]] && warn "$RECIPE has an install script ($install) — gurt doesn't run those, check it for post-install steps"
     fetch_sources
+    # Arch's build scripts call python3 "python", and Debian and others have no such command. (a script, not a link: what it
+    # installs then starts with the real python3, not with a path in here)
+    if ! command -v python >/dev/null && command -v python3 >/dev/null; then
+      mkdir -p "$work/bin"; printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v python3)" > "$work/bin/python"; chmod 755 "$work/bin/python"
+      export PATH="$work/bin:$PATH"
+    fi
+    [[ $prefix == /usr ]] && export DEB_PYTHON_INSTALL_LAYOUT=deb   # Debian's python puts what it installs in /usr/local, whatever the recipe says
     export MAKEFLAGS="${MAKEFLAGS:--j$(nproc 2>/dev/null || echo 2)}"
     export CFLAGS="${CFLAGS:--O2 -pipe}" CXXFLAGS="${CXXFLAGS:--O2 -pipe}"
     if declare -F prepare >/dev/null; then msg "prepare()"; cd "$srcdir"; prepare; fi
