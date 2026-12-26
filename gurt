@@ -4510,11 +4510,17 @@ host_has() {
   return 1
 }
 # does the host's package manager have a package with this exact name?
+# apt-cache says "fine" to any name another package mentions (python-pip, which only old packages replace), so: is there
+# really a package, or exactly one that stands in for the name? (more than one: apt asks which, and stops)
+apt_has() {
+  [[ -n $(apt-cache show "$1" 2>/dev/null) ]] && return 0
+  [[ $(apt-cache showpkg "$1" 2>/dev/null | awk '/^Reverse Provides:/ { p = 1; next } /^[A-Z][a-z ]*:/ { p = 0 } p && NF { print $1 }' | sort -u | wc -l) == 1 ]]
+}
 pm_available() {
   $STANDALONE && return 1   # 🧱
   case $PM in
     bell)   ( ensure_idx bell ) >/dev/null 2>&1; [[ -n $(idx_lookup bell "$1") ]] ;;
-    apt)    apt-cache show "$1" >/dev/null 2>&1 ;;
+    apt)    apt_has "$1" ;;
     dnf)    dnf -q repoquery "$1" 2>/dev/null | grep -q . ;;
     yum)    yum -q info "$1" >/dev/null 2>&1 ;;
     pacman) pacman -Si "$1" >/dev/null 2>&1 || pacman -Sg "$1" >/dev/null 2>&1 ;;
@@ -4544,12 +4550,14 @@ pm_name_ci() { # name
   [[ -n $r ]] && { echo "$r"; return 0; }
   return 1
 }
-# a Debian Perl / Python module package → your distro's package of the same module
+# another distro's Perl / Python module package → your distro's package of the same module
+# (Debian: libfoo-bar-perl python3-foo · Fedora, openSUSE: perl-Foo-Bar python3-foo · Arch: perl-foo-bar python-foo · Alpine: py3-foo)
 host_lang_pkg() { # dep
   local d=$1 m c
   case $d in
     lib*-perl) m=${d#lib}; m=${m%-perl}; set -- "perl-$m" ;;
-    python3-*) m=${d#python3-}; set -- "python3-$m" "python-$m" "py3-$m" ;;
+    perl-*)    m=${d#perl-}; m=${m,,}; m=${m//::/-}; set -- "perl-$m" "lib$m-perl" ;;
+    python3-*|python-*|py3-*) m=${d#*-}; set -- "python3-$m" "python-$m" "py3-$m" ;;
     *) return 1 ;;
   esac
   for c; do pm_name_ci "$c" && return 0; done
@@ -4616,10 +4624,10 @@ foreign_dep() { # src dep
   if $nat_ok && [[ $(src_pm "$src") != "$PM" ]] && nat=$(host_lib_pkg "$dep"); then
     msg2 "$dep is $nat on your distro: using that"; NATIVE_Q+=("$nat"); return 0
   fi
-  # a Perl or Python module from Debian lands where only Debian's perl/python looks (and an XS module only fits
-  # Debian's perl): your distro's own package of the same module is the one that works
-  if $nat_ok && [[ $(src_pm "$src") == apt && $PM != apt ]] && nat=$(host_lang_pkg "$dep"); then
-    msg2 "$dep is a $([[ $dep == *-perl ]] && echo Perl || echo Python) module: using your distro's $nat"; NATIVE_Q+=("$nat"); return 0
+  # a Perl or Python module from another distro lands where only that distro's perl/python looks (and an XS module only
+  # fits its perl): your distro's own package of the same module is the one that works
+  if $nat_ok && [[ $(src_pm "$src") != "$PM" ]] && nat=$(host_lang_pkg "$dep"); then
+    msg2 "$dep is a $([[ $dep == *perl* ]] && echo Perl || echo Python) module: using your distro's $nat"; NATIVE_Q+=("$nat"); return 0
   fi
   case $src in
     aur)

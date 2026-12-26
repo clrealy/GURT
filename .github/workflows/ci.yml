@@ -345,23 +345,9 @@ jobs:
   # AppImageHub and Homebrew (runs as a normal user, like people do)
   probe:
     runs-on: ubuntu-latest
-    env: { GURT_PLAIN: "1" }
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          u=https://download.opensuse.org/tumbleweed/repo/oss
-          curl -sIL $u/repodata/repomd.xml | grep -iE '^(HTTP|location|content-type|server)'
-          curl -sL $u/repodata/repomd.xml -o r.xml; wc r.xml; head -c 1800 r.xml; echo
-          grep -n 'primary' r.xml
-          time ./gurt sync zypper; echo "rc=$?"
-          for i in 1 2 3; do curl -sIL "$u/$(grep -oE 'repodata/[^"]*primary.xml[^"]*' r.xml | head -1)" | grep -iE '^(HTTP|location|content-length)'; done
-          python3 - <<'P'
-          import os,glob
-          for f in glob.glob(os.path.expanduser('~/.cache/gurt/**/zypper*'),recursive=True): print(f, os.path.getsize(f), open(f).readline()[:300])
-          P
-        shell: bash {0}
-      - run: ./gurt sync all; ls -la ~/.cache/gurt/*/ | head -40
-        shell: bash {0}
+      - run: bash tools/probe.sh
 
   sources:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
