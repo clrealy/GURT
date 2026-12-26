@@ -40,6 +40,8 @@ No prefix means [Main GURT](/docs/main-gurt/). `gurt search -a <word>` looks thr
 | `obs/` | Open Build Service | adds the project to your package manager |
 | `android/` | F-Droid | installs it in [Android](/docs/everywhere/#android-apps) |
 
+Searching a source the first time downloads its package list. `gurt sync all` gets every list at once, nixpkgs, NUR and the Open Build Service included, and so does the setup wizard.
+
 They're all handled the same way afterwards: `gurt list`, `gurt remove`, `gurt upgrade`, no matter where an app came from.
 
 ## How a Fedora app works on Debian

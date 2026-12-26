@@ -618,7 +618,7 @@ nix_upgrade_profile() {
 }
 nix_pkg_install() { # attr reason → nix/<attr>, tracked like everything else gurt installs
   local a=$1 reason=${2:-explicit} key="nix:$1" meta ver lic desc
-  command -v nix >/dev/null || die "nix/ is nixpkgs, and nix isn't here (get it: https://nixos.org/download)"
+  nur_nix nix/
   nix_attr_ok "$a" || die "'$a' isn't a nixpkgs attribute name"
   if is_installed "$key" && ! $FORCE; then
     [[ $reason == explicit ]] && msg "$(pretty "$key") is already installed (gurt upgrade updates your nix profile) 👍"; return 0
@@ -639,8 +639,30 @@ nix_pkg_install() { # attr reason → nix/<attr>, tracked like everything else g
   log_hist install "$key"
   msg "$(pretty "$key") installed ✅"
 }
+# nixpkgs and the Open Build Service publish no list gurt could just download, so GURT makes them every day: the "lists"
+# release (.github/workflows/lists.yml, tools/gen-lists.py). a day old at most, and the one from before when it can't be reached
+LISTS_URL="${GURT_LISTS_URL:-https://github.com/clrealy/GURT/releases/download/lists}"
+site_list() { # nixpkgs|obs what-it-is → the list (a TSV)
+  local f="$IDX_DIR/$1.list.tsv"
+  [[ -s $f && -n $(find "$f" -mmin -1440 2>/dev/null) && -z ${GURT_LIST_FRESH:-} ]] && { echo "$f"; return 0; }
+  mkdir -p "$IDX_DIR"; msg2 "getting $2's package list" >&2
+  if fetch_quiet "$LISTS_URL/$1.tsv.gz" "$f.gz" && gzip -dc "$f.gz" > "$f.part" && [[ -s $f.part ]]; then mv "$f.part" "$f"; rm -f "$f.gz"
+  else rm -f "$f.gz" "$f.part"; [[ -s $f ]] || return 1; warn "couldn't refresh $2's package list, using the one from before"; fi
+  echo "$f"
+}
 nix_search() { # term → nixpkgs packages, gurt style
-  command -v nix >/dev/null || die "nix/ is nixpkgs, and nix isn't here (get it: https://nixos.org/download)"
+  local f found
+  if f=$(site_list nixpkgs nixpkgs 2>/dev/null); then
+    # best first: that name, python3Packages.<that name> and friends after it, then names and descriptions with it in there
+    found=$(awk -F'\t' -v t="${1,,}" -v foss="$(foss_strict && echo 1 || echo 0)" '{ n = tolower($1); b = n; sub(/.*\./, "", b)
+        r = (n == t ? 0 : b == t ? 1 : index(n, t) == 1 ? 2 : index(b, t) == 1 ? 3 : index(n, t) ? 4 : index(tolower($4), t) ? 5 : -1)
+        if (r < 0 || (foss && $3 == "closed")) next
+        print r + (index($1, ".") ? 6 : 0) "\t" $1 "\t" ($2 == "" ? "?" : $2) "\t" $4 ($3 == "closed" ? " (closed source)" : "") }' "$f" | sort -t$'\t' -k1,1n -k2,2 | sed -n 1,40p)
+    [[ -n $found ]] || return 1
+    awk -F'\t' -v m="$MAG" -v b="$B" -v g="$GRN" -v z="$R0" '{ printf "%snix/%s%s%s%s %s%s%s\n", m, z, b, $2, z, g, $3, z; if ($4 != "") print "    " $4 }' <<<"$found"
+    return 0
+  fi
+  command -v nix >/dev/null || die "couldn't get nixpkgs' package list, and there's no nix here to ask"
   msg2 "searching nixpkgs (the first search downloads its package list, so it takes a minute)"
   local rows
   rows=$("${NIXF[@]}" search nixpkgs "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk -v t="${1,,}" '
@@ -974,13 +996,14 @@ nur_name() { # user/pkg | user.pkg → user.pkg (nothing: not a NUR name)
   local n=${1/\//.}
   [[ $n =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_+-][A-Za-z0-9_.+-]*$ && $n != *..* && $n != *. ]] && echo "$n"
 }
-nur_nix() { # nix on PATH, or offer to install it
+nur_nix() { # [nix/] — nix on PATH, or offer to install it
+  local w=${1:-nur/}
   command -v nix >/dev/null && return 0
   if [[ -x /nix/var/nix/profiles/default/bin/nix ]]; then PATH="/nix/var/nix/profiles/default/bin:$PATH"; return 0; fi
-  cros_native_no "nur/ (it needs Nix)"
-  warn "nur/ packages are Nix packages, and this computer doesn't have Nix yet"
+  cros_native_no "$w (it needs Nix)"
+  warn "$w packages are Nix packages, and this computer doesn't have Nix yet"
   ask "install Nix now? (nixos.org's official installer, multi-user: it makes /nix and asks for your password)" ||
-    die "no Nix, no NUR 🤷 (get it yourself: https://nixos.org/download)"
+    die "no Nix, no $w 🤷 (get it yourself: https://nixos.org/download)"
   local t; t=$(mktemp -d "${TMPDIR:-/tmp}/gurt-nix.XXXXXX")
   fetch_quiet https://nixos.org/nix/install "$t/install" || { rm -rf "$t"; die "couldn't download Nix's installer"; }
   msg "installing Nix ❄️"
@@ -1126,10 +1149,31 @@ obs_trust() { # project keyfile → you say you trust whoever runs the project (
   msg2 "${uid:-(no name)}  ${fpr}" >&2
   warn "anyone can make an OBS project. trusting this key means your package manager installs whatever $1 builds, as root"
   [[ ${GURT_OBS_TRUST:-} == 1 ]] && return 0
+  if [[ -n $TRUST_KEY ]]; then   # GURT's app: it showed you this very key, and you clicked yes
+    [[ ${TRUST_KEY^^} == "${fpr^^}" ]] || die "🚩 $1's key isn't the one you said yes to ($TRUST_KEY): not adding it"
+    return 0
+  fi
   if ! [[ -t 0 ]] && ! [[ -r /dev/tty ]]; then die "trusting $1's key needs you at a terminal: gurt install obs/$1/… there"; fi
   ask_really "trust $1's key and add its repo to $PM?" || die "not trusting it, nothing changed 👍"
 }
-OBS_FPR=""
+OBS_FPR="" TRUST_KEY=""   # --trust-key <fingerprint>
+obs_find() { # project → OBS_REPO, OBS_BASE, OBS_KIND, OBS_DB: its build for your distro
+  local p=$1 t tried=()
+  OBS_KIND=$(obs_kind) || die "OBS builds for zypper, dnf, apt and pacman distros: $PM isn't one of them (look for the app elsewhere: gurt search -a <name>)"
+  for t in $(obs_targets); do
+    tried+=("$t"); OBS_REPO=$t OBS_DB="${p//:/_}_$t" OBS_BASE="$OBS_MIRROR/$(obs_path "$p")/$t"
+    if obs_probe "$OBS_BASE" "$OBS_KIND" "$OBS_DB"; then [[ $OBS_KIND == pacman ]] || OBS_DB=""; return 0; fi
+  done
+  die "$p has no build for your distro (looked for: ${tried[*]:-nothing that fits $PM}) — what it has: $OBS_MIRROR/$(obs_path "$p")/"
+}
+obs_key_info() { # project[/package] → "fingerprint<TAB>whose it is" (the app shows it before it asks)
+  local p=${1%/*} t
+  need_tool gpg "checking the project's signing key"
+  obs_find "$p"; t=$(mktemp "${TMPDIR:-/tmp}/gurt-obs.XXXXXX")
+  fetch_quiet "$(obs_keyurl "$OBS_BASE" "$OBS_KIND" "$OBS_DB")" "$t" || { rm -f "$t"; die "$p has no signing key next to its repo — not adding an unsigned repo 🚩"; }
+  gpg --batch --show-keys --with-colons "$t" 2>/dev/null | awk -F: '$1 == "fpr" && f == "" { f = $10 } $1 == "uid" && u == "" { u = $10; gsub(/\\x3a/, ":", u) } END { if (f != "") print f "\t" u }'
+  rm -f "$t"
+}
 obs_add() { # project base kind db → its repo in your package manager (key included); OBS_FPR = the key it trusted
   local p=$1 base=$2 kind=$3 db=$4 a t f fpr
   OBS_FPR=""
@@ -1186,20 +1230,32 @@ obs_drop() { # info-file → its project's repo + key back out (when no other ob
     [[ -n $k ]] && { asroot rpm ${R:+--root "$R"} -e "$k" >/dev/null 2>&1 || true; }
   fi
 }
+OBS_WEB="${GURT_OBS_WEB:-https://build.opensuse.org}"
+# term → OBS packages, gurt style: from the list (every project that isn't somebody's home:, the ones built for your distro
+# first), then people's home: projects from build.opensuse.org's own search
+obs_search() {
+  local f rows="" web=""
+  if f=$(site_list obs "the Open Build Service"); then
+    rows=$(awk -F'\t' -v t="${1,,}" -v mine="$(obs_targets | tr '\n' ' ')" '
+      BEGIN { n = split(mine, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+      { b = tolower($1); sub(/.*\//, "", b); r = (b == t ? 0 : index(b, t) == 1 ? 1 : index(b, t) ? 2 : index(tolower($4), t) ? 3 : -1); if (r < 0) next
+        ok = 0; n = split($3, a, ","); for (i = 1; i <= n; i++) if (a[i] in want) ok = 1
+        print r + (ok ? 0 : 4) "\t" $1 "\t" ($2 == "" ? "?" : $2) "\t" $4 (ok ? "" : " (not built for your distro, only " (length($3) > 60 ? substr($3, 1, 57) "…" : $3) ")") }' "$f" | sort -t$'\t' -k1,1n -k2,2 | sed -n 1,30p)
+  else warn "couldn't get the list of OBS packages"; fi
+  web=$(curl -fsSL -m 15 "$OBS_WEB/search?search_text=$(urlenc "$1")&search_for=2" 2>/dev/null | grep -oE 'href="/package/show/home:[A-Za-z0-9_.:+-]+/[A-Za-z0-9_.+-]+"' |
+        sed 's|^href="/package/show/||; s|"$||' | awk '!s[$0]++ { print "0\t" $0 "\t?\ta home: project, anyone can have one: look at who it is first" }' | sed -n 1,10p) || web=""
+  rows+="${rows:+${web:+$'\n'}}$web"
+  [[ -n $rows ]] || return 1
+  awk -F'\t' -v m="$MAG" -v b="$B" -v g="$GRN" -v z="$R0" '{ printf "%sobs/%s%s%s%s %s%s%s\n", m, z, b, $2, z, g, $3, z; if ($4 != "") print "    " $4 }' <<<"$rows"
+}
 obs_install() { # project/pkg reason
-  local spec=$1 reason=${2:-explicit} p n key kind base="" repo="" t db="" tried=() fpr
+  local spec=$1 reason=${2:-explicit} p n key kind base repo db fpr
   p=${spec%/*}; n=${spec##*/}
   [[ $spec == */* && $p =~ ^[A-Za-z0-9][A-Za-z0-9_.:+-]*$ && $p != *..* && $n =~ ^[A-Za-z0-9][A-Za-z0-9_.+-]*$ ]] ||
     die "obs/ packages are obs/<project>/<package>, like obs/home:someone/coolapp (the project's name is on build.opensuse.org)"
   key="obs:$n"
   if is_installed "$key" && ! $FORCE; then [[ $reason == explicit ]] && msg "$(pretty "$key") is already installed (your system updates keep it fresh) 👍"; return 0; fi
-  kind=$(obs_kind) || die "OBS builds for zypper, dnf, apt and pacman distros: $PM isn't one of them (try: gurt install --pond obs's .rpm, or look for the app elsewhere: gurt search $n)"
-  for t in $(obs_targets); do
-    tried+=("$t"); db="${p//:/_}_$t"
-    if obs_probe "$OBS_MIRROR/$(obs_path "$p")/$t" "$kind" "$db"; then repo=$t; base="$OBS_MIRROR/$(obs_path "$p")/$t"; break; fi
-  done
-  [[ -n $base ]] || die "$p has no build for your distro (looked for: ${tried[*]:-nothing that fits $PM}) — what it has: $OBS_MIRROR/$(obs_path "$p")/"
-  [[ $kind == pacman ]] || db=""
+  obs_find "$p"; kind=$OBS_KIND base=$OBS_BASE repo=$OBS_REPO db=$OBS_DB
   if [[ $reason == explicit ]]; then ask "install obs/$p/$n (from $p's $repo build)?" || die "aborted, no cap"; fi
   obs_add "$p" "$base" "$kind" "$db"; fpr=$OBS_FPR
   PM_REASON=$reason pm_install "$n" || die "$PM couldn't install $n from $p ^"
@@ -1217,13 +1273,14 @@ obs_remove() { # key
   obs_drop "$DB/$key/info"
   asroot rm -rf -- "$DB/$key"; log_hist remove "$key" "$v"; msg "$(pretty "$key") removed 🗑️"
 }
-cmd_obs() { # list | drop <project>
+cmd_obs() { # list | key <project>
   local i p
   case ${1:-list} in
     list|ls)
       for i in "$DB"/obs:*/info; do printf '%s\t%s\n' "$(info_get "$i" project)" "$(info_get "$i" obs_repo)"; done | sort -u |
         awk -F'\t' -v m="$MAG" -v z="$R0" 'BEGIN { n = 0 } { n++; printf "%s%s%s  %s\n", m, $1, z, $2 } END { if (!n) print "no OBS projects added (gurt install obs/<project>/<package> adds one)" }' ;;
-    *) die "gurt obs [list] — OBS projects come and go with their packages: gurt install obs/<project>/<package>, gurt remove obs/<package>" ;;
+    key) obs_key_info "${2:?usage: gurt obs key <project>}" ;;
+    *) die "gurt obs [list | key <project>] — OBS projects come and go with their packages: gurt install obs/<project>/<package>, gurt remove obs/<package>" ;;
   esac
 }
 
@@ -1630,13 +1687,27 @@ download() {
   if [[ -n $size ]] && (( size > BIG_BYTES )); then
     msg2 "it's $(human_size "$size"), this might take a while ⏳ (it's not frozen, promise)"
   fi
-  if command -v curl >/dev/null; then curl -fL --retry 3 "${bar[@]}" -o "$2" "$1"
-  elif command -v wget >/dev/null; then wget "${wbar[@]}" -O "$2" "$1"
-  else die "need curl or wget to download stuff"; fi
+  command -v curl >/dev/null || command -v wget >/dev/null || die "need curl or wget to download stuff"
+  local u all=(); mapfile -t all < <(url_alts "$1")
+  for u in "$1" "${all[@]}"; do
+    [[ $u == "$1" ]] || msg2 "that server doesn't have it, trying ${u#https://}"
+    if command -v curl >/dev/null; then curl -fL --retry 3 "${bar[@]}" -o "$2" "$u" && return 0
+    else wget "${wbar[@]}" -O "$2" "$u" && return 0; fi
+  done
+  return 1
 }
 fetch_quiet() {  # url dest — for indexes
-  if command -v curl >/dev/null; then curl -fsSL --retry 2 -o "$2" "$1"
-  else wget -q -O "$2" "$1"; fi
+  local u all=(); mapfile -t all < <(url_alts "$1")
+  for u in "$1" "${all[@]}"; do
+    if command -v curl >/dev/null; then curl -fsSL --retry 2 -o "$2" "$u" && return 0
+    else wget -q -O "$2" "$u" && return 0; fi
+  done
+  return 1
+}
+# openSUSE's download server hands you to a mirror near you, and one that's behind doesn't have today's files yet (404,
+# every time you ask): these two are openSUSE's own copy, no mirrors
+url_alts() {
+  case $1 in https://download.opensuse.org/*) printf 'https://%s/%s\n' downloadcontentcdn.opensuse.org "${1#https://*/}" downloadcontent.opensuse.org "${1#https://*/}" ;; esac
 }
 
 verify() { # file sum [algo]
@@ -4062,8 +4133,33 @@ need_tool() { # cmd what-needs-it
   hash -r; command -v "$1" >/dev/null || die "couldn't install '$1' for $2 — install $dep from your distro, then try again"
 }
 
+# the lists that don't come from a distro's repo
+OTHER_LISTS="nix nur obs brew appimage android"
+other_list() { # source → its list's file
+  case $1 in nix) echo "$IDX_DIR/nixpkgs.list.tsv" ;; obs) echo "$IDX_DIR/obs.list.tsv" ;; nur) echo "$GURT_CACHE/nur/packages.tsv" ;; brew) echo "$IDX_DIR/brew.json" ;;
+    appimage) echo "$IDX_DIR/appimagehub.tsv" ;; android) idx_file android ;; *) return 1 ;; esac
+}
+lists_here() { # the ones this system can use
+  if [[ -n $BSD ]]; then return 0; elif $CROS_NATIVE; then echo android; elif $NIXOS; then echo "nix nur appimage"
+  elif obs_kind >/dev/null; then echo "$OTHER_LISTS"; else echo "${OTHER_LISTS/obs /}"; fi
+}
+sync_other() { # source
+  local f n; f=$(other_list "$1")
+  msg "syncing $1's package list"
+  case $1 in
+    nix) GURT_LIST_FRESH=1 site_list nixpkgs nixpkgs >/dev/null ;;
+    obs) GURT_LIST_FRESH=1 site_list obs "the Open Build Service" >/dev/null ;;
+    nur) GURT_NUR_FRESH=1 nur_index >/dev/null ;;
+    brew) IDX_MAX_AGE=0 brew_list ;;
+    appimage) IDX_MAX_AGE=0 appimagehub_rows >/dev/null ;;
+    android) [[ -f $f ]] && touch -d '2 days ago' "$f"; fdroid_sync ;;
+  esac || die "couldn't get $1's package list"
+  if [[ $1 == brew ]]; then n=$(grep -o '"full_name":' "$f" | wc -l); else n=$(wc -l < "$f"); fi
+  msg2 "$n packages in $1"
+}
 sync_source() {
   local s=$1 tmp out
+  [[ " $OTHER_LISTS " == *" $s "* ]] && { sync_other "$s"; return; }
   case $(src_kind "$s") in
     aur) msg2 "aur is searched live, nothing to sync"; return 0 ;;
     flatpak|snap) msg2 "$s keeps its own index, nothing to sync"; return 0 ;;
@@ -4349,7 +4445,7 @@ sync_apt() { # tmp mirror suite components [key]
 }
 
 sync_rpm() { # src tmp [key]
-  local s=$1 tmp=$2 key=${3:-} base href want got
+  local s=$1 tmp=$2 key=${3:-} base href algo="" want="" got
   need_tool python3 "$s"
   base=$(src_base "$s")
   fetch_quiet "$base/repodata/repomd.xml" "$tmp/repomd.xml" || die "can't reach $base"
@@ -4364,12 +4460,15 @@ sync_rpm() { # src tmp [key]
   href=$(awk '/<data type="primary">/ {p=1} p && /<location / { match($0, /href="[^"]+"/); print substr($0, RSTART+6, RLENGTH-7); exit }' "$tmp/repomd.xml")
   [[ -n $href ]] || die "couldn't find primary metadata in $s repomd.xml"
   msg2 "grabbing ${href##*/}"
-  download "$base/$href" "$tmp/primary.${href##*.}" 2>&1 | tail -n0 >&2
-  if [[ -n $key ]]; then
-    want=$(awk '/<data type="primary">/ {p=1} p && /<checksum / { match($0, />[0-9a-f]+</); print substr($0, RSTART+1, RLENGTH-2); exit }' "$tmp/repomd.xml")
-    got=$(sha256sum "$tmp/primary.${href##*.}" | awk '{print $1}')
-    [[ $got == "$want" ]] || die "🚩 $s primary metadata doesn't match the signed repomd.xml — refusing"
-  fi
+  fetch_quiet "$base/$href" "$tmp/primary.${href##*.}" || die "couldn't download $s's package list ($base/$href)"
+  # (openSUSE's sums are sha512, Fedora's sha256)
+  read -r algo want < <(awk '/<data type="primary">/ {p=1} p && /<checksum / { t = $0; sub(/.*type="/, "", t); sub(/".*/, "", t); match($0, />[0-9a-f]+</); print t, substr($0, RSTART+1, RLENGTH-2); exit }' "$tmp/repomd.xml") || true
+  [[ $algo == sha ]] && algo=sha1
+  case $algo in
+    sha1|sha256|sha384|sha512) got=$("${algo}sum" "$tmp/primary.${href##*.}" | awk '{print $1}') ;;
+    *) got="" ;;
+  esac
+  [[ -n $got && $got == "$want" ]] || die "🚩 $s's package list doesn't match what its $([[ -n $key ]] && echo "signed ")repomd.xml says: refusing it (its servers might be halfway through an update, try again in a bit)"
   case $href in
     *.zst) need_tool zstd "$s"; zstd -qdc "$tmp/primary.zst" > "$tmp/primary.xml" ;;
     *.xz)  xz -dc "$tmp/primary.xz"  > "$tmp/primary.xml" ;;
@@ -6879,12 +6978,15 @@ brew_install() { # formula reason
   log_hist install "$key"
   msg "$(pretty "$key") installed ✅"
 }
-brew_search() { # term → index-style rows, from Homebrew's formula list (cached for a day)
-  local f="$IDX_DIR/brew.json"
-  need_tool python3 "brew/"; mkdir -p "$IDX_DIR"
+brew_list() { # Homebrew's formula list (cached for a day)
+  local f="$IDX_DIR/brew.json"; mkdir -p "$IDX_DIR"
   if [[ ! -s $f ]] || (( $(date +%s) - $(stat -c %Y "$f") > IDX_MAX_AGE )); then
     curl -fsSL -m 120 "$BREW_API/formula.json" -o "$f.part" 2>/dev/null && mv "$f.part" "$f" || { rm -f "$f.part"; [[ -s $f ]] || return 1; }
   fi
+}
+brew_search() { # term → index-style rows
+  local f="$IDX_DIR/brew.json"
+  need_tool python3 "brew/"; brew_list || return 1
   python3 - "$f" "${1,,}" <<'PY'
 import json, sys
 t = sys.argv[2]; rows = []
@@ -8771,8 +8873,8 @@ cmd_setup() {
   else msg2 "every utility apps need is here ✅"; fi
   printf '\n%s[2/4] app sources%s\n' "$B" "$R0"
   msg2 "your distro's repos ($PM) and Main GURT always work. Flathub came with the utilities."
-  if ! $NOCONFIRM && ask "download the package lists for other distros' repos (apt dnf zypper pacman apk xbps eopkg gentoo), so searching them is instant?"; then
-    for p in apt dnf zypper pacman apk xbps eopkg gentoo; do ( sync_source "$p" ) || warn "$p didn't sync (why: right above), skipped"; done
+  if ! $NOCONFIRM && ask "download the package lists for other distros' repos (apt dnf zypper pacman apk xbps eopkg gentoo) and $(lists_here), so searching them is instant?"; then
+    for p in apt dnf zypper pacman apk xbps eopkg gentoo $(lists_here); do ( sync_source "$p" ) || warn "$p didn't sync (why: right above), skipped"; done
   fi
   printf '\n%s[3/4] starter apps%s\n' "$B" "$R0"
   for p in $SETUP_PICKS; do
@@ -9571,7 +9673,7 @@ cmd_sync() { # [source...|all]
   for s in "$@"; do
     s=$(norm_src "$s")
     case $s in
-      all) sync_main; local x; for x in apt dnf zypper pacman apk xbps eopkg gentoo $(custom_repos); do ( sync_source "$x" ) || warn "$x didn't sync, skipping"; done ;;
+      all) sync_main; local x; for x in apt dnf zypper pacman apk xbps eopkg gentoo $(custom_repos) $(lists_here); do ( sync_source "$x" ) || warn "$x didn't sync, skipping"; done ;;
       gurt) sync_main ;;
       *) sync_source "$s" ;;
     esac
@@ -9617,7 +9719,7 @@ search_foreign() { # src term
   elif [[ $src == nur ]]; then
     nur_search "$term"; return
   elif [[ $src == obs ]]; then
-    warn "OBS has no public search: find the project on https://build.opensuse.org (search there), then gurt install obs/<project>/<package>"; return 1
+    obs_search "$term"; return
   elif is_lang_src "$src"; then
     rows=$(lang_search "$src" "$term") || { warn "couldn't search $src"; return 1; }
   elif [[ $src == appimage ]]; then
@@ -9653,7 +9755,10 @@ cmd_search() { # [-a] [src/]term
   if [[ $spec == */* ]]; then src=$(norm_src "${spec%%/*}"); term=${spec#*/}; else src=gurt; term=$spec; fi
   if $ALLSRC; then
     search_main "$term" && found=1
-    for src in $(all_sources); do
+    for src in $(all_sources) nix nur obs; do
+      if [[ $src == nix || $src == nur || $src == obs ]]; then   # once you've got their lists (gurt sync all)
+        [[ -s $(other_list "$src") ]] && search_foreign "$src" "$term" 2>/dev/null && found=1; continue
+      fi
       [[ $src == aur || $src == flatpak || $src == snap ]] && { search_foreign "$src" "$term" 2>/dev/null && found=1; continue; }
       ( idx_fresh "$src" || sync_source "$src" ) >/dev/null 2>&1 || { warn "$src unreachable, skipped"; continue; }
       search_foreign "$src" "$term" && found=1
@@ -9839,11 +9944,12 @@ used_sources() {
   local d k seen=" "
   for d in "$DB"/*:*/; do k=$(basename "$d"); k=${k%%:*}; [[ $seen == *" $k "* ]] || { seen+="$k "; echo "$k"; }; done
   for k in apt dnf zypper pacman apk xbps eopkg gentoo $(custom_repos); do [[ -f $(idx_file "$k") && $seen != *" $k "* ]] && { seen+="$k "; echo "$k"; }; done
+  for k in $OTHER_LISTS; do [[ -s $(other_list "$k") && $seen != *" $k "* ]] && { seen+="$k "; echo "$k"; }; done
   return 0
 }
 
 refresh_all() {
-  local s stamp="$GURT_CACHE/refreshed" max=30 age
+  local s o stamp="$GURT_CACHE/refreshed" max=30 age
   # refreshed a moment ago (GURTd does it every 3 hours)? then the lists are fresh: skip the slow part
   gurtd_running && max=200
   if [[ -z ${GURT_REFRESH:-} ]] && ! $FORCE && [[ -f $stamp ]]; then
@@ -9852,7 +9958,9 @@ refresh_all() {
   fi
   sync_main
   for s in $(used_sources); do
-    [[ $s == distro || $s == aur || $s == flatpak || $s == snap || $s == nix || $s == gh || $s == brew || $s == appimage || $s == pip || $s == npm || $s == cargo || $s == git || $s == dirt || $s == sys || $s == file || $s == box-* ]] && continue
+    [[ $s == distro || $s == aur || $s == flatpak || $s == snap || $s == gh || $s == pip || $s == npm || $s == cargo || $s == git || $s == dirt || $s == sys || $s == file || $s == box-* ]] && continue
+    # the big lists change once a day (and searching one refreshes it)
+    if o=$(other_list "$s"); then [[ -s $o && -z $(find "$o" -mmin +1440 2>/dev/null) || ! -e $o ]] && continue; fi
     ( sync_source "$s" ) || warn "couldn't refresh $s, skipping"
   done
   mkdir -p "$GURT_CACHE" && touch "$stamp"
@@ -10110,7 +10218,7 @@ _gurt() {
     real) COMPREPLY=($(compgen -W "on off all status" -- "$cur")) ;;
     pond) COMPREPLY=($(compgen -W "list shell run remove fedora debian ubuntu arch opensuse void alpine solus" -- "$cur")) ;;
     repo|repos) COMPREPLY=($(compgen -W "add list remove" -- "$cur")) ;;
-    sync) COMPREPLY=($(compgen -W "all aur apt dnf zypper pacman apk xbps eopkg gentoo" -- "$cur")) ;;
+    sync) COMPREPLY=($(compgen -W "all aur apt dnf zypper pacman apk xbps eopkg gentoo nix nur obs brew appimage android" -- "$cur")) ;;
     import|add|export|build|srcpack) COMPREPLY=($(compgen -f -- "$cur")) ;;
     completions) COMPREPLY=($(compgen -W "bash zsh fish" -- "$cur")) ;;
   esac
@@ -10129,7 +10237,7 @@ _gurt() {
     root) compadd auto sudo doas status ;;
     real) compadd on off all status ;;
     repo|repos) compadd add list remove ;;
-    sync) compadd all aur apt dnf zypper pacman apk xbps eopkg gentoo ;;
+    sync) compadd all aur apt dnf zypper pacman apk xbps eopkg gentoo nix nur obs brew appimage android ;;
     import|add|export|build|srcpack) _files ;;
     completions) compadd bash zsh fish ;;
   esac
@@ -10146,7 +10254,7 @@ complete -c gurt -n '__fish_seen_subcommand_from dirt' -a 'on off status list'
 complete -c gurt -n '__fish_seen_subcommand_from root' -a 'auto sudo doas status'
 complete -c gurt -n '__fish_seen_subcommand_from real' -a 'on off all status'
 complete -c gurt -n '__fish_seen_subcommand_from repo repos' -a 'add list remove'
-complete -c gurt -n '__fish_seen_subcommand_from sync' -a 'all aur apt dnf zypper pacman apk xbps eopkg gentoo'
+complete -c gurt -n '__fish_seen_subcommand_from sync' -a 'all aur apt dnf zypper pacman apk xbps eopkg gentoo nix nur obs brew appimage android'
 complete -c gurt -n '__fish_seen_subcommand_from import add export build' -F
 complete -c gurt -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
 EOF
@@ -10991,7 +11099,7 @@ ${B}your own repos${R0}   (PPAs, vendor apt/rpm repos, COPRs, custom pacman repo
   then: gurt install <pkg> --repo <name>
 
 ${B}using packages${R0}
-  sync [source|all]    pull the latest recipes / package indexes
+  sync [source|all]    pull the latest recipes / package lists (all: every source that has one, nixpkgs, NUR and OBS too)
   search [src/]term    find packages   (-a searches every source · "like photoshop" finds apps like it)
   info [src/]pkg       show package details
   install [src/]pkg…   install (deps come from your distro first, then the source)
@@ -11104,6 +11212,7 @@ main() {
       --box|--container) BOX=true ;;
       --no-box)       NOBOX=true ;;
       --pond)         POND_WANT=true ;;
+      --trust-key)    shift; TRUST_KEY=${1:?--trust-key needs the key fingerprint you trust (gurt obs key <project> shows it)} ;;
       --pond=*)       POND_WANT=true; POND_PICK=$(pond_of_alias "${1#*=}") || die "no Pond called ${1#*=} (fedora, debian, arch, opensuse, void, alpine, solus)" ;;
       --scanrepos|--scan) SCAN=true ;;
       -r|--repo|--from) shift; REPO=${1:?--repo needs a source (gurt aur apt dnf zypper pacman apk xbps eopkg gentoo)} ;;

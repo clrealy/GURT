@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-# the package lists nobody publishes in a form gurt could just download, made for gurtproject.org/lists/ by the pages job:
+# the package lists nobody publishes in a form gurt could just download. .github/workflows/lists.yml makes them every day and
+# puts them on the "lists" release:
 #   nixpkgs.tsv.gz  attribute  version  free|closed  description        (from the channel's packages.json, 400 MB unpacked)
 #   obs.tsv.gz      project/package  version  distros it's built for  description
 #                   (from the repos the Open Build Service's projects publish. people's home: projects aren't in it, there
 #                   are tens of thousands: gurt asks build.opensuse.org's search for those)
 #   python3 tools/gen-lists.py <out dir> [nixpkgs|obs]
-# a list that can't be made is left out, and the pages job keeps the one that's on the site. no dependencies, needs curl + zstd
+# a list that can't be made is left out, and the one from the day before stays up. no dependencies, needs curl + zstd
 import concurrent.futures as cf, gzip, io, json, os, re, subprocess, sys, time, tarfile
 import xml.etree.ElementTree as ET
 

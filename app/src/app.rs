@@ -36,6 +36,7 @@ pub enum After {
     KeyGen,
     KeyCheck,
     Upgrade,
+    ObsKey(String),
 }
 
 #[derive(Clone)]
@@ -407,6 +408,15 @@ impl App {
 
     /// run gurt (asks first when it changes your system)
     pub fn go(&mut self, act: Act) {
+        // an OBS project: first whose key it is, then the question (and only a click says yes to that one)
+        if let (true, false, [_, verb, spec]) = (act.confirm.is_some(), act.click_only, &act.args[..]) {
+            if verb == "install" && spec.starts_with("obs/") {
+                let spec = spec.clone();
+                self.toast("looking up whose project that is…");
+                self.start(Act::new(&["obs", "key", spec.trim_start_matches("obs/")]).quiet().then(After::ObsKey(spec)));
+                return;
+            }
+        }
         if act.confirm.is_some() {
             self.confirm = Some(act);
             return;
@@ -560,6 +570,18 @@ impl App {
                 }
                 if rc == 0 {
                     self.sound.play("ok");
+                }
+            }
+            After::ObsKey(spec) => {
+                let key = lines.iter().find_map(|l| l.split_once('\t').filter(|(f, _)| f.len() >= 32 && f.chars().all(|c| c.is_ascii_hexdigit())));
+                if let Some((fpr, who)) = key {
+                    let proj = spec.trim_start_matches("obs/").rsplit_once('/').map(|x| x.0).unwrap_or(&spec);
+                    let body = format!("{proj} is a project on the Open Build Service, and anyone can make one. gurt adds its repo to {}, which then installs whatever {proj} builds, as root.\n\nits key: {who}\n{fpr}\n\nonly say yes if you trust them.", self.st.pm);
+                    self.go(Act::new(&["-y", "--trust-key", fpr, "install", &spec]).click_only().ask(format!("Trust {proj} and install {}?", spec.rsplit('/').next().unwrap_or(&spec)), body));
+                } else {
+                    let why = lines.iter().rev().find_map(|l| l.split("==> nah:").nth(1)).map(|l| data::no_emoji(l.trim())).unwrap_or_else(|| "couldn't read the project's key".into());
+                    self.toast(why);
+                    self.sound.play("err");
                 }
             }
             After::DevUnlock => {
@@ -761,6 +783,8 @@ impl App {
 pub fn verb(args: &[&str], what: &str, arg: &str) -> Act {
     let warn = if args.contains(&"outsource") {
         " This builds + runs code from that repo — only do it if you trust it."
+    } else if arg.starts_with("nix/") || arg.starts_with("nur/") {
+        " No Nix on this computer yet? gurt installs that first (nixos.org's own installer, it makes a /nix folder)."
     } else if arg.starts_with("aur/") {
         " AUR packages are built from random people's recipes — make sure you trust it."
     } else {

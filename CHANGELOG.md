@@ -1,5 +1,16 @@
 # GURT changelog 🦆
 
+## Not released yet
+
+### New
+- **Every package list 📋**: `gurt sync all` and the setup wizard get nixpkgs', NUR's, the Open Build Service's, Homebrew's and AppImageHub's lists too, and the wizard has an **all of them** button. `gurt search nix/…` is instant and doesn't need Nix anymore
+- **`gurt search obs/…` works**: every project on the Open Build Service that isn't somebody's own, with the ones built for your distro first, then people's `home:` projects. OBS is in the app now as well: it shows you whose key it is, and only a click says yes
+- No Nix yet? Installing something from `nix/` offers to set it up, like `nur/` does
+
+### Fixed
+- **openSUSE's package list didn't download**: its server sends you to a mirror near you, and some are behind and don't have today's list (404). gurt gets it from openSUSE's own copy then, packages too, and checks the list's checksum
+- **AUR apps written in Python on Debian and Ubuntu** (`aur/woeusb-ng`): gurt asked apt for Arch's names (`python-pip`, `ntfsprogs`), because apt says "fine" to names that don't exist. They become `python3-pip` and `ntfs-3g` now, builds get the `python` command Debian doesn't have, and what they install lands where the recipe expects it
+
 ## 1.7.0: Fresh paint 🎨
 
 The app looks new, the Congurter is an actual machine, and gurt can be its own package manager: `gurt standalone` never asks apt, dnf or pacman for anything. openSUSE installs work again, and there's sound everywhere.
