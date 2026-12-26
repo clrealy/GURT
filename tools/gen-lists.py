@@ -58,14 +58,17 @@ def nixpkgs(out):
 
 # ── the Open Build Service ──
 # the repo folders gurt can use (obs_targets in gurt has the names)
-WANT = re.compile(r"openSUSE_(Tumbleweed|Slowroll|Leap_1[5-9]\.\d+)|1[5-9]\.\d+|Fedora_(\d+|Rawhide)|Debian_(\d+|Testing|Unstable)|x?Ubuntu_\d+\.\d+|Arch(_Extra)?|(RHEL|AlmaLinux|CentOS|Rocky|CentOS_Stream)_\d+")
+# for distros that still get updates
+WANT = re.compile(r"openSUSE_(Tumbleweed|Slowroll)|(openSUSE_Leap_)?(15\.[6-9]|1[6-9]\.\d+)|Fedora_(4[2-9]|[5-9]\d|Rawhide)|Debian_(1[1-9]|Testing|Unstable)|xUbuntu_(2[2-9]|[3-9]\d)\.\d+|Arch|(RHEL|AlmaLinux|CentOS|Rocky)_([89]|1\d)")
+# namespaces that aren't apps for people: everybody's own, the distros' insides (openSUSE:Maintenance alone has a folder per update)
+SKIP = re.compile(r"(home|openSUSE|SUSE|SLE|SUSE_.*|Maintenance|PTF|Fedora|Debian|Ubuntu|Arch|RedHat|CentOS|deleted|.*[Ss]taging.*|branches|.*[Bb]ranch.*|[Tt]est.*|\d+):?/")
 
 def ls(path):
     return [e["name"] for e in json.loads(get(f"{OBS}/{path}?json", timeout=30)) if e["name"].endswith("/")]
 
 def projects():
-    """every project with repos, without home: → (project, [repo folders])"""
-    found = []
+    """every project with repos, but SKIP → (project, [repo folders])"""
+    found, seen, t0 = [], {}, time.time()
     def walk(path):
         try:
             return path, ls(path)
@@ -78,11 +81,14 @@ def projects():
             done, todo = cf.wait(todo, return_when=cf.FIRST_COMPLETED)
             for f in done:
                 path, names = f.result()
+                seen[path.split("/")[0]] = seen.get(path.split("/")[0], 0) + 1
                 repos = [n[:-1] for n in names if WANT.fullmatch(n[:-1])]
                 if path and repos:
                     found.append((path, repos))
                 elif not path or path.endswith(":/"):   # Apache:/ holds Apache:Modules/ …; anything else is a project's own folder
-                    todo |= {ex.submit(walk, path + n) for n in names if not (path == "" and n.startswith("home:"))}
+                    if time.time() - t0 < OBS_MAX_SECONDS:
+                        todo |= {ex.submit(walk, path + n) for n in names if not SKIP.fullmatch(n)}
+    print("obs: folders looked at:", " ".join(f"{k}{v}" for k, v in sorted(seen.items(), key=lambda x: -x[1])[:15]))
     return found
 
 def rpms(base):
@@ -119,7 +125,7 @@ def obs(out):
     t0 = time.time()
     projs = projects()
     print(f"obs: {len(projs)} projects, {sum(len(r) for _, r in projs)} repos ({time.time() - t0:.0f}s)")
-    pkgs, left = {}, 0
+    pkgs, left, bad, t0 = {}, 0, 0, time.time()
     def one_repo(job):
         path, repo = job
         if time.time() - t0 > OBS_MAX_SECONDS:
@@ -129,12 +135,15 @@ def obs(out):
             it = debs(base) if re.match("Debian|x?Ubuntu", repo) else arch(base, f"{proj.replace(':', '_')}_{repo}") if repo.startswith("Arch") else rpms(base)
             return job, [(n, v, one(d)) for n, v, d in it if n and not SIDE.fullmatch(n)]
         except Exception:
-            return job, []
+            return job, False   # nothing published there right now
     jobs = [(p, r) for p, rs in projs for r in rs]
     with cf.ThreadPoolExecutor(12) as ex:
         for (path, repo), got in ex.map(one_repo, jobs):
             if got is None:
                 left += 1
+                continue
+            if got is False:
+                bad += 1
                 continue
             proj = path.replace("/", "")
             for n, v, d in got:
@@ -142,7 +151,7 @@ def obs(out):
                 e[1].add(repo)
                 if repo == "openSUSE_Tumbleweed" or not e[2]:
                     e[0], e[2] = v, d or e[2]
-    print(f"obs: {time.time() - t0:.0f}s, {left} repos left out (out of time)")
+    print(f"obs: {time.time() - t0:.0f}s, {bad} empty or broken repos, {left} left out (out of time)")
     if len(pkgs) < 1000:
         raise RuntimeError(f"only {len(pkgs)} packages?")
     write(out, "obs.tsv.gz", [(k, one(v, 40), ",".join(sorted(r)), d) for k, (v, r, d) in pkgs.items() if re.fullmatch(r"[A-Za-z0-9_.:+-]+/[A-Za-z0-9_.+-]+", k)])
