@@ -8,7 +8,7 @@
 
 Only touches recipes that (1) use $pkgver in a source (directly, through a helper like _tag=v$pkgver, or in
 per-arch source_x86_64=(...) arrays) and (2) point at github.com.
-Opt a recipe out with a line:  nobump=true
+Opt a recipe out with a line:  nobump=true   (nobump=1.2.3: just that release, the next one is fine)
 
 The PR is one branch the bot rebuilds from main on every run: merge it and the next run brings the next batch.
 A bump that fails (a file gone from the new release…) is listed in the PR for a human and doesn't stop the rest.
@@ -109,7 +109,7 @@ def sources(d, text):
 def check(f):
     text = f.read_text()
     name, ver = field(text, "pkgname"), field(text, "pkgver")
-    if re.search(r"^(nobump|via_repo|via_type)=", text, re.M) or not ver or not re.fullmatch(r"\d[0-9A-Za-z.+~]*", ver):
+    if re.search(r"^(nobump=true|via_repo=|via_type=)", text, re.M) or not ver or not re.fullmatch(r"\d[0-9A-Za-z.+~]*", ver):
         return None
     probe = re.sub(r"^pkgver=.*$", f"pkgver={SENTINEL}", text, count=1, flags=re.M)
     srcs = sources(f.parent, probe)
@@ -120,7 +120,8 @@ def check(f):
     if not m:
         return None
     new = latest(m.group(1), m.group(2), name)
-    if new and vkey(new) > vkey(ver):
+    skip = re.search(r"^nobump=([^\s#]+)", text, re.M)
+    if new and vkey(new) > vkey(ver) and not (skip and skip[1] == new):
         return {"name": name, "dir": f.parent, "old": ver, "new": new, "repo": f"{m.group(1)}/{m.group(2)}"}
     return None
 
