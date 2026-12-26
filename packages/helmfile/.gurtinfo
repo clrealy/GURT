@@ -1,5 +1,5 @@
 pkgname = helmfile
-pkgver = 1.8.1
+pkgver = 1.9.0
 pkgrel = 1
 pkgdesc = Deploy lots of Helm charts in one go
 url = https://github.com/helmfile/helmfile
@@ -8,4 +8,4 @@ maintainer = clrealy
 category = dev
 arch = x86_64
 arch = aarch64
-source = https://github.com/helmfile/helmfile/releases/download/v1.8.1/helmfile_1.8.1_linux_amd64.tar.gz
+source = https://github.com/helmfile/helmfile/releases/download/v1.9.0/helmfile_1.9.0_linux_amd64.tar.gz

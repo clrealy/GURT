@@ -1,5 +1,5 @@
 pkgname = gost
-pkgver = 3.3.0
+pkgver = 3.3.3
 pkgrel = 1
 pkgdesc = Simple security tunnel and proxy
 url = https://github.com/go-gost/gost
@@ -8,4 +8,4 @@ maintainer = clrealy
 category = internet
 arch = x86_64
 arch = aarch64
-source = https://github.com/go-gost/gost/releases/download/v3.3.0/gost_3.3.0_linux_amd64.tar.gz
+source = https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_amd64.tar.gz

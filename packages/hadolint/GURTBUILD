@@ -1,6 +1,6 @@
 # Linter for Dockerfiles that catches common mistakes
 pkgname=hadolint
-pkgver=2.15.1
+pkgver=2.17.0
 pkgrel=1
 pkgdesc="Linter for Dockerfiles that catches common mistakes"
 url="https://github.com/hadolint/hadolint"
@@ -11,7 +11,7 @@ arch=(x86_64)
 _tag=v$pkgver
 # official prebuilt release binary
 source=("hadolint::https://github.com/hadolint/hadolint/releases/download/${_tag}/hadolint-linux-x86_64")
-sha256sums=(c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507)
+sha256sums=('f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3')
 
 package() {
   install -Dm755 hadolint "$pkgdir$prefix/bin/hadolint"

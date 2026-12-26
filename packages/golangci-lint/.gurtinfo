@@ -1,5 +1,5 @@
 pkgname = golangci-lint
-pkgver = 2.14.0
+pkgver = 2.16.0
 pkgrel = 1
 pkgdesc = Runs a whole bunch of Go linters at once, fast
 url = https://github.com/golangci/golangci-lint
@@ -8,4 +8,4 @@ maintainer = clrealy
 category = dev
 arch = x86_64
 arch = aarch64
-source = https://github.com/golangci/golangci-lint/releases/download/v2.14.0/golangci-lint-2.14.0-linux-amd64.tar.gz
+source = https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz

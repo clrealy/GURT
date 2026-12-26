@@ -1,5 +1,5 @@
 pkgname = just
-pkgver = 1.58.0
+pkgver = 1.60.0
 pkgrel = 1
 pkgdesc = Save and run your project's commands, like make but nicer
 url = https://github.com/casey/just
@@ -8,4 +8,4 @@ maintainer = clrealy
 category = dev
 arch = x86_64
 arch = aarch64
-source = https://github.com/casey/just/releases/download/1.58.0/just-1.58.0-x86_64-unknown-linux-musl.tar.gz
+source = https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz

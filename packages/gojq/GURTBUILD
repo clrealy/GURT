@@ -1,6 +1,6 @@
 # jq written in Go, with nicer error messages
 pkgname=gojq
-pkgver=0.12.19
+pkgver=0.12.21
 pkgrel=1
 pkgdesc="jq written in Go, with nicer error messages"
 url="https://github.com/itchyny/gojq"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/itchyny/gojq/releases/download/${_tag}/gojq_${_tag}_linux_amd64.tar.gz")
 source_aarch64=("https://github.com/itchyny/gojq/releases/download/${_tag}/gojq_${_tag}_linux_arm64.tar.gz")
-sha256sums_x86_64=(bdfaf9acbe088973c549dadbf299c06dc9a84f1ca38c731ca04a08a901077f64)
-sha256sums_aarch64=(b22794b4bebad11c42af52550bda317c5cd7ee79aaa729eb6ec91a63f623d8b5)
+sha256sums_x86_64=('065ba52401a5fdc1f3e475ba392c55783c5752a4779c0a1e8359fc94a7b53e5f')
+sha256sums_aarch64=('5744531e1a09dfad12547c6a828d4e132753a45a97485b9ea61e1caa88743ba0')
 
 package() {
   local f

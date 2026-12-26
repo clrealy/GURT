@@ -1,6 +1,6 @@
 # Scan container images and folders for known vulnerabilities
 pkgname=grype
-pkgver=0.120.0
+pkgver=0.124.0
 pkgrel=1
 pkgdesc="Scan container images and folders for known vulnerabilities"
 url="https://github.com/anchore/grype"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/anchore/grype/releases/download/${_tag}/grype_${pkgver}_linux_amd64.tar.gz")
 source_aarch64=("https://github.com/anchore/grype/releases/download/${_tag}/grype_${pkgver}_linux_arm64.tar.gz")
-sha256sums_x86_64=(a5a1218dce63acdac152a6b3b5bb366e7267e36f4069848cf455543b3fa5700e)
-sha256sums_aarch64=(bc0e52b1a0de37e2ff021c4924d689dce7dcff2e7d74b39aea16c0453e69be18)
+sha256sums_x86_64=('eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe')
+sha256sums_aarch64=('aa47fcf12b17facbb55c7d620ce2eb819e2bc4a2fd3f1b5a67c416532cb5f145')
 
 package() {
   local f

@@ -1,6 +1,6 @@
 # Hetzner Cloud from the command line
 pkgname=hcloud
-pkgver=1.69.0
+pkgver=1.72.1
 pkgrel=1
 pkgdesc="Hetzner Cloud from the command line"
 url="https://github.com/hetznercloud/cli"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/hetznercloud/cli/releases/download/${_tag}/hcloud-linux-amd64.tar.gz")
 source_aarch64=("https://github.com/hetznercloud/cli/releases/download/${_tag}/hcloud-linux-arm64.tar.gz")
-sha256sums_x86_64=(aca1a346c8d218a094f1811ee1705013d394cabf48e40887292caff464b64277)
-sha256sums_aarch64=(3afa68ac6c7dfb62f41d4a740376aaf88d3772e95f94a8816f41050c4bf1077e)
+sha256sums_x86_64=('5b2fa697a333166b316444524d0e3763c9f94240d079acdef9519666c6a74a10')
+sha256sums_aarch64=('679a7a1bf8b59d4a4c4228e0f9c7ef59c0f2e5e85fd9d12a52fba3687a89ff24')
 
 package() {
   local f

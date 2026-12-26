@@ -1,5 +1,5 @@
 pkgname = httpx-pd
-pkgver = 1.12.0
+pkgver = 1.13.1
 pkgrel = 1
 pkgdesc = Probe lots of web servers fast (ProjectDiscovery httpx)
 url = https://github.com/projectdiscovery/httpx
@@ -8,5 +8,5 @@ maintainer = clrealy
 category = security
 arch = x86_64
 arch = aarch64
-source = https://github.com/projectdiscovery/httpx/releases/download/v1.12.0/httpx_1.12.0_linux_amd64.zip
+source = https://github.com/projectdiscovery/httpx/releases/download/v1.13.1/httpx_1.13.1_linux_amd64.zip
 alias = httpx

@@ -1,5 +1,5 @@
 pkgname = hugo
-pkgver = 0.167.0
+pkgver = 0.173.1
 pkgrel = 1
 pkgdesc = One of the fastest static site generators around
 url = https://github.com/gohugoio/hugo
@@ -8,4 +8,4 @@ maintainer = clrealy
 category = dev
 arch = x86_64
 arch = aarch64
-source = https://github.com/gohugoio/hugo/releases/download/v0.167.0/hugo_0.167.0_Linux-64bit.tar.gz
+source = https://github.com/gohugoio/hugo/releases/download/v0.173.1/hugo_0.173.1_Linux-64bit.tar.gz

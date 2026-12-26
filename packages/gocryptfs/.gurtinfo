@@ -1,5 +1,5 @@
 pkgname = gocryptfs
-pkgver = 2.6.1
+pkgver = 2.7.0
 pkgrel = 1
 pkgdesc = Encrypted folder you can mount like a normal one
 url = https://github.com/rfjakob/gocryptfs
@@ -8,4 +8,4 @@ maintainer = clrealy
 category = security
 arch = x86_64
 arch = aarch64
-source = https://github.com/rfjakob/gocryptfs/releases/download/v2.6.1/gocryptfs_v2.6.1_linux-static_amd64.tar.gz
+source = https://github.com/rfjakob/gocryptfs/releases/download/v2.7.0/gocryptfs_v2.7.0_linux-static_amd64.tar.gz

@@ -1,6 +1,6 @@
 # Run and test HTTP requests written in plain text
 pkgname=hurl
-pkgver=8.0.1
+pkgver=8.1.0
 pkgrel=1
 pkgdesc="Run and test HTTP requests written in plain text"
 url="https://github.com/Orange-OpenSource/hurl"
@@ -12,8 +12,8 @@ aliases=(hurlfmt)
 # official prebuilt release binaries
 source_x86_64=("https://github.com/Orange-OpenSource/hurl/releases/download/${pkgver}/hurl-${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
 source_aarch64=("https://github.com/Orange-OpenSource/hurl/releases/download/${pkgver}/hurl-${pkgver}-aarch64-unknown-linux-gnu.tar.gz")
-sha256sums_x86_64=(cac7c4670d69444db120edb21fe06c97ba8c80dcc52279957c8dd18f05fb0c06)
-sha256sums_aarch64=(bc4732df4754748e9bf296aa3832ec019f798afb399f1279b72ed37b6e04525c)
+sha256sums_x86_64=('b497e7ab328100c507f1f3323ebe7cc5990d831ae4f9473b74d40b02971da4ca')
+sha256sums_aarch64=('33c39409d4a24febb91d3766d3a5cb4074b7b86ad89d612f26fa35ab5e8cec79')
 
 package() {
   local f

@@ -1,6 +1,6 @@
 # Runs a whole bunch of Go linters at once, fast
 pkgname=golangci-lint
-pkgver=2.14.0
+pkgver=2.16.0
 pkgrel=1
 pkgdesc="Runs a whole bunch of Go linters at once, fast"
 url="https://github.com/golangci/golangci-lint"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/golangci/golangci-lint/releases/download/${_tag}/golangci-lint-${pkgver}-linux-amd64.tar.gz")
 source_aarch64=("https://github.com/golangci/golangci-lint/releases/download/${_tag}/golangci-lint-${pkgver}-linux-arm64.tar.gz")
-sha256sums_x86_64=(ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab)
-sha256sums_aarch64=(ee7ec5f3453d15ddf106fae5a4d6c71737712348a979d1fe9cd52ec7ea299bae)
+sha256sums_x86_64=('9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758')
+sha256sums_aarch64=('528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066')
 
 package() {
   local f
