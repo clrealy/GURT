@@ -1,6 +1,8 @@
 # GURT changelog 🦆
 
-## Not released yet
+## 1.7.1: Every list 📋
+
+gurt can grab every source's package list now, openSUSE's downloads again, and Python apps from the AUR build on Debian and Ubuntu.
 
 ### New
 - **Every package list 📋**: `gurt sync all` and the setup wizard get nixpkgs', NUR's, the Open Build Service's, Homebrew's and AppImageHub's lists too, and the wizard has an **all of them** button. `gurt search nix/…` is instant and doesn't need Nix anymore
