@@ -6,7 +6,7 @@
 
 Say hi to **John** 🦆, GURT's duck.
 
-**GURT 1.7.0 is out 🎉** ([what's new](CHANGELOG.md))
+**GURT 1.7.1 is out 🎉** ([what's new](CHANGELOG.md))
 
 **G**URT **U**niversal **R**epository **T**hingy. With it, you can install **any distro's packages on any distro**, and use **Main GURT**, a community repo of its own.
 
@@ -73,9 +73,9 @@ It works on Debian, Ubuntu, Mint, Fedora, RHEL, Arch, Manjaro, openSUSE, Alpine,
 | `brew/` `homebrew/` | **Homebrew** on Linux | runs `brew install` for you, as you (sets up Homebrew the first time) |
 | `flatpak/` `flathub/` | **Flathub** | runs `flatpak install` for you (sets up flatpak + Flathub the first time) |
 | `snap/` | **Snap Store** | runs `snap install` for you (sets up snapd the first time; asks before `--classic`) |
-| `nix/` `nixpkgs/` | **nixpkgs** (anywhere nix is installed) | installs into your own nix profile, no sudo |
+| `nix/` `nixpkgs/` | **nixpkgs** (`gurt search nix/<name>` needs no Nix) | installs into your own nix profile. No Nix yet? gurt offers to install it |
 | `nur/` | **NUR**, the Nix User Repository: `nur/<user>/<package>` (`gurt search nur/<name>`) | `nix profile install github:nix-community/NUR#repos.<user>.<package>`, into your nix profile. No Nix yet? gurt offers to install it |
-| `obs/` | **Open Build Service** projects: `obs/<project>/<package>` | finds the project's build for your distro, adds it to zypper / dnf / apt / pacman (a repo file + its signing key, only after you say you trust it: `-y` never does), then your package manager installs it and keeps it updated. Removing the project's last package takes its repo + key back out. `gurt obs list` shows what's added |
+| `obs/` | **Open Build Service** projects: `obs/<project>/<package>` (`gurt search obs/<name>`) | finds the project's build for your distro, adds it to zypper / dnf / apt / pacman (a repo file + its signing key, only after you say you trust it: `-y` never does), then your package manager installs it and keeps it updated. Removing the project's last package takes its repo + key back out. `gurt obs list` shows what's added |
 
 Mirrors and releases are set in [`gurt.conf`](gurt.conf), so apt can point at Ubuntu instead of Debian, for example.
 
@@ -864,7 +864,7 @@ Rules are in [`dirt/README.md`](dirt/README.md) — legal, labeled, and **nothin
 
 ```sh
 gurt sync                 # pull the latest Main GURT recipes
-gurt sync all             # + download the apt/dnf/zypper/pacman/xbps/eopkg indexes
+gurt sync all             # + every other source's package list (apt dnf zypper pacman apk xbps eopkg gentoo, nixpkgs, NUR, OBS, Homebrew…)
 gurt search fetch         # search Main GURT
 gurt search aur/fetch     # search one source
 gurt search -a fetch      # search EVERYTHING

@@ -17,7 +17,7 @@ const STARTER: [(&str, &[&str]); 7] = [
     ("Dev", &["vscodium", "zed", "neovim", "btop"]),
     ("Gaming", &["steam", "heroic", "lutris", "prismlauncher", "bottles"]),
 ];
-const SRCS: [(&str, &str, &str); 10] = [
+const SRCS: [(&str, &str, &str); 15] = [
     ("flatpak", "Flathub", "sandboxed apps, and where most Main GURT apps come from"),
     ("aur", "the AUR", "Arch's user repo, built from source on your PC (gurt checks the build scripts for red flags first)"),
     ("apt", "Debian / Ubuntu repos", "apt/ packages on any distro"),
@@ -28,6 +28,11 @@ const SRCS: [(&str, &str, &str); 10] = [
     ("xbps", "Void repos", "xbps/ packages on any distro"),
     ("eopkg", "Solus repos", "eopkg/ packages on any distro"),
     ("gentoo", "Gentoo's binary packages", "gentoo/ packages on any distro"),
+    ("nix", "nixpkgs", "NixOS's packages, on any distro (gurt sets Nix up when you install the first one)"),
+    ("nur", "NUR, the Nix User Repository", "people's own nix packages"),
+    ("obs", "the Open Build Service", "people's and projects' own builds for your distro (gurt shows you whose key it is before it trusts one)"),
+    ("brew", "Homebrew", "brew/ packages, installed as you"),
+    ("appimage", "AppImageHub", "apps that are one file"),
 ];
 
 pub struct Task {
@@ -365,7 +370,15 @@ fn page(app: &mut App, ui: &mut Ui, step: usize) {
             }
             let pm = app.wiz.as_ref().unwrap().doc.as_ref().map(|d| format!(" ({})", d.pm)).unwrap_or_default();
             para(ui, &format!("where should GURT get apps? your own distro's repos{pm} and Main GURT always work. these are extra, and you can use any of them later too."));
-            for (id, name, sub) in SRCS.into_iter().filter(|s| app.st.src_ok(s.0)) {
+            let all: Vec<_> = SRCS.into_iter().filter(|s| app.st.src_ok(s.0)).collect();
+            let every = all.iter().all(|s| app.wiz.as_ref().unwrap().srcs.contains(s.0));
+            if w::btn_on(ui, &p, if every { "none of them" } else { "all of them" }, false, true).clicked() {
+                let wz = app.wiz.as_mut().unwrap();
+                wz.srcs = if every { BTreeSet::new() } else { all.iter().map(|s| s.0.to_string()).collect() };
+                app.sound.play("pick");
+            }
+            ui.add_space(4.0);
+            for (id, name, sub) in all {
                 let mut on = app.wiz.as_ref().unwrap().srcs.contains(id);
                 if opt(ui, app, &mut on, name, sub, true) {
                     let wz = app.wiz.as_mut().unwrap();

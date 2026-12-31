@@ -231,7 +231,6 @@ pub struct State {
     pub nixos: bool,
     pub native: bool,       // native first: your distro's build before Flathub's
     pub real: Option<bool>, // real packages (None: not on this distro)   // NixOS: nixpkgs, AppImages and Flathub, not other distros' packages (yet)
-    pub nix: bool,
     pub hook: bool,
     pub dev: String,
     pub fossonly: bool,
@@ -255,6 +254,10 @@ impl State {
     /// a source that works here: the BSDs have no Flatpak, Snap, Homebrew, nix or AppImages, and only
     /// FreeBSD (its Linux layer) runs the Linux distros' programs
     pub fn src_ok(&self, src: &str) -> bool {
+        // OBS projects go in your own package manager, so it has to be one OBS builds for
+        if src == "obs" {
+            return !self.nixos && matches!(self.pm.as_str(), "apt" | "dnf" | "yum" | "zypper" | "pacman");
+        }
         // NixOS: snaps, Homebrew and Gentoo don't run there. other distros' apps (AUR builds too) go in a Pond (gurt's
         // own little Linux per distro, in /var/lib/pond), nixpkgs, AppImages, Flathub, gh/ … run as they are
         if self.nixos {
@@ -842,7 +845,7 @@ pub fn load_state() -> State {
         nixos: g("nixos") == "yes",
         native: g("native") != "off",
         real: match g("real").as_str() { "on" => Some(true), "off" => Some(false), _ => None },
-        nix: g("nix") == "yes", hook: g("hook") == "on", dev, unlocks, all_unlocked: all,
+        hook: g("hook") == "on", dev, unlocks, all_unlocked: all,
         fossonly: strict, notify: notify_on(), vibes: vibes(&repo), packs: packs(&repo), ghonly: ghonly(&repo),
         main, dirtpkgs, installed, outside, byhand, cache: g("cache"), repo,
     }

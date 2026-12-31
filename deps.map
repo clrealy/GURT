@@ -62,6 +62,10 @@ python3-yaml  apt=python3-yaml  dnf=python3-pyyaml  pacman=python-yaml  zypper=p
 python3-pyside6  apt=python3-pyside6.qtwidgets  dnf=python3-pyside6  pacman=pyside6  zypper=python3-pyside6  apk=py3-pyside6  emerge=dev-python/pyside
 python3-pyqt6    apt=python3-pyqt6  dnf=python3-pyqt6  pacman=python-pyqt6  zypper=python3-PyQt6  apk=py3-qt6  xbps=python3-PyQt6  emerge=dev-python/pyqt6  nixos=python3Packages.pyqt6
 pkexec           apt=pkexec  dnf=polkit  pacman=polkit  zypper=pkexec  apk=polkit  xbps=polkit  emerge=sys-auth/polkit  nixos=polkit
+ntfsprogs        apt=ntfs-3g  dnf=ntfsprogs  pacman=ntfsprogs  zypper=ntfsprogs  apk=ntfs-3g-progs  xbps=ntfs-3g  eopkg=ntfs-3g  emerge=sys-fs/ntfs3g  nixos=ntfs3g
+gptfdisk         apt=gdisk  dnf=gdisk  emerge=sys-apps/gptfdisk
+wimlib           apt=wimtools  dnf=wimlib-utils  emerge=app-arch/wimlib
+p7zip            apt=p7zip-full  emerge=app-arch/7zip
 dosfstools       emerge=sys-fs/dosfstools
 sfdisk           apt=fdisk  dnf=util-linux  pacman=util-linux  zypper=util-linux  apk=sfdisk  xbps=util-linux  emerge=sys-apps/util-linux  nixos=util-linux
 lsblk            apt=util-linux  dnf=util-linux  pacman=util-linux  zypper=util-linux-systemd  apk=lsblk  xbps=util-linux  emerge=sys-apps/util-linux  nixos=util-linux
@@ -71,6 +75,7 @@ go          apt=golang-go  dnf=golang  pacman=go  zypper=go  apk=go  xbps=go  em
 nodejs      apt=nodejs,npm  dnf=nodejs,npm  pacman=nodejs,npm  zypper=nodejs-default,npm-default  apk=nodejs,npm  xbps=nodejs  emerge=net-libs/nodejs
 lua         apt=lua5.4  dnf=lua  pacman=lua  zypper=lua54  apk=lua5.4  xbps=lua54  emerge=dev-lang/lua
 
+python3-wxpython  apt=python3-wxgtk4.0  dnf=python3-wxpython4  pacman=python-wxpython  zypper=python3-wxPython  apk=py3-wxpython  emerge=dev-python/wxpython
 python3-jinja2  apt=python3-jinja2  dnf=python3-jinja2  pacman=python-jinja  zypper=python3-Jinja2  apk=py3-jinja2  xbps=python3-Jinja2  emerge=dev-python/jinja2
 
 # ── libraries (headers included) ──

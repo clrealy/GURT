@@ -45,6 +45,15 @@ if "$gurt" -y install nur/bob/secret > "$t/out/f" 2>&1; then fail "FOSS-only mod
 grep -q 'profile remove coolthing' "$log" && [[ ! -d $db/nur:alice.coolthing ]] || { cat "$log"; fail "nur/ remove didn't take it out of the profile + db"; }
 if "$gurt" -y install nur/not-a-name > "$t/out/b" 2>&1; then fail "nur/not-a-name was taken as a NUR name"; fi
 
+# ── nixpkgs: the list GURT makes, no nix needed to search it ──
+mkdir "$t/lists"; printf 'btop\t1.4\tfree\ta monitor of resources\npython3Packages.btop\t0.1\tfree\tbindings\nspotify\t1\tclosed\tmusic\n' | gzip > "$t/lists/nixpkgs.tsv.gz"
+printf 'games/0ad\t0.27\topenSUSE_Tumbleweed\ta strategy game\ngames/zeroad\t1\tDebian_12\t0ad, for Debian\ntools/btop\t1.4\tDebian_12,openSUSE_Tumbleweed\ta monitor\n' | gzip > "$t/lists/obs.tsv.gz"
+export GURT_LISTS_URL="file://$t/lists"
+mv "$bin/nix" "$t/nix"; "$gurt" search nix/btop > "$t/out/x" 2>&1 || { cat "$t/out/x"; fail "gurt search nix/btop needs nix"; }; mv "$t/nix" "$bin/nix"
+[[ $(grep -c '^nix/' "$t/out/x") == 2 && $(grep -m1 '^nix/' "$t/out/x") == "nix/btop 1.4" ]] || { cat "$t/out/x"; fail "gurt search nix/btop is off"; }
+"$gurt" search nix/spotify > "$t/out/x" 2>&1; grep -q 'closed source' "$t/out/x" || { cat "$t/out/x"; fail "a closed nixpkgs app isn't labeled"; }
+for s in nix nur obs; do GURT_OBS_WEB="file://$t" "$gurt" sync "$s" > "$t/out/x" 2>&1 && grep -q "packages in $s" "$t/out/x" || { cat "$t/out/x"; fail "gurt sync $s failed"; }; done
+
 # ── OBS ──
 export GNUPGHOME=$t/gnupg; mkdir -m 700 "$GNUPGHOME"
 gpg --batch --quiet --passphrase '' --quick-gen-key 'home:alice OBS Project <home:alice@build.opensuse.org>' rsa2048 sign never 2>/dev/null
@@ -70,11 +79,18 @@ printf '#!/bin/sh\necho "  Candidate: 1.0-1"\n' > "$bin/apt-cache"
 chmod +x "$bin"/*
 export GURT_PM=apt GURT_OBS_MIRROR="file://$m" GURT_OBS_OS_RELEASE="$t/debian-release"
 lst=$root/etc/apt/sources.list.d/gurt-obs-home_alice.list
+# the search: what's built for this distro first, then people's home: projects from the website's own search
+mkdir "$t/web"; echo '<a href="/package/show/home:alice/0ad">x</a> <a href="/package/show/games/0ad">y</a>' > "$t/web/search"
+GURT_OBS_WEB="file://$t/web" "$gurt" search obs/0ad > "$t/out/s" 2>&1 || { cat "$t/out/s"; fail "gurt search obs/ failed"; }
+grep -q '^obs/games/zeroad 1' "$t/out/s" && grep -q '^obs/games/0ad 0.27' "$t/out/s" && grep -q 'not built for your distro' "$t/out/s" && [[ $(grep '^obs/' "$t/out/s" | head -1) == obs/games/zeroad* ]] || { cat "$t/out/s"; fail "gurt search obs/0ad is off"; }
+[[ $("$gurt" obs key home:alice/coolapp 2>/dev/null) =~ ^[0-9A-F]{40}$'\t''home:alice OBS Project' ]] || { "$gurt" obs key home:alice; fail "gurt obs key is off"; }
+if "$gurt" -y --trust-key 0000000000000000000000000000000000000000 install obs/home:alice/coolapp > "$t/out/k" 2>&1 < /dev/null; then fail "another key than the one you said yes to got in"; fi
+grep -q "isn't the one you said yes to" "$t/out/k" || { cat "$t/out/k"; fail "it didn't say the key is a different one"; }
 # no trust, no repo: -y doesn't say it for you
 if "$gurt" -y install obs/home:alice/coolapp > "$t/out/o1" 2>&1 < /dev/null; then fail "OBS added a key nobody trusted"; fi
 grep -q 'home:alice OBS Project' "$t/out/o1" || { cat "$t/out/o1"; fail "it didn't show whose key it is"; }
 [[ ! -e $lst && ! -e $T_INST/coolapp ]] || fail "the repo (or the app) went in without trusting the key"
-GURT_OBS_TRUST=1 "$gurt" -y install obs/home:alice/coolapp > "$t/out/o2" 2>&1 || { cat "$t/out/o2" "$log"; fail "obs/home:alice/coolapp didn't install"; }
+"$gurt" -y --trust-key "$("$gurt" obs key home:alice 2>/dev/null | cut -f1)" install obs/home:alice/coolapp > "$t/out/o2" 2>&1 || { cat "$t/out/o2" "$log"; fail "obs/home:alice/coolapp didn't install"; }
 grep -qx "deb \[signed-by=/etc/apt/keyrings/gurt-obs-home_alice.gpg\] file://$m/home:/alice/Debian_12/ /" "$lst" || { cat "$lst"; fail "the apt line is off"; }
 gpg --batch --show-keys "$root/etc/apt/keyrings/gurt-obs-home_alice.gpg" >/dev/null 2>&1 || fail "the keyring isn't a key"
 grep -q 'apt-get update -o Dir::Etc::sourcelist=sources.list.d/gurt-obs-home_alice.list' "$log" || { cat "$log"; fail "apt didn't read the new repo"; }

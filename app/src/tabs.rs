@@ -7,10 +7,10 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, U
 use std::time::{Duration, Instant};
 
 /// every source, in the order of the buttons (`State::src_ok` hides the ones that don't work here)
-pub const SOURCES: [(&str, &str); 21] = [
+pub const SOURCES: [(&str, &str); 22] = [
     ("gurt", "Main GURT"), ("aur", "Arch User Repo"), ("apt", "Debian · Ubuntu"), ("dnf", "Fedora"), ("zypper", "openSUSE"), ("pacman", "Arch"),
     ("xbps", "Void"), ("eopkg", "Solus"), ("apk", "Alpine"), ("gentoo", "Gentoo"), ("gh", "GitHub releases"), ("appimage", "AppImageHub"),
-    ("pip", "PyPI"), ("npm", "npm"), ("cargo", "crates.io"), ("brew", "Homebrew"), ("flatpak", "Flathub"), ("snap", "Snap Store"), ("nix", "nixpkgs"), ("nur", "NUR"), ("dirt", "18+"),
+    ("pip", "PyPI"), ("npm", "npm"), ("cargo", "crates.io"), ("brew", "Homebrew"), ("flatpak", "Flathub"), ("snap", "Snap Store"), ("nix", "nixpkgs"), ("nur", "NUR"), ("obs", "Open Build Service"), ("dirt", "18+"),
 ];
 fn blurb(src: &str) -> &'static str {
     match src {
@@ -31,8 +31,9 @@ fn blurb(src: &str) -> &'static str {
         "brew" => "Homebrew on Linux: installs as you, so it works on locked-down systems too.",
         "flatpak" => "Flathub apps, sandboxed. gurt sets up flatpak + Flathub for you.",
         "snap" => "Snap Store apps. gurt sets up snapd for you.",
-        "nix" => "nixpkgs, into your own nix profile. no sudo.",
+        "nix" => "nixpkgs, into your own nix profile. No Nix yet? gurt sets it up.",
         "nur" => "NUR, the Nix User Repository: people's own nix packages, into your nix profile. No Nix yet? gurt sets it up.",
+        "obs" => "The Open Build Service: people's and projects' own builds for your distro. gurt adds the project to your package manager, once you say you trust its key.",
         "dirt" => "DIRT is GURT's mature section (18+). Packages here install with gurt install dirt/<name>.",
         _ => "",
     }
@@ -50,6 +51,9 @@ pub fn trust(k: &str) -> Option<(ChipKind, &'static str, &'static str)> {
         "prebuilt" => (ChipKind::Mid, "official download", "the app maker's own release download, checked against a checksum pinned in Main GURT"),
         "source" => (ChipKind::Mid, "built from source", "built on your computer from the project's own code, at a pinned version"),
         "gurt" => (ChipKind::Mid, "Main GURT", "a Main GURT recipe (every change is reviewed and CI-tested)"),
+        "nix" => (ChipKind::Hi, "nixpkgs", "nixpkgs: every package is reviewed"),
+        "nur" => (ChipKind::Lo, "user upload", "NUR: people's own nix packages, nobody reviews them"),
+        "obs" => (ChipKind::Lo, "someone's project", "the Open Build Service: anyone can make a project. gurt shows you whose key it is before your package manager trusts it"),
         "aur" => (ChipKind::Lo, "user upload", "the AUR: anyone can upload, nobody reviews it. gurt shows you the build script and checks it for red flags first"),
         "git" => (ChipKind::Lo, "random repo", "built straight from a git repo you picked. gurt checks the build script for red flags first"),
         "file" => (ChipKind::Lo, "your file", "a file you installed yourself"),
@@ -495,7 +499,7 @@ fn pick_src(app: &mut App, src: &str) {
     }
 }
 fn sources(st: &data::State) -> Vec<(&'static str, &'static str)> {
-    SOURCES.into_iter().filter(|s| st.src_ok(s.0) && (s.0 != "nix" || st.nix)).collect()
+    SOURCES.into_iter().filter(|s| st.src_ok(s.0)).collect()
 }
 fn sync_link(ui: &mut Ui, p: &Pal) -> bool {
     w::link(ui, p, "sync").on_hover_text("get the newest list of apps (gurt sync)").clicked()

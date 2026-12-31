@@ -1,0 +1,29 @@
+name: package lists
+# nixpkgs and the Open Build Service have no package list gurt could just download, so this makes them once a day
+# (tools/gen-lists.py) and puts them on the "lists" release: gurt sync nix, gurt sync obs, gurt search nix/… and obs/…
+on:
+  schedule: [{ cron: "23 5 * * *" }]
+  workflow_dispatch:
+  push: { branches: [main], paths: [tools/gen-lists.py, .github/workflows/lists.yml] }
+permissions: { contents: write }
+concurrency: { group: lists }
+jobs:
+  lists:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: command -v zstd || { sudo apt-get update -qq; sudo apt-get install -y -qq zstd; }
+      # one that can't be made today doesn't stop the other, and the one from yesterday stays up
+      - run: python3 tools/gen-lists.py lists || echo "failed=1" >> "$GITHUB_ENV"
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          ls -la lists; [ -n "$(ls lists)" ]
+          gh release view lists -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create lists -R "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Package lists" \
+              --notes "nixpkgs' and the Open Build Service's package lists, made for gurt every day. Nothing to download by hand: \`gurt sync nix\`, \`gurt sync obs\`."
+          gh release upload lists -R "$GITHUB_REPOSITORY" --clobber lists/*
+      - if: env.failed
+        run: exit 1
