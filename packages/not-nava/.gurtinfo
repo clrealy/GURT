@@ -1,0 +1,15 @@
+pkgname = not-nava
+pkgver = 1.0.0
+pkgrel = 1
+pkgdesc = Glass dock, bar, launcher and control center for KDE Plasma (a Quickshell config). Swap back with one command
+url = https://github.com/clrealy/GURT
+license = MIT
+maintainer = clrealy
+category = system
+icon = https://raw.githubusercontent.com/clrealy/GURT/main/packages/not-nava/not-nava.png
+arch = any
+depends = quickshell
+depends = gui-gtk3
+depends = brightnessctl
+depends = wl-clipboard
+source = not-nava-1.0.0.tar.gz
