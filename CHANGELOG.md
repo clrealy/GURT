@@ -1,5 +1,11 @@
 # GURT changelog 🦆
 
+## Not released yet
+
+### Fixed
+- **Redeeming a GURT key said "Is a directory"**: what you unlock and the signing keys gurt trusts were both called `~/.config/gurt/keys`, so whichever came second broke. Unlocks are in `~/.config/gurt/unlocked` now, and the ones you have move over. Skins and music from a key work in the Windows app too
+- **Comparing apps** uses the whole window in the app instead of squeezing everything into narrow columns, and `gurt compare` fits your terminal
+
 ## 1.7.1: Every list 📋
 
 gurt can grab every source's package list now, openSUSE's downloads again, and Python apps from the AUR build on Debian and Ubuntu.

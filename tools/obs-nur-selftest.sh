@@ -124,5 +124,14 @@ grep -q 'pacman-key --lsign-key' "$log" || fail "pacman-key didn't sign the key"
 GURT_PM=pacman "$gurt" -y remove obs/coolapp > "$t/out/p2" 2>&1 || { cat "$t/out/p2"; fail "obs/ remove on pacman failed"; }
 [[ $(cat "$root/etc/pacman.conf") == $'[options]\nArchitecture = auto' ]] || { cat -A "$root/etc/pacman.conf"; fail "pacman.conf isn't back the way it was"; }
 grep -q 'pacman-key --delete' "$log" || fail "the key stayed in pacman's keyring"
+
+# GURT keys (gurt redeem) next to the repos' signing keys: the folder is there first, then a 1.7.1 file in its place
+cfg="$HOME/.config/gurt"; rp="$t/repo"; mkdir -p "$rp" "$cfg/keys"
+echo "$(printf 'gurt-key:GURT-AAAA-BBBB-CCCC' | sha256sum | cut -d' ' -f1)|skin:gold|test" > "$rp/keys.map"
+GURT_REPO_DIR="$rp" "$gurt" redeem gurt-aaaa-bbbb-cccc > "$t/out/k" 2>&1 || { cat "$t/out/k"; fail "gurt redeem broke next to the signing keys' folder"; }
+GURT_REPO_DIR="$rp" "$gurt" __paths | grep '^unlocks=skin:gold' >/dev/null || fail "__paths doesn't tell the app about the unlock"
+rm -rf "${cfg:?}/keys"; mv "$cfg/unlocked" "$cfg/keys"
+GURT_REPO_DIR="$rp" "$gurt" redeem list > "$t/out/k" 2>&1; grep -q 'Golden Duck' "$t/out/k" || { cat "$t/out/k"; fail "1.7.1's unlocks got lost"; }
+[[ ! -e $cfg/keys ]] || fail "the old unlocks file is still where the signing keys go"
 rm -rf "${t:?}"
-echo "obs/ + nur/: NUR through nix, OBS repos only after you trust the key, out again with the last package ✅"
+echo "obs/ + nur/: NUR through nix, OBS repos only after you trust the key, out again with the last package; GURT keys ✅"

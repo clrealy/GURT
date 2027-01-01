@@ -243,11 +243,17 @@ impl App {
                 let mut btn: Option<crate::tabs::Btn> = None;
                 let (_, closed) = modal(ctx, &p, "cmp", "side by side", 920.0, |ui| {
                     egui::ScrollArea::both().max_height(ctx.content_rect().height() - 200.0).show(ui, |ui| {
+                        // every app gets the same share of the window; what doesn't fit (a phone-sized one) scrolls
+                        let colw = ((ui.available_width() - 104.0) / ps.len().max(1) as f32 - 12.0).max(110.0);
                         egui::Grid::new("cmpgrid").striped(true).spacing(vec2(12.0, 8.0)).min_col_width(90.0).show(ui, |ui| {
                             let row = |ui: &mut Ui, label: &str, f: &dyn Fn(&data::Pkg) -> String| {
-                                ui.label(egui::RichText::new(label).font(monob(12.5)).color(p.muted));
+                                ui.vertical(|ui| ui.add(egui::Label::new(egui::RichText::new(label).font(monob(12.5)).color(p.muted)).extend()));
                                 for pk in &ps {
-                                    ui.add(egui::Label::new(egui::RichText::new(f(pk)).color(p.ink)).wrap());
+                                    let t = egui::RichText::new(f(pk)).color(p.ink);
+                                    ui.vertical(|ui| {
+                                        ui.set_width(colw);
+                                        ui.add(egui::Label::new(if label == "app" { t.font(monob(14.0)) } else { t }).wrap());
+                                    });
                                 }
                                 ui.end_row();
                             };
@@ -260,7 +266,7 @@ impl App {
                             row(ui, "free software", &|pk| match pk.foss { "foss" => "yes".into(), "closed" => "no, closed source".into(), _ => "unknown".into() });
                             row(ui, "installed", &|pk| if st.inst(&pk.name).is_some() { "yes".into() } else { "no".into() });
                             row(ui, "size on disk", &|pk| sizes.as_ref().and_then(|s| s.get(&pk.ikey).or_else(|| s.get(&pk.name))).map(|b| fmt_size(*b)).unwrap_or_else(|| "–".into()));
-                            row(ui, "website", &|pk| if pk.url.is_empty() { "–".into() } else { pk.url.trim_start_matches("https://").trim_start_matches("http://").chars().take(40).collect() });
+                            row(ui, "website", &|pk| if pk.url.is_empty() { "–".into() } else { pk.url.trim_start_matches("https://").trim_start_matches("http://").to_string() });
                             ui.label("");
                             for pk in &ps {
                                 ui.horizontal(|ui| {
