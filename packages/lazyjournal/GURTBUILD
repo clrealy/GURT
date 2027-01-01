@@ -1,6 +1,6 @@
 # Terminal UI for journalctl, docker and log files
 pkgname=lazyjournal
-pkgver=0.8.6
+pkgver=0.8.9
 pkgrel=1
 pkgdesc="Terminal UI for journalctl, docker and log files"
 url="https://github.com/Lifailon/lazyjournal"
@@ -11,8 +11,8 @@ arch=(x86_64 aarch64)
 # official prebuilt release binary
 source_x86_64=("lazyjournal::https://github.com/Lifailon/lazyjournal/releases/download/${pkgver}/lazyjournal-${pkgver}-linux-amd64")
 source_aarch64=("lazyjournal::https://github.com/Lifailon/lazyjournal/releases/download/${pkgver}/lazyjournal-${pkgver}-linux-arm64")
-sha256sums_x86_64=(c264bbcb6b30fa6418bbfce2087d0e1ecdc7ad17421772c0f002e4cbf8cf4bd7)
-sha256sums_aarch64=(2718c73349ff1ef297f5a19d3e636ca116c6f8e85106ea5744c6d71bf8df6924)
+sha256sums_x86_64=('725e5d882a5d54b073b621e9e5433ce453a5275c96585cc0e30225a0c4271386')
+sha256sums_aarch64=('e25503d723dd24a2531a889139cdb01ec2986e7b83bdf83b127a2762db47396a')
 
 package() {
   install -Dm755 lazyjournal "$pkgdir$prefix/bin/lazyjournal"

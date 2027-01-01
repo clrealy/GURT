@@ -1,6 +1,6 @@
 # Colorized kubectl output
 pkgname=kubecolor
-pkgver=0.8.0
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="Colorized kubectl output"
 url="https://github.com/kubecolor/kubecolor"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/kubecolor/kubecolor/releases/download/${_tag}/kubecolor_${pkgver}_linux_amd64.tar.gz")
 source_aarch64=("https://github.com/kubecolor/kubecolor/releases/download/${_tag}/kubecolor_${pkgver}_linux_arm64.tar.gz")
-sha256sums_x86_64=(87289f8641ba18f4cb491ad6b30baa0da5f769c688aa7ce05489604da6099b28)
-sha256sums_aarch64=(8a53d33769dc2c984338973f6490ffdad60f130d60d172bef8109a76332c0c60)
+sha256sums_x86_64=('286ef7abc25a1c7b136761b32303b64838929bee83a2ed12e74c67531d7221f2')
+sha256sums_aarch64=('78a3d101436dc99b506bb0233d45d008eac8b94635ae641b1154e4ed31101c83')
 
 package() {
   local f

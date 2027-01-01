@@ -1,6 +1,6 @@
 # Graphical system monitor for the terminal (run it with btm)
 pkgname=bottom
-pkgver=0.16.0
+pkgver=0.16.1
 pkgrel=1
 pkgdesc="Graphical system monitor for the terminal (run it with btm)"
 url="https://github.com/ClementTsang/bottom"
@@ -12,8 +12,8 @@ aliases=(btm)
 # official prebuilt release binaries
 source_x86_64=("https://github.com/ClementTsang/bottom/releases/download/$pkgver/bottom_x86_64-unknown-linux-musl.tar.gz")
 source_aarch64=("https://github.com/ClementTsang/bottom/releases/download/$pkgver/bottom_aarch64-unknown-linux-musl.tar.gz")
-sha256sums_x86_64=('5d4b33f6fc0f21746d8a83f199079874a877b7e00739d5426e6ac575167963de')
-sha256sums_aarch64=('288f5fe1c8589d5b7ff4d608e9baef23d85b4d18051985c0f82db9a50b544613')
+sha256sums_x86_64=('fcb1170a90dd45e267eba4f6c886153439280dba60dbc6f5fdff289d887f2cb1')
+sha256sums_aarch64=('acd6f7ffcc717c5b1d701c64cfd07069998def4fc424b7213e242869c7ce1c56')
 
 package() {
   install -Dm755 "$(find . -type f -name btm -perm -u+x | head -n1)" "$pkgdir$prefix/bin/btm"

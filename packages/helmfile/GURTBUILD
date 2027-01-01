@@ -1,6 +1,6 @@
 # Deploy lots of Helm charts in one go
 pkgname=helmfile
-pkgver=1.9.0
+pkgver=1.10.0
 pkgrel=1
 pkgdesc="Deploy lots of Helm charts in one go"
 url="https://github.com/helmfile/helmfile"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/helmfile/helmfile/releases/download/${_tag}/helmfile_${pkgver}_linux_amd64.tar.gz")
 source_aarch64=("https://github.com/helmfile/helmfile/releases/download/${_tag}/helmfile_${pkgver}_linux_arm64.tar.gz")
-sha256sums_x86_64=('8508bb7791ec5e934810f41f5d4919677819723499153245d182294c103ba563')
-sha256sums_aarch64=('4cc00f45bfab617804d442c157e9c1cf302ec762508316d2108e501717390aec')
+sha256sums_x86_64=('e8fe9285ef030a569ac144d70a6c87611d32245fda64215e1da254b0736022df')
+sha256sums_aarch64=('f285ef38633312679edd3c6d9ece29ee67c3b8fb6d7a86dcc71d40e785aaaade')
 
 package() {
   local f

@@ -1,6 +1,6 @@
 # One of the fastest static site generators around
 pkgname=hugo
-pkgver=0.173.1
+pkgver=0.174.0
 pkgrel=1
 pkgdesc="One of the fastest static site generators around"
 url="https://github.com/gohugoio/hugo"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/gohugoio/hugo/releases/download/${_tag}/hugo_${pkgver}_Linux-64bit.tar.gz")
 source_aarch64=("https://github.com/gohugoio/hugo/releases/download/${_tag}/hugo_${pkgver}_Linux-ARM64.tar.gz")
-sha256sums_x86_64=('0cc7262712d5e0da6a391c2d50d5aad54c49a7a42cb5e26c34a0ff7621eb3ab7')
-sha256sums_aarch64=('30b7e9a83042e2696227d90fffd86068b51eab69f3de10c77eaae4556f554e5b')
+sha256sums_x86_64=('c3367adda12042c316a01adcb5da05ad2bc1780bc8d0edb75ee825123e66146d')
+sha256sums_aarch64=('73f768677d129de3e6409782d68126cc747f77ed9c4814eb3ab5dd8d499492ea')
 
 package() {
   local f
