@@ -793,7 +793,7 @@ pub fn load_state() -> State {
     let db = PathBuf::from(g("db"));
     let strict = foss_strict();
     let dev = { let d = g("dev"); if d.is_empty() { "no".to_string() } else { d } };
-    let unlocks = key_unlocks();
+    let unlocks: HashSet<String> = g("unlocks").split_whitespace().map(str::to_string).collect();
     let all = dev != "no"; // 🧪 dev builds have everything keys unlock
     let unlocked = |u: &str| all || unlocks.contains(u);
     let mut main = if is_icontd() { icontd_catalogue(true, &unlocked) } else { None }
@@ -849,11 +849,6 @@ pub fn load_state() -> State {
         fossonly: strict, notify: notify_on(), vibes: vibes(&repo), packs: packs(&repo), ghonly: ghonly(&repo),
         main, dirtpkgs, installed, outside, byhand, cache: g("cache"), repo,
     }
-}
-
-/// ~/.config/gurt/keys: "skin:gold 2026-11-08" lines, written by gurt redeem
-pub fn key_unlocks() -> HashSet<String> {
-    fs::read_to_string(config_dir().join("gurt/keys")).unwrap_or_default().lines().filter_map(|l| l.split_whitespace().next().map(str::to_string)).collect()
 }
 
 impl State {

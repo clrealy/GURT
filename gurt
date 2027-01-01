@@ -4063,6 +4063,8 @@ norm_src() {
 #   type=apt|rpm|pacman   url=…   suite=…   components=…   key=/path/to/key.asc
 USER_REPO_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/gurt/repos.d"
 KEY_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/gurt/keys"
+KEYS_FILE="${KEY_DIR%/*}/unlocked"   # what GURT keys unlocked (gurt redeem). up to 1.7.1 that was a file where KEY_DIR goes, so one broke the other
+if [[ -f $KEY_DIR && ! -e $KEYS_FILE ]]; then mv "$KEY_DIR" "$KEYS_FILE" 2>/dev/null || true; fi
 REPO_DIRS=(/etc/gurt/repos.d "$USER_REPO_DIR")
 repo_file() { local d; for d in "${REPO_DIRS[@]}"; do [[ -f $d/$1.conf ]] && { echo "$d/$1.conf"; return 0; }; done; return 1; }
 repo_get()  { local f; f=$(repo_file "$1") || return 0; awk -v k="$2" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$f"; }
@@ -8391,8 +8393,7 @@ is_held() { [[ -f $DB/$1/held ]]; }
 # ── apps like X: vibes.map turns "photoshop" into apps you can actually install ──
 # ── 🔑 GURT keys: gurt redeem GURT-XXXX-XXXX-XXXX unlocks secret stuff. keys.map holds a salted sha256 of each key (never
 #    the key itself) and what it unlocks: app:<recipe> (a secret recipe shows up + installs by name), skin:<id> + track:<id>
-#    (the app's secret skins + music), ach:<id> (key-only achievements). what you unlocked lives in ~/.config/gurt/keys ──
-KEYS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/gurt/keys"
+#    (the app's secret skins + music), ach:<id> (key-only achievements). what you unlocked lives in ~/.config/gurt/unlocked ──
 keys_map() {
   local f
   for f in "$GURT_REPO_DIR/keys.map" "$SELF_DIR/keys.map" "$SELF_DIR/../share/gurt/keys.map" /usr/local/share/gurt/keys.map /opt/gurt/share/gurt/keys.map /usr/share/gurt/keys.map; do
@@ -8812,18 +8813,20 @@ cmd_compare() { # spec…
     rows+=("$(pretty "$key")"$'\t'"$(trust_label "$src" "$f")"$'\t'"${ver:--}"$'\t'"${cat:--}"$'\t'"${lic:--}"$'\t'"$inst"$'\t'"$sz"$'\t'"${url:--}"$'\t'"${desc:--}")
   done
   printf '%s\n' "${rows[@]}" | python3 -c '
-import sys, unicodedata
+import shutil, sys, textwrap, unicodedata
+from itertools import zip_longest
 rows = [l.rstrip("\n").split("\t") for l in sys.stdin]
 labels = ["app", "comes from", "version", "category", "license", "installed", "size on disk", "website", "what it is"]
 def w(s): return sum(2 if unicodedata.east_asian_width(c) in "WF" else 0 if unicodedata.category(c) in ("Mn", "Cf") else 1 for c in s)
-def cut(s, n): return s if len(s) <= n else s[:n - 1] + "…"
-cols = [[cut(r[i], 34) for r in rows] for i in range(len(labels))]
-lw = max(map(w, labels)); cw = [max(w(c) for c in [r[i] for r in cols]) for i in range(len(rows))]
-cw = [max(w(cols[i][j]) for i in range(len(labels))) for j in range(len(rows))]
-for i, lab in enumerate(labels):
-    line = lab + " " * (lw - w(lab)) + "  "
-    line += "  ".join(c + " " * (cw[j] - w(c)) for j, c in enumerate(cols[i]))
-    print(("\033[1m" + line + "\033[0m") if i == 0 and sys.stdout.isatty() else line.rstrip())
+lw = max(map(w, labels))
+n = max(12, (shutil.get_terminal_size().columns - lw) // len(rows) - 3)   # the rest wraps in its own column (1 spare: ✅ and 📦 are 2 wide)
+cells = [[textwrap.wrap(r[i], n) for r in rows] for i in range(len(labels))]
+cw = [max(w(l) for row in cells for l in row[j]) for j in range(len(rows))]
+for i, row in enumerate(cells):
+    for k, parts in enumerate(zip_longest(*row, fillvalue="")):
+        lab = labels[i] if k == 0 else ""
+        line = (lab + " " * (lw - w(lab)) + "  " + "  ".join(c + " " * (cw[j] - w(c)) for j, c in enumerate(parts))).rstrip()
+        print("\033[1m" + line + "\033[0m" if i == 0 and sys.stdout.isatty() else line)
 '
 }
 
@@ -11369,6 +11372,7 @@ main() {
     __nixos-env)       $NIXOS || die "this isn't NixOS"; nixos_env ;;
     __app-path)        gui_app ;;   # the gurt-app gurt gui runs (NixOS: the patched copy)
     __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)"; echo "bsd=${BSD_ID:-no}"; echo "nixos=$($NIXOS && echo yes || echo no)"
+                       [[ -f $KEYS_FILE ]] && echo "unlocks=$(cut -d' ' -f1 "$KEYS_FILE" | tr '\n' ' ')"
                        echo "native=$( [[ $(cat "$NATIVE_CONF" 2>/dev/null) == off ]] && echo off || echo on)"; echo "real=$(if ! real_pm || $STANDALONE; then echo no; elif real_on; then echo on; else echo off; fi)" ;;
     gui)               cmd_gui "$@" ;;
     completions)       completion_script "${1:?usage: gurt completions bash|zsh|fish}" ;;
