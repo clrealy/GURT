@@ -1,0 +1,27 @@
+# not-nava: a dock, bar, launcher and control center for KDE Plasma. a Quickshell config, not a distro
+# `not-nava` swaps Plasma's panel for it, `not-nava off` puts it back. Plasma 6.7+ on Wayland
+pkgname=not-nava
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Glass dock, bar, launcher and control center for KDE Plasma (a Quickshell config). Swap back with one command"
+url="https://github.com/clrealy/GURT"
+license="MIT"
+maintainer="clrealy"
+category="system"
+icon="https://raw.githubusercontent.com/clrealy/GURT/main/packages/not-nava/not-nava.png"
+arch=(any)
+depends=(quickshell gui-gtk3 brightnessctl wl-clipboard)
+makedepends=()
+source=("not-nava-$pkgver.tar.gz")
+sha256sums=("abf663cb1fd36150a3512e36e3e4b0b4d15504f94ca278ccb8bcdfd449372f78")
+
+package() {
+  local s="$srcdir/not-nava-$pkgver" d="$pkgdir$prefix"
+  install -Dm755 "$s/bin/not-nava" "$d/bin/not-nava"
+  install -dm755 "$d/share/not-nava"
+  cp -r "$s/shell" "$s/helper" "$d/share/not-nava/"
+  install -Dm644 "$s/org.notnava.Shell.desktop" "$d/share/applications/org.notnava.Shell.desktop"
+  install -Dm644 "$s/not-nava.svg" "$d/share/icons/hicolor/scalable/apps/not-nava.svg"
+  install -Dm644 "$s/LICENSE" "$d/share/licenses/not-nava/LICENSE"
+  install -Dm644 "$s/README.md" "$d/share/doc/not-nava/README.md"
+}
