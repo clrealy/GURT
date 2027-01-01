@@ -1,6 +1,6 @@
 # Encrypt Kubernetes secrets so they're safe to commit
 pkgname=kubeseal
-pkgver=0.40.0
+pkgver=0.41.2
 pkgrel=1
 pkgdesc="Encrypt Kubernetes secrets so they're safe to commit"
 url="https://github.com/bitnami-labs/sealed-secrets"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/bitnami-labs/sealed-secrets/releases/download/${_tag}/kubeseal-${pkgver}-linux-amd64.tar.gz")
 source_aarch64=("https://github.com/bitnami-labs/sealed-secrets/releases/download/${_tag}/kubeseal-${pkgver}-linux-arm64.tar.gz")
-sha256sums_x86_64=(9314c35916646e9d59c8f06b1314574b4e79c4d76f079433607ed7b697bb5eb7)
-sha256sums_aarch64=(d82f01e9226d194ca7ebc13e3619edefd596b5b433582bcec3d5a8e8b1a03123)
+sha256sums_x86_64=('666b5db6788ad1dedb56e2d97064e1cc3779aa77bbd6f4b56b62beeb1941ed79')
+sha256sums_aarch64=('8a73c0b252f6c0e8752a7a749da51f55a6e99dc5603e3bd29ed3c00ff9e82db2')
 
 package() {
   local f

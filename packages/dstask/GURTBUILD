@@ -1,6 +1,6 @@
 # Git-powered personal task tracker
 pkgname=dstask
-pkgver=1.3.0
+pkgver=1.4.0
 pkgrel=1
 pkgdesc="Git-powered personal task tracker"
 url="https://github.com/naggie/dstask"
@@ -11,7 +11,7 @@ arch=(x86_64)
 _tag=v$pkgver
 # official prebuilt release binary
 source=("dstask::https://github.com/naggie/dstask/releases/download/${_tag}/dstask-linux-amd64")
-sha256sums=('95fb8f38089c40b017c8a281c6783a4ab2d341640be285b7244f947c85420850')
+sha256sums=('761c24d5f9d5e79aa9158935c7a2e7a082b301a5f1432b7293a5db278d16c0f5')
 
 package() {
   install -Dm755 dstask "$pkgdir$prefix/bin/dstask"

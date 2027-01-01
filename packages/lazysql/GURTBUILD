@@ -1,6 +1,6 @@
 # Terminal UI for your SQL databases
 pkgname=lazysql
-pkgver=0.5.9
+pkgver=0.7.0
 pkgrel=1
 pkgdesc="Terminal UI for your SQL databases"
 url="https://github.com/jorgerojas26/lazysql"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/jorgerojas26/lazysql/releases/download/${_tag}/lazysql_Linux_x86_64.tar.gz")
 source_aarch64=("https://github.com/jorgerojas26/lazysql/releases/download/${_tag}/lazysql_Linux_arm64.tar.gz")
-sha256sums_x86_64=(d392ee8fe4225e5d3d746f2610c1416709615cb37e6b0f44f35ff7c9bd56abaa)
-sha256sums_aarch64=(24950c7bb1dc304df73415a3fd6fcf71b88d0ed88907a3403f67a40f5c2f6059)
+sha256sums_x86_64=('ebc3edeb848c7e557f88177cf6b2ca7e492ef158e2aa1dce18eb137d1d0726fc')
+sha256sums_aarch64=('2157e58f107bd9c250ad4d106e31d3f3484cfd93280b1c59f25a2dd0965e9128')
 
 package() {
   local f

@@ -1,6 +1,6 @@
 # curl with the friendly output of httpie
 pkgname=curlie
-pkgver=1.8.2
+pkgver=1.9.0
 pkgrel=1
 pkgdesc="curl with the friendly output of httpie"
 url="https://github.com/rs/curlie"
@@ -12,8 +12,8 @@ _tag=v$pkgver
 # official prebuilt release binary
 source_x86_64=("https://github.com/rs/curlie/releases/download/${_tag}/curlie_${pkgver}_linux_amd64.tar.gz")
 source_aarch64=("https://github.com/rs/curlie/releases/download/${_tag}/curlie_${pkgver}_linux_arm64.tar.gz")
-sha256sums_x86_64=(033d39a06d7a4320f923c49b488b89ec415c1901413ae85d26b9f7a09b38f1a1)
-sha256sums_aarch64=(570d505ad08e51ffe98e2ee39ee969cb340e846bc17a10ed2e4ba7a5e9d64c1a)
+sha256sums_x86_64=('00c31ee599bbd9d1803a021493584025d54664b748b28525cc9f05a12e2d8973')
+sha256sums_aarch64=('cdab7e9797ab48b11ff2b50e636a55aae98d172c5d13f46e3c4b0362671ec393')
 
 package() {
   local f
