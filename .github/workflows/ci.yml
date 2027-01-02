@@ -1,13 +1,675 @@
 name: gurt ci
-on: { workflow_dispatch: }
-permissions: { contents: read }
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:   # the release workflow runs this, so the stable repo picks up a new release right away
+permissions: { contents: read, pages: write, deployments: read, id-token: write }
+
 jobs:
-  look:
+  lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          dig +short CAA gurtproject.org @1.1.1.1; dig +short CAA repos.gurtproject.org @1.1.1.1; echo "(CAA above)"
-          for i in $(seq 100); do curl -fsS -m 20 -o /tmp/o https://repos.gurtproject.org/README.md 2>/tmp/e && { echo "HTTPS WORKS after $i tries"; head -1 /tmp/o; exit 0; }; sleep 30; done
-          cat /tmp/e; exit 1
+        with: { fetch-depth: 0 }
+      - name: shellcheck gurt
+        run: |
+          # not the runner's 0.9: its dataflow pass can't be turned off, needs 13GB+ on gurt and takes the runner down
+          pipx install -q shellcheck-py==0.11.0.1
+          export PATH="$(pipx environment --value PIPX_BIN_DIR):$PATH"; shellcheck --version | sed -n 2p
+          shellcheck --extended-analysis=false -S warning gurt install.sh tools/lint.sh tools/build-app.sh tools/onion.sh tools/bsd-selftest.sh tools/bsd-ci.sh tools/bump-selftest.sh tools/nixos-selftest.sh tools/bell-selftest.sh tools/bell-row.sh tools/obs-nur-selftest.sh tools/aur-selftest.sh tools/pin-selftest.sh tools/standalone-selftest.sh tools/real-selftest.sh tools/bell-build.sh tools/bell-tryout.sh tools/bell-fresh.sh tools/sys-needs.sh
+      - name: BSD, pretend FreeBSD + OpenBSD (Linux packages go into /compat/linux, refused where there's no Linux layer)
+        run: tools/bsd-selftest.sh "$PWD/gurt"
+      - name: gpm links, good ones parse and odd ones are refused (nothing gets installed)
+        env: { GURT_NO_WIZARD: "1" }
+        run: |
+          [ "$(./gurt link firefox flatpak/org.gimp.GIMP)" = 'gpm://install/firefox,flatpak/org.gimp.GIMP' ]
+          ./gurt link --setup gimp krita | grep -qx 'gpm://setup?apps=gimp,krita'
+          for u in 'gpm://install/--force' 'gpm://install/../x' 'gpm://nuke/x' 'gpm://install/$(id)' 'gpm://pack/Bad!'; do
+            if ./gurt open "$u" </dev/null; then echo "::error::gurt took the link $u"; exit 1; fi
+          done
+      - name: NixOS, pretend (a fake nix + appimage-run - the real ones run in the nixos job)
+        run: tools/nixos-selftest.sh "$PWD/gurt"
+      - name: Bell (its own distro, gurt as its package manager, a signed GURT-hosted repo)
+        run: tools/bell-selftest.sh "$PWD/gurt"
+      - name: obs/ + nur/ (pretend OBS mirror + package managers, pretend nix)
+        run: tools/obs-nur-selftest.sh "$PWD/gurt"
+      - name: aur/ on Debian (Arch's dependency names, python in builds)
+        run: tools/aur-selftest.sh "$PWD/gurt"
+      - name: install --version (pretend Arch Archive, snapshot.debian.org and AUR)
+        run: tools/pin-selftest.sh "$PWD/gurt"
+      - name: a Mac, pretend (gurt says no, and touches nothing)
+        run: |
+          m=$(mktemp -d); mkdir "$m/bin" "$m/home"; printf '#!/bin/sh\necho Darwin\n' > "$m/bin/uname"; chmod +x "$m/bin/uname"
+          for c in "$PWD/gurt install firefox" "sh $PWD/install.sh"; do
+            if PATH="$m/bin:$PATH" HOME="$m/home" $c > "$m/out" 2>&1; then cat "$m/out"; echo "::error::$c worked on a Mac"; exit 1; fi
+            grep -q "gurt doesn't do macOS" "$m/out" && [ -z "$(ls -A "$m/home")" ] || { cat "$m/out"; echo "::error::$c"; exit 1; }
+          done
+      - name: standalone (a pretend Debian, every package manager on PATH is a trap)
+        run: tools/standalone-selftest.sh "$PWD/gurt"
+      - name: bump bot (a pretend GitHub API, real downloads)
+        run: tools/bump-selftest.sh
+      - name: lint recipes
+        run: ./tools/lint.sh
+      - name: the site (links and anchors go somewhere, every page has the same bar + footer)
+        run: python3 tools/gen-docs.py --check
+      - name: sys/ recipes (every variant parses, pinned ones pin every download, local files' sums are current)
+        run: |
+          python3 tools/sys-bump.py --check
+          for d in sys/*/; do
+            vs=$(sed -n 's/^variants=(\([^)]*\)).*/\1/p' "$d/GURTBUILD" | head -n1)
+            for v in ${vs:--}; do [ "$v" = - ] && v=""; GURT_SRC=sys GURT_VARIANT=$v ./gurt srcinfo "$d" > /dev/null || { echo "::error::sys/$(basename "$d")${v:+:$v} doesn't parse"; exit 1; }; done
+          done
+      - name: packs.map (every app in a pack is a Main GURT recipe)
+        run: |
+          bad=0
+          while IFS='|' read -r id name desc apps; do
+            for a in $apps; do [ -f "packages/$a/GURTBUILD" ] || { echo "::error file=packs.map::pack $id: $a isn't in Main GURT"; bad=1; }; done
+          done < <(grep -v '^#' packs.map | grep '|')
+          exit $bad
+
+  # GURT's app (app/, Rust): built for x86_64 + aarch64 against glibc 2.28, then the x86_64 one really opens a window
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app }
+      - name: tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libxkbcommon-x11-0 libegl1 libgl1 libgl1-mesa-dri >/dev/null
+          python3 -m pip install -q --user --break-system-packages cargo-zigbuild ziglang
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: build for x86_64 + aarch64
+        run: tools/build-app.sh dist-app
+      - name: unit tests (gpm:// links)
+        run: cd app && cargo test --release --locked
+      - name: .stone (AerynOS) and .pkg (macOS) packages, both ways
+        env: { GURT_APP: "${{ github.workspace }}/dist-app/gurt-app-x86_64" }
+        run: tools/pkgfmt-selftest.sh "$PWD/gurt"
+      - name: it opens (and stays open) under a virtual display
+        run: |
+          file dist-app/gurt-app-aarch64 | grep -q 'ARM aarch64'
+          # file's wording moves between versions ("PE32+ executable (GUI) x86-64" / "PE32+ executable for MS Windows 6.00 (GUI), x86-64")
+          w=$(file -b dist-app/gurt-app-windows-x86_64.exe); echo "$w"
+          for k in 'PE32+' 'GUI' 'x86-64'; do [[ $w == *"$k"* ]] || { echo "::error::the Windows app isn't a 64-bit GUI .exe"; exit 1; }; done
+          ./dist-app/gurt-app-x86_64 --version
+          mkdir -p "$HOME/.config/gurt" && echo '{"wizard":"done"}' > "$HOME/.config/gurt/gui.json"
+          set +e; GURT_APP_SILENT=1 timeout 15 xvfb-run -a ./dist-app/gurt-app-x86_64 --gurt ./gurt; rc=$?; set -e
+          [ "$rc" = 124 ] || { echo "::error::the app quit by itself (exit $rc)"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with: { name: gurt-app, path: dist-app/ }
+
+  # the GURTSetupWizard installers build, and the .deb really installs (this runner is Ubuntu)
+  installers:
+    needs: app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: gurt-app, path: dist-app }
+      - run: chmod +x dist-app/*
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis zstd openssl python3 desktop-file-utils
+      - name: build every GURTSetupWizard
+        run: |
+          shellcheck -S warning tools/make-setup-wizard.sh tools/win/build-exe.sh
+          tools/make-setup-wizard.sh dist --no-sign
+          tools/win/build-exe.sh dist
+          ls -la dist
+          file dist/GURTSetupWizard.exe | grep -q 'PE32 executable'
+      - name: install GURTSetupWizard.deb like a double-click would
+        run: |
+          sudo apt-get install -y ./dist/GURTSetupWizard.deb
+          [ "$(gurt version)" = "gurt $(sed -n 's/^GURT_VERSION="\(.*\)"/\1/p' gurt)" ]
+          desktop-file-validate /usr/share/applications/gurt.desktop /usr/share/applications/gurt-setup.desktop /etc/xdg/autostart/gurt-setup-wizard.desktop
+          test -x /usr/lib/gurt/gurt-app-x86_64 && test -x /usr/lib/gurt/gurt-app-aarch64
+          mkdir -p ~/.config/gurt && echo '{"wizard": "done"}' > ~/.config/gurt/gui.json && timeout 20 gurt gui --first-run
+          sudo apt-get remove -y gurt && ! command -v gurt
+      - name: the dev .deb installs, and a wrong dev password swaps in the normal GURT from the latest release
+        run: |
+          tools/make-setup-wizard.sh dev --dev=1 --only=deb --no-sign
+          sudo apt-get install -y ./dev/GURTSetupWizard-dev.deb
+          [ "$(gurt version)" = "gurt $(sed -n 's/^GURT_VERSION="\(.*\)"/\1/p' gurt)+dev.1" ]
+          gurt __paths | grep -qx dev=locked
+          ! printf 'nope\n' | gurt __devunlock
+          gurt version | tee /tmp/v.txt; ! grep -q '+dev' /tmp/v.txt
+          sudo apt-get remove -y gurt
+
+  # the dev build: install dev build 1 from the gurt-dev repo, publish dev build 2, and the distro's own update picks it up
+  dev-rpm:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: app
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { distro: ["fedora:latest", "opensuse/tumbleweed"] }
+    container: ${{ matrix.distro }}
+    steps:
+      - name: tools
+        run: if command -v dnf; then dnf install -y git tar gzip python3 zstd gnupg2 findutils; else zypper -n install git tar gzip python3 zstd gpg2 findutils; fi
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: gurt-app, path: dist-app }
+      - run: chmod +x dist-app/*
+      - name: dev build 1 → install → dev build 2 → update
+        shell: bash
+        run: |
+          r=/tmp/devrepo; mkdir -p $r
+          tools/make-setup-wizard.sh $r --dev=1 --only=rpm --no-sign && ./gurt -y repo publish $r gurt-dev
+          rpm -qlp $r/GURTSetupWizard-dev.rpm | grep -q /etc/zypp/repos.d/gurt-dev.repo
+          if command -v dnf >/dev/null; then dnf install -y $r/GURTSetupWizard-dev.rpm; else zypper -n --no-gpg-checks install $r/GURTSetupWizard-dev.rpm; fi
+          [ "$(gurt version)" = "gurt $(sed -n 's/^GURT_VERSION="\(.*\)"/\1/p' gurt)+dev.1" ]
+          # point the installed repo at this test repo instead of the website, then publish build 2
+          sed -i "s|^baseurl=.*|baseurl=file://$r|" /etc/yum.repos.d/gurt-dev.repo /etc/zypp/repos.d/gurt-dev.repo
+          rm -f $r/*.rpm; tools/make-setup-wizard.sh $r --dev=2 --only=rpm --no-sign && ./gurt -y repo publish $r gurt-dev
+          if command -v dnf >/dev/null; then dnf upgrade -y --refresh gurt; else zypper -n --gpg-auto-import-keys refresh gurt-dev && zypper -n up gurt; fi
+          rpm -q gurt | tee /tmp/q.txt; grep -q '+dev.2' /tmp/q.txt
+          [ "$(gurt version)" = "gurt $(sed -n 's/^GURT_VERSION="\(.*\)"/\1/p' gurt)+dev.2" ]
+
+  # gurt on Windows: the PowerShell installer has to parse + pass PSScriptAnalyzer on a real Windows box
+  windows:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: app
+    runs-on: windows-latest
+    timeout-minutes: 30   # something waiting on a keypress shouldn't hold the runner for 6 hours
+    steps:
+      - name: long paths (the site has a deeply nested folder Windows' 260-character limit can't hold)
+        run: git config --system core.longpaths true
+      - uses: actions/checkout@v4
+      - name: install.ps1 + gurt.ps1 parse + pass PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          foreach ($f in 'install.ps1', 'gurt.ps1') {
+            $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\$f", [ref]$null, [ref]$e)
+            if ($e) { $e | ForEach-Object { Write-Host "::error file=$f::$_" }; exit 1 }
+            $r = Invoke-ScriptAnalyzer -Path $f -Severity Error
+            $r | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+            if ($r) { exit 1 }
+            Write-Host "$f ✅"
+          }
+          $v = (Select-String -Path gurt -Pattern '^GURT_VERSION="(.*)"').Matches[0].Groups[1].Value
+          $w = (Select-String -Path gurt.ps1 -Pattern "^\`$GURT_VERSION = '(.*)'").Matches[0].Groups[1].Value
+          if ($v -ne $w) { Write-Host "::error file=gurt.ps1::gurt.ps1 says $w, gurt says $v (bump both)"; exit 1 }
+      # gurt on Windows = Linux gurt in WSL: a real WSL distro, with gurt from this checkout inside
+      - uses: Vampire/setup-wsl@v3
+        with: { distribution: Ubuntu-22.04, additional-packages: curl git python3 zstd binutils xz-utils ca-certificates }
+      - name: gurt inside WSL (from this checkout)
+        shell: wsl-bash {0}
+        run: |
+          install -Dm755 gurt /usr/local/bin/gurt
+          for f in deps.map vibes.map gh-only.map keys.map packs.map; do install -Dm644 "$f" "/usr/local/share/gurt/$f"; done
+      - name: gurt on Windows runs everything in WSL (Windows PowerShell 5.1, like people have)
+        shell: powershell
+        env: { GURT_HOME: "${{ runner.temp }}\\gurt", GURT_ALLOW_ROOT: "1", GURT_PLAIN: "1", GURT_NO_WIZARD: "1" }
+        run: |
+          $g = "$PWD\gurt.ps1"
+          function G { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $g @args; if ($LASTEXITCODE -ne 0) { throw "gurt $args failed ($LASTEXITCODE)" } }
+          G version
+          $p = (G __paths) -join "`n"; Write-Host $p
+          if ($p -notmatch '(?m)^windows=yes' -or $p -notmatch '(?m)^db=\\\\wsl\$\\') { throw '__paths should say windows=yes and point at WSL through \\wsl$' }
+          G -y install jq
+          wsl.exe -e jq --version
+          $l = (G list) -join "`n"; Write-Host $l; if ($l -notmatch 'jq') { throw 'jq missing from gurt list' }
+          $db = (($p -split "`n") | Where-Object { $_ -like 'db=*' } | Select-Object -First 1).Substring(3)
+          Get-ChildItem $db | ForEach-Object { Write-Host "db (from Windows): $($_.Name)" }
+          G -y remove jq
+          $l = (G list) -join "`n"; if ($l -match '(?m)^jq') { throw 'jq still in gurt list' }
+          G pack list
+      - uses: actions/download-artifact@v4
+        with: { name: gurt-app, path: dist-app }
+      - name: software OpenGL for this GPU-less runner (Mesa's llvmpipe next to the app; real PCs use their graphics driver)
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download --repo pal1000/mesa-dist-win --pattern '*release-msvc.7z' --dir mesa
+          7z x (Get-ChildItem mesa\*.7z).FullName -omesa\x | Out-Null
+          Copy-Item mesa\x\x64\*.dll dist-app\
+      - name: GURT's app opens on Windows (and stays open)
+        shell: powershell
+        env: { GALLIUM_DRIVER: llvmpipe }
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:APPDATA\gurt" | Out-Null
+          Set-Content -Path "$env:APPDATA\gurt\gui.json" -Value '{"wizard":"done"}'
+          $env:GURT_APP_SILENT = '1'
+          $p = Start-Process -FilePath "$PWD\dist-app\gurt-app-windows-x86_64.exe" -ArgumentList '--gurt', "$PWD\gurt.ps1", '--size', '1280x800' -PassThru
+          Start-Sleep -Seconds 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\gurt-app-windows.png")
+          if ($p.HasExited) { Write-Host "::error::GURT's app quit by itself on Windows (exit $($p.ExitCode))"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "GURT's app ran on Windows ✅"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gurt-app-windows-screenshot, path: gurt-app-windows.png, if-no-files-found: ignore }
+
+  # builds every recipe the PR touched, on a few different distros
+  build:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [debian:stable, fedora:latest, archlinux:latest, alpine:latest, opensuse/tumbleweed]
+    container: ${{ matrix.distro }}
+    steps:
+      - name: bootstrap
+        run: |
+          if command -v apt-get; then apt-get update && apt-get install -y git bash sudo curl gnupg gpgv xz-utils binutils zstd python3
+          elif command -v dnf; then dnf install -y git bash sudo tar gzip findutils gnupg2 xz bsdtar zstd python3
+          elif command -v pacman; then pacman -Syu --noconfirm git bash sudo gnupg xz libarchive zstd python
+          elif command -v apk; then apk add git bash sudo curl tar coreutils findutils gnupg gpgv xz binutils zstd python3
+          elif command -v zypper; then zypper -n install git bash sudo curl tar gzip findutils gpg2 xz bsdtar zstd python3; fi
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: gurt utils installs everything on this distro
+        shell: bash
+        run: |
+          ./gurt -y utils
+          ./gurt utils list | tee /tmp/utils.txt
+          ! grep -q '✗' /tmp/utils.txt
+      - name: gurt convert makes a package this distro's own package manager installs
+        shell: bash
+        run: |
+          mkdir -p /tmp/cv/gurt-cvtest-1.0/usr/bin
+          printf '#!/bin/sh\necho converted by gurt\n' > /tmp/cv/gurt-cvtest-1.0/usr/bin/gurt-cvtest; chmod 755 /tmp/cv/gurt-cvtest-1.0/usr/bin/gurt-cvtest
+          tar -czf /tmp/cv/gurt-cvtest-1.0.tar.gz -C /tmp/cv gurt-cvtest-1.0
+          cd /tmp/cv
+          # converted packages come out signed: trust the key, then install with each distro's signature checks ON
+          g="$GITHUB_WORKSPACE/gurt"
+          if command -v apt-get; then "$g" -y convert gurt-cvtest-1.0.tar.gz deb && grep -qa _gpgorigin ./gurt-cvtest_*.deb && dpkg -i ./gurt-cvtest_*.deb
+          elif command -v dnf; then "$g" -y convert gurt-cvtest-1.0.tar.gz rpm && "$g" -y key trust && rpm -Kv ./gurt-cvtest-*.rpm | tee /tmp/k.txt &&
+            grep -qE 'Header (OpenPGP )?V4 RSA/SHA256 [Ss]ignature.*: OK' /tmp/k.txt && dnf install -y ./gurt-cvtest-*.rpm
+          elif command -v pacman; then "$g" -y convert gurt-cvtest-1.0.tar.gz pacman && [ -f ./gurt-cvtest-*.pkg.tar.zst.sig ] && "$g" -y key trust &&
+            pacman -U --noconfirm ./gurt-cvtest-*.pkg.tar.zst
+          elif command -v apk; then "$g" -y convert gurt-cvtest-1.0.tar.gz apk && "$g" -y key trust && apk verify ./gurt-cvtest-*.apk && apk add ./gurt-cvtest-*.apk
+          elif command -v zypper; then "$g" -y convert gurt-cvtest-1.0.tar.gz rpm && "$g" -y key trust && rpm -K ./gurt-cvtest-*.rpm &&
+            zypper --non-interactive install ./gurt-cvtest-*.rpm; fi
+          [ "$(gurt-cvtest)" = "converted by gurt" ]
+          # Arch: a signed pacman repo from gurt repo publish, installed by real pacman with signatures required
+          if command -v pacman >/dev/null; then
+            mkdir -p /tmp/cv/prepo && cp ./gurt-cvtest-*.pkg.tar.zst /tmp/cv/prepo/
+            "$g" repo publish /tmp/cv/prepo cvpac
+            printf '\n[cvpac]\nSigLevel = Required\nServer = file:///tmp/cv/prepo\n' >> /etc/pacman.conf
+            pacman -Sy --noconfirm
+            pacman -S --noconfirm cvpac/gurt-cvtest
+            pacman -Qi gurt-cvtest | tee /tmp/qi.txt
+            grep -q 'Validated By.*Signature' /tmp/qi.txt
+          fi
+          # every other format gets a signature that checks out too
+          "$g" -y key export /tmp/cv/pub && gpg --dearmor < /tmp/cv/pub/gurt-key.asc > /tmp/cv/k.gpg
+          "$g" -y convert gurt-cvtest-1.0.tar.gz zip && gpgv --keyring /tmp/cv/k.gpg ./gurt-cvtest-1.0.zip.asc ./gurt-cvtest-1.0.zip
+          "$g" verify ./gurt-cvtest-1.0.zip
+          # a signed repo from what we converted: publish it, add it, install from it
+          mkdir -p /tmp/cv/repo && cp ./gurt-cvtest*.deb ./gurt-cvtest*.rpm /tmp/cv/repo/ 2>/dev/null || "$g" -y convert gurt-cvtest-1.0.tar.gz deb -o /tmp/cv/repo
+          "$g" repo publish /tmp/cv/repo cvrepo
+          if command -v apt-get >/dev/null; then "$g" -y repo add cvrepo apt file:///tmp/cv/repo stable main --key /tmp/cv/repo/gurt-key.asc && "$g" search cvrepo/gurt-cvtest; fi
+          # …and by its name alone, like one on repos.gurtproject.org (gurt finds the kind and the key)
+          ln -sfn "$([ -d /tmp/cv/prepo ] && echo prepo || echo repo)" /tmp/cv/cvpac
+          GURT_REPOS_URL=file:///tmp/cv "$g" -y repo add cvpac && "$g" search cvpac/gurt-cvtest | tee /tmp/cvs.txt && grep -q gurt-cvtest /tmp/cvs.txt
+          "$g" -y convert gurt-cvtest-1.0.tar.gz gurt && gpgv --keyring /tmp/cv/k.gpg ./gurt-cvtest-*.gurt.asc ./gurt-cvtest-*.gurt
+      - name: gurt real (what gurt installs is a real package of this distro's own package manager)
+        shell: bash
+        run: GURT_REAL_TEST=1 tools/real-selftest.sh "$PWD/gurt"
+      - name: build changed packages
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          changed=$(git diff --name-only origin/${{ github.base_ref || 'main' }}...HEAD -- packages | cut -d/ -f2 | sort -u)
+          [ -z "$changed" ] && { echo "no recipes changed"; exit 0; }
+          export GURT_ALLOW_ROOT=1 GURT_REPO_DIR="$PWD" GURT_ROOT=/tmp/gurtroot
+          for p in $changed; do
+            [ -d packages/$p ] || continue
+            if [ -f /etc/alpine-release ] && grep -q '^glibc_only=true' packages/$p/GURTBUILD; then
+              echo "⏭️  $p is glibc only, skipping it on Alpine"
+            elif grep -q '^via_type=flatpak' packages/$p/GURTBUILD; then
+              # a Flathub app: check its id really exists (downloading every app + runtime on 5 distros would fill the runner).
+              # the first one sets up flatpak through gurt, then one Flathub listing checks the rest fast
+              id=$(sed -n 's/^via_pkg=//p' packages/$p/GURTBUILD)
+              if [ ! -s /tmp/flathub-ids.txt ]; then
+                ./gurt -y info "flatpak/$id" >/dev/null || { echo "::error::$p: $id isn't on Flathub"; exit 1; }
+                flatpak remote-ls --user --app flathub --columns=application > /tmp/flathub-ids.txt
+              fi
+              grep -qxF "$id" /tmp/flathub-ids.txt || { echo "::error::$p: $id isn't on Flathub"; exit 1; }
+              echo "✅ $p → $id is on Flathub"
+            elif grep -q '^secret=true' packages/$p/GURTBUILD; then
+              # secret packages only answer to their alias
+              ./gurt -y install "$(./gurt srcinfo packages/$p | sed -n 's/^alias = //p' | head -n1)"
+            else
+              ./gurt -y install "$p"
+              # lots of recipes in one PR: clean up as we go so the runner's disk doesn't fill up
+              ./gurt -y remove "$p" >/dev/null 2>&1 || true
+              rm -rf "${GURT_CACHE:-$HOME/.cache/gurt}/sources" "${GURT_CACHE:-$HOME/.cache/gurt}/pkg"
+            fi
+          done
+
+  # every other source, for real: Void, Solus, Alpine and Gentoo repos, GitHub releases, PyPI / npm / crates.io,
+  # AppImageHub and Homebrew (runs as a normal user, like people do)
+  sources:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: lint
+    runs-on: ubuntu-latest
+    env: { GURT_PLAIN: "1", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd python3-venv openssl
+      - name: distro repos sync and install
+        run: |
+          set -euo pipefail   # every line has to work, not just the last one
+          for s in xbps eopkg apk gentoo zypper nur; do ./gurt sync "$s"; done   # (nix and obs: lists.yml makes those lists)
+          ./gurt search void/figlet > /tmp/s.txt; head -n 4 /tmp/s.txt
+          ./gurt -y install xbps/figlet
+          figlet gurt   # Void's programs ask for /lib/ld-linux…, Ubuntu keeps it in /lib64: gurt has to point them there
+          ./gurt -y remove xbps/figlet
+          ls ~/.config/gurt/keys/void-xbps.pem
+          ./gurt -y install eopkg/figlet
+          figlet gurt
+          ./gurt -y remove eopkg/figlet
+          ./gurt -y install apk/alpine-keys   # just data, so fine on glibc
+          ./gurt -y remove apk/alpine-keys
+          if ./gurt -y install apk/figlet; then echo "::error::a musl program installed on glibc"; exit 1; fi
+          ./gurt search gentoo/bash > /tmp/s.txt; head -n 4 /tmp/s.txt
+      - name: gh/ GitHub releases
+        run: |
+          set -euo pipefail
+          ./gurt info gh/clrealy/GURT
+          ./gurt -y --nodeps install gh/clrealy/GURT
+          ./gurt list | grep -q '^gh/gurt '
+          ./gurt -y remove gh/gurt
+      - name: gh-only.map (every app on it has a Linux file, and installs by its short name)
+        run: |
+          set -euo pipefail
+          ./gurt gh-only --check
+          ./gurt -y --nodeps install gh/lazygit
+          lazygit --version
+          ./gurt -y remove gh/lazygit
+      - name: pip/ npm/ cargo/
+        run: |
+          set -euo pipefail
+          ./gurt -y install pip/cowsay
+          cowsay -t moo
+          ./gurt -y remove pip/cowsay
+          ./gurt -y install npm/cowsay
+          cowthink hi
+          ./gurt -y remove npm/cowsay
+          ./gurt search cargo/ripgrep > /tmp/s.txt; head -n 2 /tmp/s.txt
+          [ ! -e /usr/local/lib/gurt-pip/cowsay ] && [ ! -e /usr/local/lib/gurt-npm/cowsay ]
+      - name: gurt real (a pip and a Void app as real .debs, as a normal user, apt takes one out)
+        run: |
+          set -euo pipefail
+          ./gurt real on
+          ./gurt -y install pip/pyfiglet
+          pyfiglet hi
+          dpkg -s pyfiglet
+          sudo apt-get check
+          sudo apt-get remove -y pyfiglet
+          ./gurt list > /tmp/l.txt; if grep pyfiglet /tmp/l.txt; then echo "::error::apt removed it and gurt still lists it"; exit 1; fi
+          [ ! -e /usr/local/lib/gurt-pip/pyfiglet ] && [ -d /usr/local/bin ]
+          ./gurt -y install xbps/figlet   # Ubuntu has a figlet, so this one's gurt-figlet
+          figlet gurt; dpkg -s gurt-figlet
+          ./gurt -y remove xbps/figlet
+          if dpkg -s gurt-figlet; then echo "::error::gurt removed it and dpkg still has it"; exit 1; fi
+          ./gurt real off
+      - name: Hotwyr (apt can't find yay → gurt offers aur/yay; a missing command too)
+        run: |
+          set -uo pipefail
+          ./gurt hotwyr init bash > /tmp/h.bash && bash -n /tmp/h.bash
+          export PATH="$PWD:$PATH"
+          echo n | bash -c '. /tmp/h.bash; sudo apt install yay' > /tmp/hook.txt 2>&1 || true
+          cat /tmp/hook.txt; grep -q "gurt does: aur/yay" /tmp/hook.txt
+          bash -c '. /tmp/h.bash; yay' < /dev/null > /tmp/cnf.txt 2>&1 || true
+          cat /tmp/cnf.txt; grep -q "gurt has it: aur/yay" /tmp/cnf.txt
+          bash -c '. /tmp/h.bash; definitely-not-a-command-xyz' < /dev/null > /tmp/cnf2.txt 2>&1 || true   # 127 is the point here
+          grep -q "command not found" /tmp/cnf2.txt
+      - name: appimage/ and brew/ catalogs
+        run: |
+          ./gurt search appimage/obsidian > /tmp/s.txt; head -n 4 /tmp/s.txt
+          ./gurt search brew/jq > /tmp/s.txt; head -n 4 /tmp/s.txt
+
+  # gurt running ON Void (xbps is the host's package manager): another distro's package, deps from xbps
+  void:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: lint
+    runs-on: ubuntu-latest
+    container: ghcr.io/void-linux/void-glibc-full:latest
+    env: { GURT_PLAIN: "1", GURT_ALLOW_ROOT: "1" }
+    steps:
+      - name: bootstrap
+        run: xbps-install -Syu xbps && xbps-install -Syu && xbps-install -y bash git curl sudo tar gzip xz zstd python3 openssl findutils binutils
+      - uses: actions/checkout@v4
+      - name: gurt on Void
+        shell: bash
+        run: |
+          ./gurt doctor > /tmp/doctor.txt || true; head -n 20 /tmp/doctor.txt
+          ./gurt -y install apt/cowsay
+          /usr/games/cowsay hi
+          ./gurt -y remove apt/cowsay
+          GURT_REAL_TEST=1 tools/real-selftest.sh "$PWD/gurt"
+
+  # the BSDs for real: FreeBSD (pkg + its Linux layer), OpenBSD (pkg_add), NetBSD (pkgin), each in a VM
+  bsd:   # (by hand on a branch too)
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { os: [freebsd, openbsd, netbsd] }
+    steps:
+      - uses: actions/checkout@v4
+      - name: gurt on FreeBSD
+        if: matrix.os == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with: { usesh: true, run: sh tools/bsd-ci.sh }
+      - name: gurt on OpenBSD
+        if: matrix.os == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with: { usesh: true, run: sh tools/bsd-ci.sh }
+      - name: gurt on NetBSD
+        if: matrix.os == 'netbsd'
+        uses: vmactions/netbsd-vm@v1
+        with: { usesh: true, run: sh tools/bsd-ci.sh }
+
+  # NixOS, as far as a runner goes: the real nix, appimage-run and patchelf, with an os-release that says nixos
+  nixos:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: app
+    runs-on: ubuntu-latest
+    env: { GURT_PLAIN: "1", GURT_NO_WIZARD: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: actions/download-artifact@v4
+        with: { name: gurt-app, path: dist-app }
+      - name: nixpkgs first, a real AppImage through appimage-run, GURT's app patched for NixOS
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true   # appimage-run's bubblewrap
+          printf 'NAME=NixOS\nID=nixos\n' > "$RUNNER_TEMP/os-release"; export NIXOS_OS_RELEASE="$RUNNER_TEMP/os-release"
+          ./gurt __paths | tee paths.txt; grep -qx 'pm=nixos' paths.txt
+          ./gurt -y install jq                                   # a Main GURT app: nixpkgs' jq, in your nix profile
+          ./gurt list | tee l.txt; grep -q 'nix/jq' l.txt
+          "$HOME/.nix-profile/bin/jq" --version
+          curl -fsSLo "$RUNNER_TEMP/appimagetool.AppImage" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool.AppImage"
+          ./gurt -y install "$RUNNER_TEMP/appimagetool.AppImage"
+          grep -q '^exec appimage-run ' /opt/gurt/bin/appimagetool   # NixOS: /opt/gurt (appimage-run hides /usr/local)
+          PATH="$HOME/.nix-profile/bin:/opt/gurt/bin:$PATH" appimagetool --version
+          chmod +x dist-app/gurt-app-x86_64
+          p=$(GURT_APP="$PWD/dist-app/gurt-app-x86_64" ./gurt __app-path)
+          readelf -l "$p" | grep -q 'interpreter: /nix/store/'
+          "$p" --version
+      - name: Pond — a Fedora app on NixOS, with Fedora's own glibc and libraries
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true   # bubblewrap
+          printf 'NAME=NixOS\nID=nixos\n' > "$RUNNER_TEMP/os-release"; export NIXOS_OS_RELEASE="$RUNNER_TEMP/os-release"
+          ./gurt -y install dnf/hello                            # NixOS: other distros' apps go in a Pond by themselves
+          test -f /var/lib/pond/dnf/.pond
+          test -x /var/lib/pond/dnf/usr/lib64/libc.so.6         # Fedora's glibc, in the Pond
+          grep -q ' pond run dnf ' /opt/gurt/bin/hello
+          /opt/gurt/bin/hello | tee h.txt; grep -qx 'Hello, world!' h.txt
+          ./gurt pond list | tee p.txt; grep -q 'dnf/hello' p.txt
+          echo 'echo "$BASH_VERSION $MACHTYPE"; ls -d "$HOME"' | ./gurt pond run fedora bash -s | tee o.txt
+          grep -q 'redhat-linux' o.txt; grep -qx "$HOME" o.txt   # Fedora's bash inside, your home outside
+          if ./gurt -y install aur/hello 2>&1; then echo "::error::an aur/ build on NixOS"; exit 1; fi
+          ./gurt -y remove dnf/hello
+          test ! -e /opt/gurt/bin/hello; test ! -e /var/lib/pond/dnf/usr/bin/hello
+          ./gurt -y pond remove fedora; test ! -e /var/lib/pond/dnf
+      - name: Pond — an AUR app built inside the Arch Pond, a .deb file, leftover deps
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          printf 'NAME=NixOS\nID=nixos\n' > "$RUNNER_TEMP/os-release"; export NIXOS_OS_RELEASE="$RUNNER_TEMP/os-release"
+          # a pretend AUR: one PKGBUILD in a local git repo (C, so it needs Arch's gcc in the Pond)
+          a="$RUNNER_TEMP/aur/quackhello.git"; mkdir -p "$a"
+          cat > "$a/PKGBUILD" <<'EOF'
+          pkgname=quackhello
+          pkgver=1.0
+          pkgrel=1
+          pkgdesc="says quack, built with the Arch Pond's gcc"
+          arch=(x86_64)
+          build() { printf '#include <stdio.h>\nint main(void) { puts("quack " __VERSION__); return 0; }\n' > q.c; gcc -O2 -o quackhello q.c; }
+          package() { install -Dm755 quackhello "$pkgdir/usr/bin/quackhello"; }
+          EOF
+          printf 'pkgbase = quackhello\n\tpkgver = 1.0\n\tpkgrel = 1\n\tarch = x86_64\n\npkgname = quackhello\n' > "$a/.SRCINFO"
+          git -C "$a" init -q; git -C "$a" add -A; git -C "$a" -c user.name=ci -c user.email=ci@localhost commit -qm quack
+          AUR_URL="file://$RUNNER_TEMP/aur" ./gurt -y install aur/quackhello
+          /opt/gurt/bin/quackhello | tee q.txt; grep -q '^quack [0-9]' q.txt
+          test -x /var/lib/pond/pacman/usr/bin/gcc                # the build tools are in the Pond, not on your system
+          ./gurt -y remove aur/quackhello; test ! -e /opt/gurt/bin/quackhello
+          # a .deb file goes in the Debian Pond, with its deps from Debian; they leave with it
+          ./gurt -y install apt/jq; echo '{"duck":"John"}' | /opt/gurt/bin/jq -r .duck | grep -qx John
+          ./gurt -y remove apt/jq 2>&1 | tee r.txt; grep -q 'went with it' r.txt
+          test ! -d '/var/lib/pond/apt/var/lib/gurt/local/apt:libjq1'
+          pool=https://deb.debian.org/debian/pool/main/f/figlet/
+          deb=$(curl -fsSL "$pool" | grep -o 'figlet_[^"]*_amd64\.deb' | sort -uV | tail -n1)
+          curl -fsSLo "$RUNNER_TEMP/figlet.deb" "$pool$deb"
+          ./gurt -y install "$RUNNER_TEMP/figlet.deb"
+          /opt/gurt/bin/figlet quack                              # Debian calls it figlet-figlet: gurt names it figlet too
+          ./gurt pond list | tee p.txt; grep -q 'file/figlet' p.txt
+          ./gurt -y pond remove debian; ./gurt -y pond remove arch
+
+  # the flake: gurt + GURT's app built by Nix, its checks (it runs, the NixOS module; shellcheck is the lint job)
+  flake:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: lint
+    runs-on: ubuntu-latest
+    env: { GURT_PLAIN: "1", GURT_NO_WIZARD: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: nix flake check + build
+        run: |
+          nix flake check -L
+          nix build -L .#gurt
+          ./result/bin/gurt --version
+          grep -q '^GURT_EXTRA_PATH="/nix/store/' result/bin/gurt   # the tools gurt calls came along
+          ./result/lib/gurt/gurt-app --version                       # Nix's app: no patching needed
+          test -f result/share/applications/gurt.desktop
+          if ./result/bin/gurt self-update 2>e.txt; then echo "::error::self-update ran from /nix/store"; exit 1; fi
+          grep -q 'came from Nix' e.txt
+
+  # nix/ for real (nixpkgs on a normal distro)
+  nix:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    needs: lint
+    runs-on: ubuntu-latest
+    env: { GURT_PLAIN: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: nix/
+        run: |
+          ./gurt info nix/hello
+          ./gurt search nix/hello | head -n 4
+          ./gurt -y install nix/hello && hello && ./gurt list | grep -q '^nix/hello' && ./gurt -y remove nix/hello
+
+  # recipes uploaded from the website don't have .gurtinfo — generate/refresh them on main
+  srcinfo:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: lint
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: regenerate .gurtinfo + CODEOWNERS
+        run: |
+          for d in packages/*/ dirt/*/; do if [ -d "$d" ]; then ./gurt srcinfo "$d" > "$d/.gurtinfo"; fi; done
+          ./tools/gen-codeowners.sh
+          if [ -n "$(git status --porcelain packages .github/CODEOWNERS)" ]; then
+            git config user.name "gurt-bot"
+            git config user.email "gurt-bot@users.noreply.github.com"
+            git add packages .github/CODEOWNERS
+            git commit -m "bot: regenerate .gurtinfo + CODEOWNERS 🦆"
+            git push
+          fi
+
+  pages:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [lint, app]
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: for d in packages/*/ dirt/*/; do if [ -d "$d" ]; then ./gurt srcinfo "$d" > "$d/.gurtinfo"; fi; done
+      - run: python3 tools/gen-index.py && python3 tools/gen-docs.py
+      - name: serve the installer + script from the site too
+        run: cp install.sh gurt deps.map vibes.map gh-only.map keys.map packs.map site/
+      # 🧪 the dev build, for every distro: /dev/GURTSetupWizard-dev.<ext>, and the .rpm + an rpm repo at /dev/rpm, rebuilt on
+      # every push to main. the dev rpm adds that repo to zypper / dnf, so zypper up / dnf upgrade bring each new dev build.
+      # everywhere else, gurt self-update grabs the newest one
+      - name: signing key (same GURT_SIGNING_KEY secret as releases; without it the dev repo is unsigned)
+        env: { KEY: "${{ secrets.GURT_SIGNING_KEY }}" }
+        run: |
+          if [ -n "$KEY" ]; then
+            mkdir -p "$HOME/.local/share/gurt" && echo "$KEY" | base64 -d | tar xzf - -C "$HOME/.local/share/gurt"
+            chmod -R go-rwx "$HOME/.local/share/gurt/signing"; echo "SIGN=" >> "$GITHUB_ENV"
+          else echo "SIGN=--no-sign" >> "$GITHUB_ENV"; fi
+      - uses: actions/download-artifact@v4
+        with: { name: gurt-app, path: dist-app }
+      - name: GURTSetupWizard-dev.* + the gurt-dev repo
+        run: |
+          chmod +x dist-app/*
+          sudo apt-get install -y -qq zstd gnupg python3 >/dev/null
+          mkdir -p site/dev/rpm
+          tools/make-setup-wizard.sh site/dev --dev=${{ github.run_number }} $SIGN
+          mv site/dev/GURTSetupWizard-dev.rpm* site/dev/rpm/
+          ./gurt -y repo publish site/dev/rpm gurt-dev
+          v=IHAVECOPIUMFORHALFLIFETHREEANDTHESTEAMMACHINE/SPINNINGAPPLES/ILIKEGREENCHAMELEONS/YaSTOVERCOCKPIT/SUSEOVERRHEL/THISISTOOLONG/THISISTHEEND/HOLDYOURBREATHANDCOUNTTOTEN/AREYOUREALLYSINGINGADELE/DOWNLOAD/ACTUALDOWNLOAD/ACTUALACTUALDOWNLOAD/QWERTY
+          cp site/dev/rpm/GURTSetupWizard-dev.rpm site/dev/GURTSetupWizard-dev.{deb,pkg.tar.zst,apk,xbps,eopkg} "site/$v/"
+          V=$(printf %s "$v" | tr a-z A-Z); mkdir -p "site/$V" && cp "site/$v"/* "site/$V/"   # an all-caps twin: 404.html sends any spelling of it there
+      # 📦 the stable repo: the latest release's GURTSetupWizard .deb / .rpm / .pkg.tar.zst as an apt + rpm + pacman repo
+      # at /repo. stable GURTSetupWizard packages add it, so new versions come with normal system updates
+      - name: the gurt stable repo
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p site/repo
+          if gh release download --repo "$GITHUB_REPOSITORY" -D site/repo -p GURTSetupWizard.deb -p GURTSetupWizard.rpm -p GURTSetupWizard.pkg.tar.zst; then
+            rm -f site/repo/*.sig site/repo/*.asc
+            ./gurt -y repo publish site/repo gurt
+          else echo "::warning::no release yet, so no stable repo"; fi
+      # two merges close together: the older one's build can finish last, and mustn't put the older site back
+      - name: is a newer commit's site up already?
+        id: newer
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          git fetch -q origin main
+          for sha in $(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=10" --jq '.[].sha' | sort -u); do
+            [ "$sha" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$sha" 2>/dev/null || continue
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&sha=$sha" --jq '.[].id'); do
+              case $(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq '.[0].state') in
+                success) echo "::notice::${sha::7} is newer and its site is up: not deploying this one"; echo "skip=yes" >> "$GITHUB_OUTPUT"; exit 0 ;;
+              esac
+            done
+          done
+      - uses: actions/configure-pages@v5
+        if: steps.newer.outputs.skip != 'yes'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.newer.outputs.skip != 'yes'
+        with: { path: site, name: "github-pages-${{ github.run_attempt }}" }   # (a re-run keeps the first try's, and deploy-pages refuses two of a name)
+      - id: deploy
+        if: steps.newer.outputs.skip != 'yes'
+        uses: actions/deploy-pages@v4
+        with: { artifact_name: "github-pages-${{ github.run_attempt }}" }
