@@ -83,7 +83,7 @@ gurt repo publish ~/myrepo
 
 Upload that folder to any web server, GitHub Pages is fine, and give people the address and the `gurt-key.asc` that's in it. They don't need gurt to use it.
 
-A repo on repos.gurtproject.org is added by its name, on any distro. gurt finds out what kind it is and gets its key:
+You can host it on repos.gurtproject.org too: add your folder to [GURT-repos](https://github.com/clrealy/GURT-repos) with a pull request. A repo there is added by its name, on any distro. gurt finds out what kind it is and gets its key:
 
 ```sh
 gurt repo add myrepo

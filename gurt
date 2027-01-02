@@ -10956,7 +10956,7 @@ repo_publish() { # dir [name]
     esac
   done <<<"$out"
   msg2 "put the folder on any web server (or a GitHub Pages site) and swap $url for its https:// address — share gurt-key.asc with it"
-  msg2 "on repos.gurtproject.org it goes in a folder called $name, and everyone just types: gurt repo add $name"
+  msg2 "or host it on repos.gurtproject.org: put it in github.com/clrealy/GURT-repos as a folder called $name, and everyone just types: gurt repo add $name"
   achieve publish
 }
 
