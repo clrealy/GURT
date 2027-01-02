@@ -4,6 +4,7 @@
 
 ### New
 - **Repos by name 📡**: a folder from `gurt repo publish` on repos.gurtproject.org is added with `gurt repo add <name>`, no address, type or key to look up. The app has **add a repo** under the sources, and the repos you added are in the list there
+- **Make a repo in your browser**: [repos.gurtproject.org](https://repos.gurtproject.org) turns your GitHub releases into a signed repo for apt, dnf, pacman and gurt, no gurt needed. Sign in with GitHub, send it, and new releases show up by themselves
 
 ### Fixed
 - **Redeeming a GURT key said "Is a directory"**: what you unlock and the signing keys gurt trusts were both called `~/.config/gurt/keys`, so whichever came second broke. Unlocks are in `~/.config/gurt/unlocked` now, and the ones you have move over. Skins and music from a key work in the Windows app too
