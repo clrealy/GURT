@@ -4,13 +4,10 @@ permissions: { contents: read }
 jobs:
   look:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: |
-          set +e
-          dig +noall +answer repos.gurtproject.org @1.1.1.1; dig +noall +answer repos.gurtproject.org @8.8.8.8
-          for u in https://repos.gurtproject.org/README.md https://repos.gurtproject.org/ http://repos.gurtproject.org/README.md https://clrealy.github.io/GURT-repos/README.md; do
-            echo "== $u"; curl -sS -m 20 -o /tmp/o -D /tmp/h "$u"; echo "curl exit $?"; grep -iE '^(HTTP|location|server)' /tmp/h; head -3 /tmp/o; : > /tmp/h; : > /tmp/o; done
-          echo | openssl s_client -connect repos.gurtproject.org:443 -servername repos.gurtproject.org 2>/dev/null | openssl x509 -noout -subject -enddate -ext subjectAltName
-          GURT_NO_WIZARD=1 ./gurt repo add doesnotexist; true
+          dig +short CAA gurtproject.org @1.1.1.1; dig +short CAA repos.gurtproject.org @1.1.1.1; echo "(CAA above)"
+          for i in $(seq 100); do curl -fsS -m 20 -o /tmp/o https://repos.gurtproject.org/README.md 2>/tmp/e && { echo "HTTPS WORKS after $i tries"; head -1 /tmp/o; exit 0; }; sleep 30; done
+          cat /tmp/e; exit 1
