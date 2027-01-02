@@ -83,6 +83,15 @@ gurt repo publish ~/myrepo
 
 Upload that folder to any web server, GitHub Pages is fine, and give people the address and the `gurt-key.asc` that's in it. They don't need gurt to use it.
 
+A repo on repos.gurtproject.org is added by its name, on any distro. gurt finds out what kind it is and gets its key:
+
+```sh
+gurt repo add myrepo
+gurt install myrepo/coolapp
+```
+
+In the app that's **add a repo**, under the sources.
+
 ## In the app
 
 It's called **the Congurter**, in the Install a file tab. Drop a package in the top, turn the dial to a format, press the big button.

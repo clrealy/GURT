@@ -93,6 +93,7 @@ pub enum Dialog {
     DevLock(String, String),
     /// 🔑 redeem a GURT key: what you typed, what gurt said, did it work
     Redeem(String, Vec<String>, bool),
+    AddRepo(String),
     /// 🧪 dev builds: make a key (which unlocks are ticked, a note, the new key's lines) + check one
     KeyGen(KeyGenView),
 }

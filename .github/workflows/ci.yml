@@ -307,6 +307,9 @@ jobs:
           mkdir -p /tmp/cv/repo && cp ./gurt-cvtest*.deb ./gurt-cvtest*.rpm /tmp/cv/repo/ 2>/dev/null || "$g" -y convert gurt-cvtest-1.0.tar.gz deb -o /tmp/cv/repo
           "$g" repo publish /tmp/cv/repo cvrepo
           if command -v apt-get >/dev/null; then "$g" -y repo add cvrepo apt file:///tmp/cv/repo stable main --key /tmp/cv/repo/gurt-key.asc && "$g" search cvrepo/gurt-cvtest; fi
+          # …and by its name alone, like one on repos.gurtproject.org (gurt finds the kind and the key)
+          ln -sfn "$([ -d /tmp/cv/prepo ] && echo prepo || echo repo)" /tmp/cv/cvpac
+          GURT_REPOS_URL=file:///tmp/cv "$g" -y repo add cvpac && "$g" search cvpac/gurt-cvtest | tee /tmp/cvs.txt && grep -q gurt-cvtest /tmp/cvs.txt
           "$g" -y convert gurt-cvtest-1.0.tar.gz gurt && gpgv --keyring /tmp/cv/k.gpg ./gurt-cvtest-*.gurt.asc ./gurt-cvtest-*.gurt
       - name: gurt real (what gurt installs is a real package of this distro's own package manager)
         shell: bash

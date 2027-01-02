@@ -85,9 +85,12 @@ If the source only keeps the newest version, gurt looks in the places that keep 
 PPAs, Fedora COPRs, a company's own repo: add it once and install from it on any distro.
 
 ```sh
+gurt repo add myrepo
 gurt repo add ppa:fastfetch/stable
 gurt repo add mycopr rpm 'https://download.copr.fedorainfracloud.org/results/owner/project/fedora-44-$arch' --key <key-url>
 gurt repo list
 ```
+
+A name on its own is a repo on repos.gurtproject.org, made with [gurt repo publish](/docs/convert/#make-your-own-repo). The app has **add a repo** under the sources.
 
 With a key, gurt checks the repo's signature every time. Without one it still checks each package against the repo's own list, and warns you that nobody signed the list.

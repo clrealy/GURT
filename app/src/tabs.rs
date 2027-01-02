@@ -35,7 +35,7 @@ fn blurb(src: &str) -> &'static str {
         "nur" => "NUR, the Nix User Repository: people's own nix packages, into your nix profile. No Nix yet? gurt sets it up.",
         "obs" => "The Open Build Service: people's and projects' own builds for your distro. gurt adds the project to your package manager, once you say you trust its key.",
         "dirt" => "DIRT is GURT's mature section (18+). Packages here install with gurt install dirt/<name>.",
-        _ => "",
+        _ => "A repo you added.",
     }
 }
 
@@ -498,8 +498,10 @@ fn pick_src(app: &mut App, src: &str) {
         set_src(app, src);
     }
 }
-fn sources(st: &data::State) -> Vec<(&'static str, &'static str)> {
-    SOURCES.into_iter().filter(|s| st.src_ok(s.0)).collect()
+/// GURT's own sources, then the repos you added
+fn sources(st: &data::State) -> Vec<(&str, String)> {
+    let own = st.repos.iter().map(|(n, t)| (n.as_str(), format!("your {t} repo")));
+    SOURCES.into_iter().filter(|s| st.src_ok(s.0)).map(|s| (s.0, s.1.to_string())).chain(own).collect()
 }
 fn sync_link(ui: &mut Ui, p: &Pal) -> bool {
     w::link(ui, p, "sync").on_hover_text("get the newest list of apps (gurt sync)").clicked()
@@ -514,7 +516,7 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (src, sub) in sources(&st) {
-                    if w::src_btn(ui, &p, src, sub, app.src == src, src == "dirt").clicked() {
+                    if w::src_btn(ui, &p, src, &sub, app.src == src, src == "dirt").clicked() {
                         pick_src(app, src);
                     }
                 }
@@ -528,18 +530,26 @@ pub fn discover(app: &mut App, ui: &mut Ui) {
     let mut side = column(ui, r);
     egui::ScrollArea::vertical().id_salt("srcside").show(&mut side, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
-        let mut sync = false;
+        let (mut sync, mut add) = (false, false);
         w::box_ex(ui, &p, "Sources", false, |ui| sync = sync_link(ui, &p), |ui| {
             ui.add_space(3.0);
             for (src, sub) in sources(&st) {
-                if w::src_row(ui, &p, src, sub, app.src == src, src == "dirt").clicked() {
+                if w::src_row(ui, &p, src, &sub, app.src == src, src == "dirt").clicked() {
                     pick_src(app, src);
                 }
             }
             ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                add = w::btn(ui, &p, "add a repo", Kind::Ghost, true).clicked();   // (a w::link is title bar white in xp / w95)
+            });
+            ui.add_space(4.0);
         });
         if sync {
             app.go(Act::new(&["sync"]));
+        }
+        if add {
+            app.dialog = Some(Dialog::AddRepo(String::new()));
         }
         w::boxed(ui, &p, "App lottery", |ui| {
             text(ui, &p, "a random app. spin every day: longer streaks, better odds of a legendary one.");
@@ -565,11 +575,16 @@ fn discover_list(app: &mut App, ui: &mut Ui) {
     };
     let n = match app.src.as_str() { "gurt" => app.st.main.len(), "dirt" => app.st.dirtpkgs.len(), _ => 0 };
     let (lone, tiny) = (!wide(app), app.width < 500.0);
-    let (mut sync, mut lotto) = (false, false);
+    let (mut sync, mut lotto, mut add, mut drop) = (false, false, false, false);
+    let yours = app.st.repos.iter().any(|r| r.0 == app.src);
     w::box_ex(ui, &p, &title, false, |ui| {
+        if yours {
+            drop = w::link(ui, &p, "remove repo").clicked();
+        }
         if lone {
             sync = sync_link(ui, &p);
             lotto = w::link(ui, &p, "app lottery").clicked();
+            add = w::link(ui, &p, "add a repo").clicked();
         }
         if n > 0 && !(lone && tiny) {
             w::note(ui, &p, &format!("{} apps", thousands(n)));
@@ -577,6 +592,14 @@ fn discover_list(app: &mut App, ui: &mut Ui) {
     }, |ui| discover_rows(app, ui, main));
     if sync {
         app.go(Act::new(&["sync"]));
+    }
+    if add {
+        app.dialog = Some(Dialog::AddRepo(String::new()));
+    }
+    if drop {
+        let name = app.src.clone();
+        set_src(app, "gurt");
+        app.go(Act::new(&["repo", "remove", &name]).ask(format!("Remove the repo {name}?"), "apps you got from it stay installed, they just stop getting updates."));
     }
     if lotto {
         if !main {

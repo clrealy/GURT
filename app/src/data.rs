@@ -248,6 +248,7 @@ pub struct State {
     pub repo: String,
     pub unlocks: HashSet<String>, // what GURT keys unlocked: app:… skin:… track:… ach:…
     pub all_unlocked: bool,       // 🧪 dev builds
+    pub repos: Vec<(String, String)>, // the ones you added (gurt repo add): name, apt | rpm | pacman
 }
 
 impl State {
@@ -845,6 +846,7 @@ pub fn load_state() -> State {
         nixos: g("nixos") == "yes",
         native: g("native") != "off",
         real: match g("real").as_str() { "on" => Some(true), "off" => Some(false), _ => None },
+        repos: g("repos").split_whitespace().filter_map(|r| r.split_once(':')).map(|(n, t)| (n.to_string(), t.to_string())).collect(),
         hook: g("hook") == "on", dev, unlocks, all_unlocked: all,
         fossonly: strict, notify: notify_on(), vibes: vibes(&repo), packs: packs(&repo), ghonly: ghonly(&repo),
         main, dirtpkgs, installed, outside, byhand, cache: g("cache"), repo,

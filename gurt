@@ -4066,6 +4066,7 @@ KEY_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/gurt/keys"
 KEYS_FILE="${KEY_DIR%/*}/unlocked"   # what GURT keys unlocked (gurt redeem). up to 1.7.1 that was a file where KEY_DIR goes, so one broke the other
 if [[ -f $KEY_DIR && ! -e $KEYS_FILE ]]; then mv "$KEY_DIR" "$KEYS_FILE" 2>/dev/null || true; fi
 REPO_DIRS=(/etc/gurt/repos.d "$USER_REPO_DIR")
+REPOS_URL=${GURT_REPOS_URL:-https://repos.gurtproject.org}   # gurt repo add <name>: a folder gurt repo publish made, at <this>/<name>/
 repo_file() { local d; for d in "${REPO_DIRS[@]}"; do [[ -f $d/$1.conf ]] && { echo "$d/$1.conf"; return 0; }; done; return 1; }
 repo_get()  { local f; f=$(repo_file "$1") || return 0; awk -v k="$2" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$f"; }
 custom_repos() { local d f; for d in "${REPO_DIRS[@]}"; do for f in "$d"/*.conf; do basename "$f" .conf; done; done | sort -u; }
@@ -10699,10 +10700,23 @@ repo_add() {
       [[ -n $fpr ]] && KEYSRC="https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$fpr"
     fi
     msg2 "PPA → $url ($suite)"
+  elif (( $# == 1 )); then                         # just a name (or its link): a folder on repos.gurtproject.org
+    local t order="apt rpm pacman" f
+    name=${1#"$REPOS_URL"/}; name=${name#https://}; name=${name#repos.gurtproject.org/}; name=${name%/}; suite=""
+    [[ $name =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "'$1' isn't a repo name (gurt repo add <name>: lowercase letters, digits, . _ -)"
+    url="$REPOS_URL/$name"; type=""
+    case $PM in dnf|yum|zypper) order="rpm apt pacman" ;; pacman) order="pacman apt rpm" ;; esac   # your distro's own kind first
+    for t in $order; do
+      case $t in apt) f=dists/stable/InRelease ;; rpm) f=repodata/repomd.xml ;; pacman) f=$name.db ;; esac
+      if fetch_quiet "$url/$f" /dev/null 2>/dev/null; then type=$t; break; fi
+    done
+    [[ -n $type ]] || die "couldn't find a repo called $name at $url"
+    KEYSRC=${KEYSRC:-${url#file://}/gurt-key.asc}
   else
     name=${1:-}; type=${2:-}; url=${3:-}; suite=${SUITE_OPT:-${4:-}}
     (( $# > 4 )) && { shift 4; comps="$*"; }
     [[ -n $name && -n $type && -n $url ]] || die "usage: gurt repo add <name> <apt|rpm|pacman> <url> [suite] [components…] [--key URL|file]
+     or just its name, when it's on repos.gurtproject.org: gurt repo add <name>
      e.g. gurt repo add claude apt https://downloads.claude.ai/claude-code/apt/stable stable main --key https://downloads.claude.ai/keys/claude-code.asc
           gurt repo add ppa:owner/name"
   fi
@@ -10942,6 +10956,7 @@ repo_publish() { # dir [name]
     esac
   done <<<"$out"
   msg2 "put the folder on any web server (or a GitHub Pages site) and swap $url for its https:// address — share gurt-key.asc with it"
+  msg2 "on repos.gurtproject.org it goes in a folder called $name, and everyone just types: gurt repo add $name"
   achieve publish
 }
 
@@ -11096,6 +11111,7 @@ ${B}DIRT${R0}   (the mature section — off by default, 18+, never on the websit
 
 ${B}your own repos${R0}   (PPAs, vendor apt/rpm repos, COPRs, custom pacman repos)
   repo list                      every source gurt knows
+  repo add <name>                add a repo from repos.gurtproject.org/<name>
   repo add ppa:owner/name        add an Ubuntu PPA (key fetched automatically)
   repo add <name> <apt|rpm|pacman> <url> [suite] [components…] --key <url|file>
   repo remove <name>
@@ -11372,6 +11388,7 @@ main() {
     __nixos-env)       $NIXOS || die "this isn't NixOS"; nixos_env ;;
     __app-path)        gui_app ;;   # the gurt-app gurt gui runs (NixOS: the patched copy)
     __paths)           printf 'version=%s\nrepo=%s\ndb=%s\ncache=%s\ndirt=%s\npm=%s\nwsl=%s\ncros=%s\ndev=%s\nnix=%s\nhook=%s\nroot=%s\n' "$GURT_VERSION" "$GURT_REPO_DIR" "$DB" "$GURT_CACHE" "$(dirt_on && echo on || echo off)" "$PM" "$(is_wsl && echo yes || echo no)" "$( { is_cros || $CROS_NATIVE; } && echo yes || echo no)" "$(dev_state)" "$(command -v nix >/dev/null && echo yes || echo no)" "$(hook_on && echo on || echo off)" "$( (( EUID == 0 )) && echo root || root_tool)"; echo "bsd=${BSD_ID:-no}"; echo "nixos=$($NIXOS && echo yes || echo no)"
+                       echo "repos=$(for r in $(custom_repos); do printf '%s:%s ' "$r" "$(repo_get "$r" type)"; done)"
                        [[ -f $KEYS_FILE ]] && echo "unlocks=$(cut -d' ' -f1 "$KEYS_FILE" | tr '\n' ' ')"
                        echo "native=$( [[ $(cat "$NATIVE_CONF" 2>/dev/null) == off ]] && echo off || echo on)"; echo "real=$(if ! real_pm || $STANDALONE; then echo no; elif real_on; then echo on; else echo off; fi)" ;;
     gui)               cmd_gui "$@" ;;

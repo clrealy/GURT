@@ -358,6 +358,37 @@ impl App {
                     }
                 }
             }
+            Dialog::AddRepo(ref mut input) => {
+                let mut go = false;
+                let (_, closed) = modal(ctx, &p, "addrepo", "add a repo", 440.0, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new("type a repo's name on repos.gurtproject.org, a PPA (ppa:owner/name), or paste a whole gurt repo add line").color(p.muted)).wrap());
+                    ui.add_space(4.0);
+                    let te = ui.add(egui::TextEdit::singleline(input).hint_text("reponame").font(mono(15.0)).desired_width(f32::INFINITY).char_limit(600));
+                    if input.is_empty() && !te.has_focus() {
+                        te.request_focus();
+                    }
+                    if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        go = true;
+                    }
+                    ui.add_space(4.0);
+                    crate::app::right(ui, |ui| {
+                        if w::btn_ex(ui, &p, "add", Kind::Primary, false, false, !self.busy()).clicked() {
+                            go = true;
+                        }
+                        if w::btn(ui, &p, "nvm", Kind::Ghost, false).clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+                keep &= !closed;
+                let line = input.replace(['\'', '"'], "");
+                let line = line.trim().trim_start_matches("gurt repo add ");
+                let args: Vec<&str> = ["repo", "add"].into_iter().chain(line.split_whitespace()).collect();
+                if go && args.len() > 2 {
+                    then = Some(Act::new(&args));
+                    keep = false;
+                }
+            }
             Dialog::KeyGen(ref mut v) => {
                 let mut make = false;
                 let mut check = false;
